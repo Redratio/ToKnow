@@ -22,10 +22,12 @@ export function AiAction<T>({
   sends: string[];
   run: () => Promise<AiRunResult<T>>;
   children: (draft: T, setDraft: (next: T) => void) => ReactNode;
-  onConfirm: (draft: T) => Promise<void>;
+  onConfirm?: (draft: T) => Promise<void>;
   onDone?: () => void;
   disabled?: boolean;
 }) {
+  // 只读模式：只展示返回内容，不提供保存入口（如节点追问）。
+  const readOnly = onConfirm === undefined;
   const [phase, setPhase] = useState<Phase>('idle');
   const [checking, setChecking] = useState(false);
   const [draft, setDraft] = useState<T | null>(null);
@@ -140,11 +142,12 @@ export function AiAction<T>({
   }
 
   async function save(): Promise<void> {
-    if (draft === null) return;
+    const confirm = onConfirm;
+    if (readOnly || draft === null || !confirm) return;
     setPhase('saving');
     setSaveFailed(false);
     try {
-      await onConfirm(draft);
+      await confirm(draft);
     } catch {
       if (!aliveRef.current) return;
       setSaveFailed(true);
@@ -179,7 +182,9 @@ export function AiAction<T>({
           {label}
         </Button>
         {phase === 'draft' && (
-          <span className="ai-action-state">草稿待确认</span>
+          <span className="ai-action-state">
+            {readOnly ? '已生成回答' : '草稿待确认'}
+          </span>
         )}
       </div>
 
@@ -238,28 +243,38 @@ export function AiAction<T>({
               }
               role="status"
             >
-              {source === 'fallback' ? '当前是规则结果' : 'AI 草稿，确认后生效'}
+              {source === 'fallback'
+                ? '当前是规则结果'
+                : readOnly
+                  ? 'AI 回答'
+                  : 'AI 草稿，确认后生效'}
             </span>
           </div>
           <div className="ai-draft-body">{children(draft, setDraft)}</div>
-          {saveFailed && (
+          {!readOnly && saveFailed && (
             <p className="ai-action-error" role="alert">
               {SAVE_ERROR}
             </p>
           )}
           <div className="ai-action-buttons">
-            <Button onClick={returnToIdle} disabled={phase === 'saving'}>
-              取消
-            </Button>
-            <Button
-              ref={saveRef}
-              variant="primary"
-              busy={phase === 'saving'}
-              busyLabel="正在保存…"
-              onClick={() => void save()}
-            >
-              确认并保存
-            </Button>
+            {readOnly ? (
+              <Button onClick={returnToIdle}>关闭</Button>
+            ) : (
+              <>
+                <Button onClick={returnToIdle} disabled={phase === 'saving'}>
+                  取消
+                </Button>
+                <Button
+                  ref={saveRef}
+                  variant="primary"
+                  busy={phase === 'saving'}
+                  busyLabel="正在保存…"
+                  onClick={() => void save()}
+                >
+                  确认并保存
+                </Button>
+              </>
+            )}
           </div>
         </div>
       )}

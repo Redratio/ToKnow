@@ -1,12 +1,24 @@
-import { useEffect, useState } from 'react';
-import type { AppSettings } from '../../../shared/ipc';
-import type { AiSettingsView } from '../../../shared/types';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import type { Bootstrap, AppSettings } from '../../../shared/ipc';
+import { daysBetween, getStudyDate } from '../../../shared/date';
+import type {
+  AiSettingsView,
+  Intensity,
+  Material,
+  MaterialKind,
+  SubjectCode,
+  TreeSubject
+} from '../../../shared/types';
 import {
   buildAiSettingsSavePayload,
   toAiSettingsDraft,
   type AiSettingsDraft
 } from '../lib/aiSettingsForm';
 import { api } from '../api';
+import { Button } from '../components/ui/Button';
+import { Field } from '../components/ui/Field';
+import { SectionLabel } from '../components/ui/SectionLabel';
+import { Skeleton } from '../components/ui/Skeleton';
 
 type TestState =
   | { status: 'idle' }
@@ -38,11 +50,43 @@ const TEST_ERROR_TEXT: Record<string, string> = {
   UNKNOWN: '未知错误'
 };
 
+const INTENSITY_LABEL: Record<Intensity, string> = {
+  floor: '保底',
+  standard: '标准',
+  sprint: '冲刺',
+  custom: '自定义'
+};
+
+const CAPACITY_SOURCE_LABEL = {
+  intensity: '按强度推导',
+  ai: 'AI 建议',
+  observed: '按观察调整',
+  user: '用户设定'
+} as const;
+
+const MATERIAL_KINDS: { value: MaterialKind; label: string }[] = [
+  { value: 'book', label: '图书' },
+  { value: 'question_bank', label: '题库' },
+  { value: 'past_paper', label: '真题' },
+  { value: 'notes', label: '笔记' },
+  { value: 'other', label: '其他' }
+];
+
+const MATERIAL_KIND_LABEL = Object.fromEntries(
+  MATERIAL_KINDS.map((kind) => [kind.value, kind.label])
+) as Record<MaterialKind, string>;
+
 /** Extracts a bare code from an IPC error without exposing a stack. */
 function codeFromError(error: unknown): string {
   const message = error instanceof Error ? error.message : '';
   const match = /(?:^|:\s)([A-Z][A-Z0-9_]*(?::[a-z_]+)?)$/.exec(message);
   return match ? match[1] : 'UNKNOWN';
+}
+
+function reasonOf(error: unknown): string {
+  const raw = String(error);
+  const marker = raw.lastIndexOf('Error: ');
+  return marker >= 0 ? raw.slice(marker + 7) : raw;
 }
 
 function describeTestError(code: string): string {
@@ -52,11 +96,36 @@ function describeTestError(code: string): string {
   return TEST_ERROR_TEXT.UNKNOWN;
 }
 
+interface MaterialEdit {
+  title: string;
+  kind: MaterialKind;
+  edition: string;
+}
+
 export default function SettingsPage() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
-  const [loadFailed, setLoadFailed] = useState(false);
-  const [message, setMessage] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [settingsFailed, setSettingsFailed] = useState(false);
+  const [boot, setBoot] = useState<Bootstrap | null>(null);
+  const [bootFailed, setBootFailed] = useState(false);
+
+  const [tree, setTree] = useState<TreeSubject[] | null>(null);
+  const [treeFailed, setTreeFailed] = useState(false);
+  const [materials, setMaterials] = useState<Material[] | null>(null);
+  const [materialsFailed, setMaterialsFailed] = useState(false);
+  const [filterSubjectId, setFilterSubjectId] = useState('all');
+
+  const [addSubjectId, setAddSubjectId] = useState('');
+  const [addTitle, setAddTitle] = useState('');
+  const [addKind, setAddKind] = useState<MaterialKind>('book');
+  const [addEdition, setAddEdition] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [materialMessage, setMaterialMessage] = useState('');
+  const [materialError, setMaterialError] = useState<string | null>(null);
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState<MaterialEdit | null>(null);
+  const [savingMaterialId, setSavingMaterialId] = useState<string | null>(null);
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
 
   const [ai, setAi] = useState<AiSettingsView | null>(null);
   const [aiDraft, setAiDraft] = useState<AiSettingsDraft | null>(null);
@@ -66,8 +135,24 @@ export default function SettingsPage() {
   const [aiBusy, setAiBusy] = useState(false);
   const [testState, setTestState] = useState<TestState>({ status: 'idle' });
 
+  const [backupMessage, setBackupMessage] = useState('');
+  const [backupBusy, setBackupBusy] = useState(false);
+
+  const loadMaterials = useCallback(() => {
+    setMaterialsFailed(false);
+    api
+      .listMaterials()
+      .then(setMaterials)
+      .catch(() => setMaterialsFailed(true));
+  }, []);
+
   useEffect(() => {
-    api.getSettings().then(setSettings).catch(() => setLoadFailed(true));
+    api.getSettings().then(setSettings).catch(() => setSettingsFailed(true));
+    api.bootstrap().then(setBoot).catch(() => setBootFailed(true));
+    api
+      .getTree()
+      .then(setTree)
+      .catch(() => setTreeFailed(true));
     api
       .getAiSettings()
       .then((view) => {
@@ -75,18 +160,124 @@ export default function SettingsPage() {
         setAiDraft(toAiSettingsDraft(view));
       })
       .catch(() => setAiLoadFailed(true));
-  }, []);
+    loadMaterials();
+  }, [loadMaterials]);
+
+  useEffect(() => {
+    if (tree && tree.length > 0 && addSubjectId === '') {
+      setAddSubjectId(tree[0].id);
+    }
+  }, [tree, addSubjectId]);
+
+  const subjectOptions = (tree ?? []).map((subject) => ({
+    id: subject.id,
+    code: subject.code as SubjectCode,
+    name: subject.name
+  }));
+
+  const visibleMaterials = (materials ?? []).filter(
+    (material) =>
+      filterSubjectId === 'all' || material.subjectId === filterSubjectId
+  );
+
+  async function addMaterial(event: FormEvent): Promise<void> {
+    event.preventDefault();
+    if (adding) return;
+    setMaterialMessage('');
+    setMaterialError(null);
+    const subject = subjectOptions.find((option) => option.id === addSubjectId);
+    if (!subject) {
+      setMaterialError('请选择一个科目。');
+      return;
+    }
+    setAdding(true);
+    try {
+      await api.createMaterial({
+        subjectCode: subject.code,
+        title: addTitle,
+        kind: addKind,
+        edition: addEdition.trim() || undefined
+      });
+      setAddTitle('');
+      setAddEdition('');
+      await loadMaterials();
+      setMaterialMessage('已添加资料');
+    } catch (e) {
+      // 失败时保留输入，便于直接修改后重试。
+      setMaterialError(`添加失败：${reasonOf(e)}`);
+    } finally {
+      setAdding(false);
+    }
+  }
+
+  function startEdit(material: Material): void {
+    setEditingId(material.id);
+    setEditDraft({
+      title: material.title,
+      kind: material.kind,
+      edition: material.edition ?? ''
+    });
+    setConfirmRemoveId(null);
+  }
+
+  async function saveEdit(material: Material): Promise<void> {
+    if (!editDraft || savingMaterialId !== null) return;
+    setMaterialMessage('');
+    setMaterialError(null);
+    setSavingMaterialId(material.id);
+    try {
+      await api.updateMaterial(material.id, {
+        title: editDraft.title,
+        kind: editDraft.kind,
+        edition: editDraft.edition.trim() || null
+      });
+      setEditingId(null);
+      setEditDraft(null);
+      await loadMaterials();
+      setMaterialMessage('已保存资料');
+    } catch (e) {
+      // 保留编辑中的值，用户可以直接重试。
+      setMaterialError(`保存失败：${reasonOf(e)}`);
+    } finally {
+      setSavingMaterialId(null);
+    }
+  }
+
+  async function removeMaterial(material: Material): Promise<void> {
+    if (savingMaterialId !== null) return;
+    if (confirmRemoveId !== material.id) {
+      setConfirmRemoveId(material.id);
+      return;
+    }
+    setMaterialMessage('');
+    setMaterialError(null);
+    setSavingMaterialId(material.id);
+    try {
+      await api.updateMaterial(material.id, { active: false });
+      setConfirmRemoveId(null);
+      if (editingId === material.id) {
+        setEditingId(null);
+        setEditDraft(null);
+      }
+      await loadMaterials();
+      setMaterialMessage('已移除资料');
+    } catch (e) {
+      setMaterialError(`移除失败：${reasonOf(e)}`);
+    } finally {
+      setSavingMaterialId(null);
+    }
+  }
 
   async function backup(): Promise<void> {
-    setBusy(true);
-    setMessage('');
+    setBackupBusy(true);
+    setBackupMessage('');
     try {
       const result = await api.exportBackup();
-      setMessage(`已导出：${result.jsonPath}`);
+      setBackupMessage(`已导出：${result.jsonPath}`);
     } catch (e) {
-      setMessage(`导出失败：${String(e)}`);
+      setBackupMessage(`导出失败：${String(e)}`);
     } finally {
-      setBusy(false);
+      setBackupBusy(false);
     }
   }
 
@@ -139,170 +330,455 @@ export default function SettingsPage() {
     }
   }
 
+  const profile = boot?.profile ?? null;
+  const today = getStudyDate(new Date());
+  const daysLeft = profile ? daysBetween(today, profile.examDate) : 0;
+
   return (
-    <section className="page narrow">
-      <h1>设置</h1>
-      <div className="settings-stack">
-        <div className="panel">
-          <h2>本地数据</h2>
-          <p className="muted">所有数据只保存在这台电脑，不会上传。</p>
-          <dl className="kv">
-            <dt>数据库</dt>
-            <dd>{settings?.dbPath ?? (loadFailed ? '读取失败' : '读取中…')}</dd>
-            <dt>备份目录</dt>
-            <dd>{settings?.backupDir ?? (loadFailed ? '读取失败' : '读取中…')}</dd>
-            <dt>版本</dt>
-            <dd>{settings?.version ?? (loadFailed ? '读取失败' : '-')}</dd>
-          </dl>
-          <button className="primary" disabled={busy} onClick={() => void backup()}>
-            {busy ? '正在导出…' : '导出备份'}
-          </button>
-          {message && <p className="message">{message}</p>}
-        </div>
-
-        <div className="panel">
-          <h2>AI 模型</h2>
-          <p className="muted">
-            使用任意 OpenAI 兼容接口。API Key 仅加密保存在本机，渲染层不会持有明文。
-          </p>
-
-          {!aiDraft && (
-            <p className="muted">{aiLoadFailed ? '读取失败' : '读取中…'}</p>
-          )}
-
-          {aiDraft && (
-            <>
-              <label className="inline-check">
-                <input
-                  type="checkbox"
-                  checked={aiDraft.enabled}
-                  onChange={(e) => updateAi('enabled', e.target.checked)}
-                />
-                <span>启用 AI 功能</span>
-              </label>
-
-              <label>
-                Base URL
-                <input
-                  value={aiDraft.baseUrl}
-                  onChange={(e) => updateAi('baseUrl', e.target.value)}
-                  spellCheck={false}
-                />
-              </label>
-
-              <label>
-                模型
-                <input
-                  value={aiDraft.model}
-                  onChange={(e) => updateAi('model', e.target.value)}
-                  spellCheck={false}
-                />
-              </label>
-
-              <div className="ai-key-field">
-                <span className="ai-key-label">API Key</span>
-                {ai?.hasKey && !changingKey ? (
-                  <div className="ai-key-row">
-                    <span className="ai-key-mask">{ai.keyMask}</span>
-                    <button
-                      type="button"
-                      className="secondary"
-                      onClick={() => {
-                        setChangingKey(true);
-                        updateAi('apiKey', '');
-                      }}
-                    >
-                      更换
-                    </button>
-                    <button
-                      type="button"
-                      className="secondary"
-                      disabled={aiBusy}
-                      onClick={() => void persistAi(true)}
-                    >
-                      清除 Key
-                    </button>
-                  </div>
-                ) : (
-                  <input
-                    type="password"
-                    value={aiDraft.apiKey}
-                    autoComplete="off"
-                    placeholder={
-                      ai?.secretsAvailable === false
-                        ? '系统不支持加密存储'
-                        : ai?.hasKey
-                          ? '输入新的 API Key'
-                          : '输入 API Key'
-                    }
-                    disabled={ai?.secretsAvailable === false}
-                    onChange={(e) => updateAi('apiKey', e.target.value)}
-                  />
-                )}
-                {ai?.secretsAvailable === false && (
-                  <p className="form-error">
-                    当前系统不支持加密存储，API Key 不会被保存；其他设置仍可保存。
-                  </p>
-                )}
-              </div>
-
-              <label className="inline-check">
-                <input
-                  type="checkbox"
-                  checked={aiDraft.confirmBeforeSend}
-                  onChange={(e) =>
-                    updateAi('confirmBeforeSend', e.target.checked)
-                  }
-                />
-                <span>发送前先确认内容</span>
-              </label>
-
-              <label>
-                超时（毫秒）
-                <input
-                  type="number"
-                  min={1000}
-                  max={120000}
-                  step={1000}
-                  value={aiDraft.timeoutMs}
-                  onChange={(e) => updateAi('timeoutMs', Number(e.target.value))}
-                />
-              </label>
-
-              <div className="ai-actions">
-                <button
-                  className="primary"
-                  disabled={aiBusy}
-                  onClick={() => void persistAi()}
-                >
-                  {aiBusy ? '正在保存…' : '保存 AI 设置'}
-                </button>
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={testState.status === 'testing'}
-                  onClick={() => void testConnection()}
-                >
-                  {testState.status === 'testing' ? '正在测试…' : '测试连接'}
-                </button>
-              </div>
-
-              {testState.status === 'success' && (
-                <p className="message">
-                  连接成功 · {testState.latencyMs} ms · {testState.model}
-                </p>
-              )}
-              {testState.status === 'failure' && (
-                <p className="form-error">
-                  连接失败：{describeTestError(testState.errorCode)}
-                </p>
-              )}
-              {aiMessage && <p className="message">{aiMessage}</p>}
-              <p className="muted">测试连接使用已保存的配置，不会写入任何业务数据。</p>
-            </>
-          )}
+    <section className="page settings-page">
+      <div className="page-head">
+        <div>
+          <h1>设置</h1>
+          <p className="muted">档案、资料、AI 与备份都在本机完成，不上传。</p>
         </div>
       </div>
+
+      <section className="settings-section">
+        <SectionLabel index="01">档案</SectionLabel>
+        {bootFailed && (
+          <p className="form-error" role="alert">
+            档案读取失败。
+          </p>
+        )}
+        {!boot && !bootFailed && <Skeleton lines={4} height={18} />}
+        {profile && (
+          <dl className="kv">
+            <dt>姓名</dt>
+            <dd>{profile.name}</dd>
+            <dt>考试日期</dt>
+            <dd>{profile.examDate}</dd>
+            <dt>剩余天数</dt>
+            <dd>{daysLeft} 天</dd>
+            <dt>强度</dt>
+            <dd>{INTENSITY_LABEL[profile.intensity]}</dd>
+            <dt>每日容量</dt>
+            <dd>{profile.dailyCapacityMin} 分钟</dd>
+            <dt>每周目标</dt>
+            <dd>{profile.weeklyTargetDays} 天</dd>
+            <dt>容量来源</dt>
+            <dd>
+              {CAPACITY_SOURCE_LABEL[profile.capacitySource]} · 置信度{' '}
+              {Math.round(profile.capacityConfidence * 100)}%
+            </dd>
+          </dl>
+        )}
+      </section>
+
+      <section className="settings-section">
+        <SectionLabel index="02">资料库</SectionLabel>
+        <p className="muted">只列出启用中的资料。移除后不再出现在任务选择里。</p>
+
+        <div className="material-toolbar">
+          <label className="inline-select">
+            科目筛选
+            <select
+              value={filterSubjectId}
+              onChange={(event) => setFilterSubjectId(event.target.value)}
+            >
+              <option value="all">全部</option>
+              {subjectOptions.map((subject) => (
+                <option key={subject.id} value={subject.id}>
+                  {subject.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        {treeFailed && (
+          <p className="form-error" role="alert">
+            科目读取失败，暂时无法按科目筛选或新增资料。
+          </p>
+        )}
+
+        {materialsFailed ? (
+          <div className="settings-inline-error" role="alert">
+            <span>资料读取失败。</span>
+            <Button onClick={loadMaterials}>重试</Button>
+          </div>
+        ) : !materials ? (
+          <Skeleton lines={4} height={22} />
+        ) : visibleMaterials.length === 0 ? (
+          <p className="muted">
+            {materials.length === 0
+              ? '还没有资料。'
+              : '这个科目下还没有资料。'}
+          </p>
+        ) : (
+          <ul className="material-list">
+            {visibleMaterials.map((material) => {
+              const editing = editingId === material.id && editDraft !== null;
+              const busy = savingMaterialId === material.id;
+              return (
+                <li className="material-item" key={material.id}>
+                  {editing && editDraft ? (
+                    <div className="material-edit">
+                      <Field label="标题">
+                        <input
+                          value={editDraft.title}
+                          maxLength={120}
+                          onChange={(event) =>
+                            setEditDraft({
+                              ...editDraft,
+                              title: event.target.value
+                            })
+                          }
+                        />
+                      </Field>
+                      <Field label="类型">
+                        <select
+                          value={editDraft.kind}
+                          onChange={(event) =>
+                            setEditDraft({
+                              ...editDraft,
+                              kind: event.target.value as MaterialKind
+                            })
+                          }
+                        >
+                          {MATERIAL_KINDS.map((kind) => (
+                            <option key={kind.value} value={kind.value}>
+                              {kind.label}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                      <Field label="版本">
+                        <input
+                          value={editDraft.edition}
+                          maxLength={80}
+                          onChange={(event) =>
+                            setEditDraft({
+                              ...editDraft,
+                              edition: event.target.value
+                            })
+                          }
+                        />
+                      </Field>
+                      <div className="material-actions">
+                        <Button
+                          variant="primary"
+                          busy={busy}
+                          busyLabel="保存中…"
+                          onClick={() => void saveEdit(material)}
+                        >
+                          保存
+                        </Button>
+                        <Button
+                          disabled={busy}
+                          onClick={() => {
+                            setEditingId(null);
+                            setEditDraft(null);
+                          }}
+                        >
+                          取消
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="material-main">
+                        <span className="material-title">{material.title}</span>
+                        <span className="material-meta">
+                          {MATERIAL_KIND_LABEL[material.kind]}
+                          {material.edition ? ` · ${material.edition}` : ''}
+                        </span>
+                      </div>
+                      <div className="material-actions">
+                        <button
+                          type="button"
+                          className="link-button"
+                          disabled={busy}
+                          onClick={() => startEdit(material)}
+                        >
+                          编辑
+                        </button>
+                        {confirmRemoveId === material.id ? (
+                          <>
+                            <button
+                              type="button"
+                              className="link-button danger-link"
+                              disabled={busy}
+                              onClick={() => void removeMaterial(material)}
+                            >
+                              确认移除
+                            </button>
+                            <button
+                              type="button"
+                              className="link-button"
+                              onClick={() => setConfirmRemoveId(null)}
+                            >
+                              取消
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="link-button"
+                            disabled={busy}
+                            onClick={() => void removeMaterial(material)}
+                          >
+                            移除
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
+        <form className="material-add" onSubmit={(event) => void addMaterial(event)}>
+          <Field label="科目">
+            <select
+              value={addSubjectId}
+              disabled={treeFailed || subjectOptions.length === 0}
+              onChange={(event) => setAddSubjectId(event.target.value)}
+            >
+              {subjectOptions.length === 0 && <option value="">无可用科目</option>}
+              {subjectOptions.map((subject) => (
+                <option key={subject.id} value={subject.id}>
+                  {subject.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="标题">
+            <input
+              value={addTitle}
+              maxLength={120}
+              required
+              placeholder="如：电路理论·基础篇"
+              onChange={(event) => setAddTitle(event.target.value)}
+            />
+          </Field>
+          <Field label="类型">
+            <select
+              value={addKind}
+              onChange={(event) =>
+                setAddKind(event.target.value as MaterialKind)
+              }
+            >
+              {MATERIAL_KINDS.map((kind) => (
+                <option key={kind.value} value={kind.value}>
+                  {kind.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="版本（可选）">
+            <input
+              value={addEdition}
+              maxLength={80}
+              placeholder="如：第二版"
+              onChange={(event) => setAddEdition(event.target.value)}
+            />
+          </Field>
+          <div className="material-add-action">
+            <Button
+              type="submit"
+              variant="primary"
+              busy={adding}
+              busyLabel="添加中…"
+              disabled={treeFailed || subjectOptions.length === 0}
+            >
+              添加资料
+            </Button>
+          </div>
+        </form>
+
+        {materialError && (
+          <p className="form-error" role="alert">
+            {materialError}
+          </p>
+        )}
+        {materialMessage && <p className="message">{materialMessage}</p>}
+      </section>
+
+      <section className="settings-section">
+        <SectionLabel index="03">AI 模型</SectionLabel>
+        <p className="muted">
+          使用任意 OpenAI 兼容接口。API Key 仅加密保存在本机，渲染层不会持有明文。
+        </p>
+
+        {!aiDraft && (
+          <p className="muted">{aiLoadFailed ? '读取失败' : '读取中…'}</p>
+        )}
+
+        {aiDraft && (
+          <div className="settings-form">
+            <label className="inline-check">
+              <input
+                type="checkbox"
+                checked={aiDraft.enabled}
+                onChange={(e) => updateAi('enabled', e.target.checked)}
+              />
+              <span>启用 AI 功能</span>
+            </label>
+
+            <label>
+              Base URL
+              <input
+                value={aiDraft.baseUrl}
+                onChange={(e) => updateAi('baseUrl', e.target.value)}
+                spellCheck={false}
+              />
+            </label>
+
+            <label>
+              模型
+              <input
+                value={aiDraft.model}
+                onChange={(e) => updateAi('model', e.target.value)}
+                spellCheck={false}
+              />
+            </label>
+
+            <div className="ai-key-field">
+              <span className="ai-key-label">API Key</span>
+              {ai?.hasKey && !changingKey ? (
+                <div className="ai-key-row">
+                  <span className="ai-key-mask">{ai.keyMask}</span>
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => {
+                      setChangingKey(true);
+                      updateAi('apiKey', '');
+                    }}
+                  >
+                    更换
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={aiBusy}
+                    onClick={() => void persistAi(true)}
+                  >
+                    清除 Key
+                  </button>
+                </div>
+              ) : (
+                <input
+                  type="password"
+                  value={aiDraft.apiKey}
+                  autoComplete="off"
+                  placeholder={
+                    ai?.secretsAvailable === false
+                      ? '系统不支持加密存储'
+                      : ai?.hasKey
+                        ? '输入新的 API Key'
+                        : '输入 API Key'
+                  }
+                  disabled={ai?.secretsAvailable === false}
+                  onChange={(e) => updateAi('apiKey', e.target.value)}
+                />
+              )}
+              {ai?.secretsAvailable === false && (
+                <p className="form-error">
+                  当前系统不支持加密存储，API Key 不会被保存；其他设置仍可保存。
+                </p>
+              )}
+            </div>
+
+            <label className="inline-check">
+              <input
+                type="checkbox"
+                checked={aiDraft.confirmBeforeSend}
+                onChange={(e) =>
+                  updateAi('confirmBeforeSend', e.target.checked)
+                }
+              />
+              <span>发送前先确认内容</span>
+            </label>
+
+            <label>
+              超时（毫秒）
+              <input
+                type="number"
+                min={1000}
+                max={120000}
+                step={1000}
+                value={aiDraft.timeoutMs}
+                onChange={(e) => updateAi('timeoutMs', Number(e.target.value))}
+              />
+            </label>
+
+            <div className="ai-actions">
+              <button
+                className="primary"
+                disabled={aiBusy}
+                onClick={() => void persistAi()}
+              >
+                {aiBusy ? '正在保存…' : '保存 AI 设置'}
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={testState.status === 'testing'}
+                onClick={() => void testConnection()}
+              >
+                {testState.status === 'testing' ? '正在测试…' : '测试连接'}
+              </button>
+            </div>
+
+            {testState.status === 'success' && (
+              <p className="message">
+                连接成功 · {testState.latencyMs} ms · {testState.model}
+              </p>
+            )}
+            {testState.status === 'failure' && (
+              <p className="form-error">
+                连接失败：{describeTestError(testState.errorCode)}
+              </p>
+            )}
+            {aiMessage && <p className="message">{aiMessage}</p>}
+            <p className="muted">测试连接使用已保存的配置，不会写入任何业务数据。</p>
+          </div>
+        )}
+      </section>
+
+      <section className="settings-section">
+        <SectionLabel index="04">备份</SectionLabel>
+        <p className="muted">
+          备份目录：{settings?.backupDir ?? (settingsFailed ? '读取失败' : '读取中…')}
+        </p>
+        <div className="settings-inline-action">
+          <Button busy={backupBusy} busyLabel="正在导出…" onClick={() => void backup()}>
+            导出备份
+          </Button>
+          {backupMessage && <p className="message">{backupMessage}</p>}
+        </div>
+      </section>
+
+      <section className="settings-section">
+        <SectionLabel index="05">关于</SectionLabel>
+        <dl className="kv">
+          <dt>版本</dt>
+          <dd>{settings?.version ?? (settingsFailed ? '读取失败' : '-')}</dd>
+          <dt>数据库</dt>
+          <dd>{settings?.dbPath ?? (settingsFailed ? '读取失败' : '读取中…')}</dd>
+          <dt>备份目录</dt>
+          <dd>
+            {settings?.backupDir ?? (settingsFailed ? '读取失败' : '读取中…')}
+          </dd>
+        </dl>
+        <p className="muted settings-privacy">
+          本地优先：所有数据只保存在这台电脑，不会上传；日记与笔记原文不会发送给
+          AI；备份只写到本机目录。API Key 加密保存，不会显示或导出。
+        </p>
+      </section>
     </section>
   );
 }

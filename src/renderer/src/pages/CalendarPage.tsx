@@ -11,9 +11,13 @@ import { getStudyDate } from '../../../shared/date';
 import type {
   CalendarDayView,
   CalendarMonthView,
+  SubjectCode,
   Task
 } from '../../../shared/types';
 import { api } from '../api';
+import { Button } from '../components/ui/Button';
+import { Skeleton } from '../components/ui/Skeleton';
+import { formatChineseDate } from '../lib/format';
 
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
 
@@ -32,6 +36,48 @@ function moveErrorOf(error: unknown): string {
   return reason.includes('MAINLINE_LOCKED')
     ? '主线任务不能改期，请留在原日期'
     : reason;
+}
+
+function CalendarSkeleton() {
+  return (
+    <section
+      className="page calendar-page"
+      aria-busy="true"
+      aria-label="正在读取日历"
+    >
+      <div className="page-head calendar-head">
+        <div>
+          <Skeleton width={104} height={36} />
+          <Skeleton width={330} height={14} />
+        </div>
+        <Skeleton width={236} height={34} />
+      </div>
+      <div className="calendar-layout">
+        <section className="cal-month">
+          <div className="cal-weekdays" aria-hidden="true">
+            {WEEKDAYS.map((weekday) => (
+              <span key={weekday} className="cal-weekday">
+                {weekday}
+              </span>
+            ))}
+          </div>
+          <div className="cal-grid" aria-hidden="true">
+            {Array.from({ length: 35 }, (_, index) => (
+              <div
+                key={index}
+                className="cal-cell blank skeleton-cell"
+              />
+            ))}
+          </div>
+        </section>
+        <aside className="calendar-day">
+          <Skeleton width={168} height={24} />
+          <Skeleton lines={4} height={18} />
+          <Skeleton width="100%" height={36} />
+        </aside>
+      </div>
+    </section>
+  );
 }
 
 export default function CalendarPage() {
@@ -149,19 +195,31 @@ export default function CalendarPage() {
     }
   }
 
-  const offset = month
-    ? (new Date(month.year, month.month - 1, 1).getDay() + 6) % 7
-    : 0;
-
-  if (loadError && !month) {
-    return <div className="center-note">{loadError}</div>;
-  }
   if (!month) {
-    return <div className="center-note">正在读取日历…</div>;
+    if (loadError) {
+      return (
+        <section className="page calendar-page">
+          <div className="page-error" role="alert">
+            <span>{loadError}</span>
+            <Button onClick={() => void refresh()}>重试</Button>
+          </div>
+        </section>
+      );
+    }
+    return <CalendarSkeleton />;
   }
+
+  const offset = (new Date(month.year, month.month - 1, 1).getDay() + 6) % 7;
+  const maxPlanned = month.days.reduce(
+    (max, entry) => Math.max(max, entry.plannedMin),
+    0
+  );
+  const subjectColors = new Map(
+    month.subjects.map((subject) => [subject.code, subject.color])
+  );
 
   return (
-    <div className="page calendar-page">
+    <section className="page calendar-page">
       <div className="page-head calendar-head">
         <div>
           <h1>日历</h1>
@@ -170,61 +228,124 @@ export default function CalendarPage() {
           </p>
         </div>
         <div className="calendar-nav">
-          <button onClick={() => goMonth(-1)} aria-label="上个月">‹</button>
-          <strong>{cursor.year} 年 {cursor.month} 月</strong>
-          <button onClick={() => goMonth(1)} aria-label="下个月">›</button>
-          <button onClick={goToday}>今天</button>
+          <button type="button" onClick={() => goMonth(-1)} aria-label="上个月">
+            ‹
+          </button>
+          <strong>
+            {cursor.year} 年 {cursor.month} 月
+          </strong>
+          <button type="button" onClick={() => goMonth(1)} aria-label="下个月">
+            ›
+          </button>
+          <button type="button" onClick={goToday}>
+            今天
+          </button>
         </div>
       </div>
 
-      {loadError && <p className="form-error">{loadError}</p>}
-      {error && <p className="form-error">{error}</p>}
+      {loadError && (
+        <div className="page-error" role="alert">
+          <span>{loadError}</span>
+          <Button onClick={() => void refresh()}>重试</Button>
+        </div>
+      )}
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
 
       <div className="calendar-layout">
-        <section className="calendar-grid" aria-label="月历">
-          {WEEKDAYS.map((weekday) => (
-            <div key={weekday} className="cal-weekday">{weekday}</div>
-          ))}
-          {Array.from({ length: offset }, (_, index) => (
-            <div key={`blank-${index}`} className="cal-cell blank" />
-          ))}
-          {month.days.map((entry) => (
-            <button
-              key={entry.date}
-              type="button"
-              className={`cal-cell${entry.date === selectedDate ? ' selected' : ''}${entry.date === today ? ' today' : ''}`}
-              onClick={() => setSelectedDate(entry.date)}
-              onDoubleClick={() => {
-                setSelectedDate(entry.date);
-                titleRef.current?.focus();
-              }}
-              onDragOver={(event) => event.preventDefault()}
-              onDrop={(event) => {
-                event.preventDefault();
-                const taskId = event.dataTransfer.getData('text/task-id');
-                if (taskId) void handleMove(taskId, entry.date);
-              }}
-            >
-              <span className="cal-date">{Number(entry.date.slice(8))}</span>
-              {entry.hasCheckIn && <span className="cal-dot" title="已打卡" />}
-              <span className="cal-count">
-                {entry.taskCount > 0 ? `${entry.doneCount}/${entry.taskCount}` : ''}
+        <section className="cal-month" aria-label="月历">
+          <div className="cal-weekdays" aria-hidden="true">
+            {WEEKDAYS.map((weekday) => (
+              <span key={weekday} className="cal-weekday">
+                {weekday}
               </span>
-              <span
-                className="cal-load"
-                style={{ width: `${Math.min(100, entry.plannedMin / 6)}%` }}
+            ))}
+          </div>
+          <div className="cal-grid">
+            {Array.from({ length: offset }, (_, index) => (
+              <div
+                key={`blank-${index}`}
+                className="cal-cell blank"
+                aria-hidden="true"
               />
-            </button>
-          ))}
+            ))}
+            {month.days.map((entry) => {
+              const selected = entry.date === selectedDate;
+              const isToday = entry.date === today;
+              const loadWidth =
+                entry.plannedMin > 0 && maxPlanned > 0
+                  ? Math.min(100, Math.max(6, (entry.plannedMin / maxPlanned) * 100))
+                  : 0;
+              return (
+                <button
+                  key={entry.date}
+                  type="button"
+                  className={`cal-cell${selected ? ' selected' : ''}${isToday ? ' today' : ''}`}
+                  aria-pressed={selected}
+                  aria-label={`${entry.date}，${entry.taskCount} 项任务`}
+                  onClick={() => setSelectedDate(entry.date)}
+                  onDoubleClick={() => {
+                    setSelectedDate(entry.date);
+                    titleRef.current?.focus();
+                  }}
+                  onDragOver={(event) => event.preventDefault()}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    const taskId = event.dataTransfer.getData('text/task-id');
+                    if (taskId) void handleMove(taskId, entry.date);
+                  }}
+                >
+                  <span className="cal-cell-top">
+                    <span className="cal-date">
+                      {Number(entry.date.slice(8))}
+                    </span>
+                    <span className="cal-count">
+                      {entry.taskCount > 0
+                        ? `${entry.doneCount}/${entry.taskCount}`
+                        : ''}
+                    </span>
+                  </span>
+                  <span className="cal-dots" aria-hidden="true">
+                    {entry.subjectCodes.map((code: SubjectCode) => (
+                      <span
+                        key={code}
+                        className="cal-subject-dot"
+                        style={{
+                          background:
+                            subjectColors.get(code) ?? 'var(--line-strong)'
+                        }}
+                      />
+                    ))}
+                  </span>
+                  {loadWidth > 0 && (
+                    <span
+                      className="cal-load"
+                      style={{ width: `${loadWidth}%` }}
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </section>
 
-        <aside className="calendar-day">
+        <aside className="calendar-day" aria-label="当天安排">
           <div className="calendar-day-head">
-            <h2>{selectedDate}</h2>
-            <span className="muted">
+            <h2>{formatChineseDate(selectedDate)}</h2>
+            <span
+              className={
+                hasCheckin(day?.dailyLog) ? 'day-checkin checked' : 'day-checkin'
+              }
+            >
               {hasCheckin(day?.dailyLog) ? '已打卡' : '未打卡'}
             </span>
           </div>
+
+          {!day && <Skeleton lines={3} height={18} />}
 
           {day && day.tasks.length === 0 && (
             <p className="empty">这一天还没有安排。先加一件具体的事。</p>
@@ -236,7 +357,6 @@ export default function CalendarPage() {
                 key={task.id}
                 className={`cal-task${task.status === 'done' ? ' done' : ''}${task.isMainline ? ' mainline' : ''}`}
                 draggable={!moving && !task.isMainline}
-                title={task.isMainline ? '主线任务不可改期' : undefined}
                 onDragStart={(event) => {
                   if (task.isMainline) {
                     event.preventDefault();
@@ -253,6 +373,9 @@ export default function CalendarPage() {
                   aria-label={`完成 ${task.title}`}
                 />
                 <span className="cal-task-title">{task.title}</span>
+                {task.isMainline && (
+                  <span className="cal-task-lock">主线不可改期</span>
+                )}
                 <span className="cal-task-min">
                   {completingId === task.id ? '记录中…' : `${task.plannedMin}′`}
                 </span>
@@ -261,38 +384,40 @@ export default function CalendarPage() {
           </ul>
 
           <form className="cal-form" onSubmit={handleCreate}>
-            <label>
-              新任务
-              <input
-                ref={titleRef}
-                value={title}
-                onChange={(event) => setTitle(event.target.value)}
-                placeholder="例如：电路第三章错题 1–10"
-                maxLength={120}
-                required
-              />
-            </label>
-            <label>
-              计划分钟
-              <input
-                type="number"
-                min={5}
-                max={600}
-                value={minutes}
-                onChange={(event) => setMinutes(Number(event.target.value))}
-              />
-            </label>
+            <div className="cal-form-fields">
+              <label>
+                新任务
+                <input
+                  ref={titleRef}
+                  value={title}
+                  onChange={(event) => setTitle(event.target.value)}
+                  placeholder="例如：电路第三章错题 1–10"
+                  maxLength={120}
+                  required
+                />
+              </label>
+              <label>
+                计划分钟
+                <input
+                  type="number"
+                  min={5}
+                  max={600}
+                  value={minutes}
+                  onChange={(event) => setMinutes(Number(event.target.value))}
+                />
+              </label>
+            </div>
             <button className="primary" type="submit" disabled={creating}>
               {creating ? '添加中…' : '加到这一天'}
             </button>
           </form>
 
           {message && <p className="message">{message}</p>}
-          <p className="muted">
-            打卡在<Link to="/">今日</Link>完成；勾选任务时，只有关联了知识节点的任务才会写入学习证据。
+          <p className="cal-day-foot">
+            打卡在<Link to="/">今日</Link>完成；只有关联知识节点的任务才会写入学习证据。
           </p>
         </aside>
       </div>
-    </div>
+    </section>
   );
 }
