@@ -1,10 +1,6 @@
 import type { AiContext } from '../aiContext';
-import {
-  buildSystemPrompt,
-  clampInt,
-  dataBlock,
-  truncate
-} from './prompts';
+import { buildSystemPrompt, dataBlock } from './prompts';
+import { buildRuleDraft } from './concretizeRule';
 import {
   ConcretizeIn,
   ConcretizeOut,
@@ -76,47 +72,7 @@ export const taskConcretize: Capability<
     ].join('\n');
   },
   fallback(ctx: AiContext, input: ConcretizeInput): ConcretizeOutput {
-    // 规则版：节点/任务 + 材料 + 时长 → 粗任务。
-    const sourceTitle =
-      ctx.node?.title ?? ctx.task?.title ?? input.hint ?? '学习任务';
-    const title = truncate(sourceTitle, 60) || '学习任务';
-    const plannedMin = clampInt(
-      ctx.task?.plannedMin ?? Math.min(ctx.profile.capacityMin, 60),
-      10,
-      180
-    );
-
-    const materialIds = new Set(ctx.materials.map((material) => material.id));
-    const materialId =
-      ctx.task?.materialId && materialIds.has(ctx.task.materialId)
-        ? ctx.task.materialId
-        : null;
-    const materialRef = truncate(
-      ctx.task?.materialRef ?? ctx.node?.title ?? '',
-      60
-    );
-
-    const firstMin = clampInt(plannedMin * 0.7, 1, 120);
-    const secondMin = clampInt(plannedMin - firstMin, 1, 120);
-
-    return {
-      title,
-      materialId,
-      materialRef,
-      plannedMin,
-      steps: [
-        {
-          text: truncate(`完成「${title}」的主练习，不翻书`, 60),
-          plannedMin: firstMin
-        },
-        {
-          text: truncate('对答案，记录错题号与错因', 60),
-          plannedMin: secondMin
-        }
-      ],
-      doneCriteria: truncate('能不看资料复述要点，并说出错题原因', 80),
-      rationale: truncate('未使用 AI：按节点、材料与可用时长生成粗任务。', 200),
-      suggestedMaterial: null
-    };
+    // 与引导预览、任务卡片的规则草稿共用同一套规则。
+    return buildRuleDraft(ctx, input);
   }
 };

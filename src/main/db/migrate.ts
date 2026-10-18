@@ -208,9 +208,14 @@ CREATE TABLE IF NOT EXISTS ai_call_log (
 );
 `;
 
+const V3_SQL = `
+ALTER TABLE task ADD COLUMN done_criteria TEXT;
+`;
+
 const MIGRATIONS: { version: number; sql: string }[] = [
   { version: 1, sql: INIT_SQL },
-  { version: 2, sql: V2_SQL }
+  { version: 2, sql: V2_SQL },
+  { version: 3, sql: V3_SQL }
 ];
 
 export function migrate(db: Database.Database): void {

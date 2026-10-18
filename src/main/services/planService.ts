@@ -65,6 +65,7 @@ function insertPlanTasks(
       materialId: null,
       materialRef: null,
       specificity: 'coarse',
+      doneCriteria: null,
       createdAt: nowMs,
       updatedAt: nowMs
     };

@@ -889,3 +889,38 @@ P0 在 `src/shared/privacy.ts` 落地访问矩阵并在 `tests/privacy.test.ts` 
 ### 下次从这里开始
 - Task 6：任务具体化、计时与复盘；可复用 `onboardingPreviewService` 的规则回退入口和 `profile.traits` 画像。
 - 渲染层尚无 DOM 级自动化测试；五步交互目前依赖手工 CDP 验收，后续可补 Playwright/Testing Library。
+
+---
+
+## 2026-10-18 · P0.5 Task 6：任务具体化、步骤、计时与完成复盘
+
+### 做了什么
+- **DB v3**：新增 `ALTER TABLE task ADD COLUMN done_criteria TEXT`；`MIGRATIONS` 增加 v3，v1/v2 原样保留。`Task` / `TaskRow` / `mapTask` / `insertTask` 同步 `doneCriteria`；旧 v2 库升级后 `user_version=3`，旧任务 `done_criteria` 为 `NULL` 且可写。
+- **规则草稿单一来源**：新增 `src/main/ai/capabilities/concretizeRule.ts` 的 `buildRuleDraft(ctx, input)`。材料优先级为「任务已绑定材料 → 同科目第一条 → 材料库第一条」；标题为 `材料名 · 节点/任务标题`（截 60），计划时长 `clamp(task.plannedMin ?? capacity/4, 10, 120)`，两步约 70%/剩余。`taskConcretize.fallback` 与引导首日预览都委托它，不再保留第二套规则。
+- **`taskDraftService`**：
+  - `concretizeTask` 只按 profile 校验任务、取 `listNodeIdsForTask()[0]` 后调用 `task.concretize`，不写 task/task_step；未知 `materialId` 由既有后处理置空。
+  - `confirmTaskDraft` 事务内更新 `title/material_id/material_ref/planned_min/specificity='concrete'/done_criteria/updated_at`，删除旧步骤后按顺序插入；标题 1–60、计划 10–180、步骤 1–6（文本 1–60、分钟 1–120）、引用 ≤60、完成标准 1–80；跨档案资料抛 `MATERIAL_NOT_FOUND`，零写入；其余校验抛 `INVALID_TASK_DRAFT:<field>`。
+  - `debriefTask` 走 `task.debrief`，`run` 失败只返回 fallback；`applyDebrief` 把 `blockerType` 写入该任务最新一条 evidence 的 `meta_json`，`nextAction` 写入 `task.notes`（≤200，不进 AI 上下文），无 evidence 时 no-op。
+- **今日笔记**：`todayService.appendDailyLogNote` 读取学习日（04:00 边界）当天日志，`note` 追加一行并保留 sleep/energy/mood/focus；无日志时其余字段为 null，文本截 600。`todayService` 仍是 daily_log 的唯一读取者。
+- **仓库**：`deleteStepsForTask`（profile 校验）、`getLatestEvidenceForTask` / `updateEvidenceMeta`（新增 `evidenceRepo.ts`）、`setTaskNotes`、`updateTaskDraft`。
+- **IPC / 类型**：新增 `TaskDraft`、`ConfirmTaskDraftInput`、`ApplyDebriefInput`、`AppendDailyNoteInput`、`ConcretizeDraft`、`DebriefDraft`；通道 `task:concretize`、`task:confirmDraft`、`task:toggleStep`、`task:debrief`、`task:applyDebrief`、`log:appendNote`，四处同步并由 `requireProfile()` 保护。`getTodayView` 给主线/配套任务附上有序 `steps`。
+- **渲染层**：新增 `TaskSteps`（逐条勾选、单项 busy、失败保留状态并可重试）、`TaskTimer`（开始/暂停/结束、`mm:ss`、`sessionStorage` 键 `toknow.timer.<taskId>`、刷新恢复、结束向上取整分钟并清存储）、`TaskDebrief`（留空只完成；非空先完成再复盘；AI 成功展示可编辑卡点/下一步；fallback 追加今日笔记并提示；失败保留原文可重试）。`TodayPage` 任务卡展示材料引用、完成标准、步骤、计时与完成区；粗任务可展开规则/AI 草稿，确认前不写库。
+- **测试**：新增 `tests/taskDraft.test.ts`（12）与 `tests/taskSteps.test.ts`（3），更新 `tests/migration-v2.test.ts` 到 v3，并同步 `tests/onboardingPreview.test.ts` 的标题断言（规则统一后的有意变化：`真题 · 传统阅读`、`1000 题 · 函数、极限与连续`）。
+
+### 验证
+- RED（实现前）：`npx vitest run tests/migration-v2.test.ts` 2 failed —— v3 列写入报 `SQLITE_ERROR: no such column: done_criteria`，且 `user_version` 仍为 2（expected 3）。
+- `npm test`：**184 passed（25 files）**（基线 169 / 23）
+- `npm run typecheck`：通过
+- `npm run build`：成功（main 116.85 kB / preload 2.99 kB / renderer 755.71 kB，CSS 16.45 kB）
+- **GUI 实测**（隔离 `--user-data-dir` + CDP，无 Key 路径）：引导建档案 → 今日页粗任务（`主线 · 传统阅读`）→「细化这条」出现「规则草稿」（标题 `1000 题 · 传统阅读`）→ 确认后 `specificity=concrete`、2 条有序步骤、材料引用 `1000 题 · 自选范围`、完成标准显示 → 勾选第一步（落库 `done=1`）→ 计时约 2 秒 → 结束得到实际 1 分钟 → 填写「时间来不及，最后两道没写完」并标记完成 → 提示「AI 暂时不可用，原文已记入今日笔记。」→ 任务卡显示「已完成 · 实际 1 分钟」，`daily_log.note` 为原文、`completedCount=1/3`。AI 成功路径未使用真实 Key/网络，由已有 capabilities/aiService 测试覆盖。
+- 临时进程与数据目录已清理。
+
+### 决策 / 变化
+- 规则草稿的返回类型是 `ConcretizeOutput & { specificity:'coarse' }`：额外字段只用于渲染层标注；`ConcretizeOut.safeParse` 仍然通过，IPC 输出不改变既有契约。
+- 规则材料优先级严格按简报：任务绑定 → 同科目 → 材料库第一条；因此当节点科目没有资料时，可能选中其他科目的第一条材料（标题可见，确认前用户仍可改引用）。
+- `toggleStep` 的 IPC 通道 `task:toggleStep` 是简报 UI 要求的必要补充，仓库层已按 profile 校验。
+- 未新增运行时依赖；页面加载/切页不联网，只有「细化这条」「标记完成（含复盘）」会调用 AI；`planService` 仍不 import `dailyLogRepo`，`task.notes` 不进入 AI 上下文。
+- 未做 Task 7 的设计系统与 Task 8 的今日页重排。
+
+### 下次从这里开始
+- Task 7/8：在现有任务卡局部样式之上再做设计系统与今日页结构，不要回退步骤/计时/复盘契约。

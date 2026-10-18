@@ -192,6 +192,7 @@ describe('generateDailyPlan', () => {
       materialId: null,
       materialRef: null,
       specificity: 'coarse',
+      doneCriteria: null,
       createdAt: now,
       updatedAt: now
     };
@@ -324,6 +325,7 @@ describe('completeTask', () => {
       materialId: null,
       materialRef: null,
       specificity: 'coarse',
+      doneCriteria: null,
       createdAt: now,
       updatedAt: now
     });

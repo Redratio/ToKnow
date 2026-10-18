@@ -123,6 +123,7 @@ export interface Task {
   materialId: string | null;
   materialRef: string | null;
   specificity: Specificity;
+  doneCriteria: string | null;
   steps?: TaskStep[];
   createdAt: number;
   updatedAt: number;
@@ -221,6 +222,67 @@ export interface CompleteTaskInput {
   taskId: string;
   actualMin: number;
   performance: number;
+}
+
+export type BlockerType =
+  | 'concept'
+  | 'calculation'
+  | 'misread'
+  | 'time'
+  | 'state'
+  | 'none';
+
+export interface TaskDraftStep {
+  text: string;
+  plannedMin: number;
+}
+
+/** 具体化草稿：确认前只存在于渲染层，确认后才写入任务与步骤。 */
+export interface TaskDraft {
+  title: string;
+  materialId: string | null;
+  materialRef: string;
+  plannedMin: number;
+  steps: TaskDraftStep[];
+  doneCriteria: string;
+  specificity: Specificity;
+}
+
+export interface ConfirmTaskDraftInput {
+  taskId: string;
+  draft: TaskDraft;
+}
+
+export interface ApplyDebriefInput {
+  taskId: string;
+  blockerType: BlockerType;
+  nextAction: string | null;
+}
+
+export interface AppendDailyNoteInput {
+  text: string;
+}
+
+/** `task.concretize` 的 AI/规则输出（渲染层只需要这几个字段）。 */
+export interface ConcretizeDraft {
+  title: string;
+  materialId: string | null;
+  materialRef: string;
+  plannedMin: number;
+  steps: TaskDraftStep[];
+  doneCriteria: string;
+  rationale: string;
+  suggestedMaterial: { title: string; kind: MaterialKind } | null;
+}
+
+export interface DebriefDraft {
+  blockerType: BlockerType;
+  nextAction: string | null;
+}
+
+export interface DebriefTaskInput {
+  taskId: string;
+  text: string;
 }
 
 export interface CalendarDay {

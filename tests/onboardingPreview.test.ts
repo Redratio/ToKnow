@@ -31,8 +31,9 @@ describe('previewFirstDay', () => {
 
   it('picks the lowest-rated subject and its first chapter', () => {
     const preview = previewFirstDay(previewInput, TODAY);
-    // 英语自评最低，其第一个模块的第一个章节是「传统阅读」。
-    expect(preview.title).toBe('传统阅读');
+    // 英语自评最低，其第一个模块的第一个章节是「传统阅读」；
+    // 规则草稿统一带上同科目的第一条材料名。
+    expect(preview.title).toBe('真题 · 传统阅读');
     expect(preview.plannedMin).toBeGreaterThanOrEqual(10);
     expect(preview.steps.length).toBeGreaterThan(0);
     expect(preview.doneCriteria.length).toBeGreaterThan(0);
@@ -47,7 +48,7 @@ describe('previewFirstDay', () => {
       TODAY
     );
     // 并列时数学优先，其第一个章节是「函数、极限与连续」。
-    expect(preview.title).toBe('函数、极限与连续');
+    expect(preview.title).toBe('1000 题 · 函数、极限与连续');
   });
 
   it('exposes exactly the OnboardingPreview fields', () => {

@@ -126,6 +126,7 @@ function makeFixture() {
     materialId: 'mat-1',
     materialRef: '第 1 章',
     specificity: 'coarse',
+    doneCriteria: null,
     createdAt: now,
     updatedAt: now
   });

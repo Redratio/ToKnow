@@ -145,6 +145,7 @@ export function createManualTask(
     materialId: null,
     materialRef: null,
     specificity: 'coarse',
+    doneCriteria: null,
     createdAt: nowMs,
     updatedAt: nowMs
   };

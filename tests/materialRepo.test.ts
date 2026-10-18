@@ -47,6 +47,7 @@ function makeTask(overrides: Partial<Task> = {}): Task {
     materialId: null,
     materialRef: null,
     specificity: 'coarse',
+    doneCriteria: null,
     createdAt: now,
     updatedAt: now,
     ...overrides

@@ -4,14 +4,20 @@ import type {
   AiSettingsSaveInput,
   AiSettingsView,
   AiTestResult,
+  AppendDailyNoteInput,
+  ApplyDebriefInput,
   BackupResult,
   CalendarDayView,
   CalendarMonthView,
   CompleteTaskInput,
   CompleteTaskResult,
+  ConcretizeDraft,
+  ConfirmTaskDraftInput,
   CreateTaskInput,
   DailyLog,
   DailyLogInput,
+  DebriefDraft,
+  DebriefTaskInput,
   Material,
   MaterialInput,
   MaterialListOptions,
@@ -23,6 +29,7 @@ import type {
   OnboardingResult,
   Profile,
   Task,
+  TaskStep,
   TodayView,
   TreeSubject
 } from './types';
@@ -33,7 +40,13 @@ export const IPC = {
   onboardingPreview: 'profile:onboarding:preview',
   today: 'plan:today',
   completeTask: 'task:complete',
+  concretizeTask: 'task:concretize',
+  confirmTaskDraft: 'task:confirmDraft',
+  toggleStep: 'task:toggleStep',
+  debriefTask: 'task:debrief',
+  applyDebrief: 'task:applyDebrief',
   checkIn: 'log:checkin',
+  appendNote: 'log:appendNote',
   tree: 'tree:get',
   exportBackup: 'backup:export',
   settings: 'app:settings',
@@ -67,7 +80,13 @@ export interface AppApi {
   getOnboardingPreview(input: OnboardingPreviewInput): Promise<OnboardingPreview>;
   getToday(): Promise<TodayView>;
   completeTask(input: CompleteTaskInput): Promise<CompleteTaskResult>;
+  concretizeTask(taskId: string): Promise<AiRunResult<ConcretizeDraft>>;
+  confirmTaskDraft(input: ConfirmTaskDraftInput): Promise<Task>;
+  toggleStep(stepId: string, done: boolean): Promise<TaskStep>;
+  debriefTask(input: DebriefTaskInput): Promise<AiRunResult<DebriefDraft>>;
+  applyDebrief(input: ApplyDebriefInput): Promise<Task>;
   checkIn(input: DailyLogInput): Promise<DailyLog>;
+  appendNote(input: AppendDailyNoteInput): Promise<DailyLog>;
   getTree(): Promise<TreeSubject[]>;
   exportBackup(): Promise<BackupResult>;
   getSettings(): Promise<AppSettings>;

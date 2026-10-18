@@ -8,14 +8,18 @@ import type {
   AiSettingsSaveInput,
   AiSettingsView,
   AiTestResult,
+  AppendDailyNoteInput,
+  ApplyDebriefInput,
   BackupResult,
   CalendarDayView,
   CalendarMonthView,
   CompleteTaskInput,
   CompleteTaskResult,
+  ConfirmTaskDraftInput,
   CreateTaskInput,
   DailyLog,
   DailyLogInput,
+  DebriefTaskInput,
   Material,
   MaterialInput,
   MaterialListOptions,
@@ -27,6 +31,7 @@ import type {
   OnboardingResult,
   Profile,
   Task,
+  TaskStep,
   TodayView,
   TreeSubject
 } from '../shared/types';
@@ -39,6 +44,7 @@ import {
 import type { SecretStore } from './ai/secretStore';
 import { getActiveProfile } from './repositories/profileRepo';
 import { upsertDailyLog } from './repositories/dailyLogRepo';
+import { toggleStep as toggleStepRepo } from './repositories/taskStepRepo';
 import { exportBackup as exportBackupService } from './services/backupService';
 import {
   createManualTask,
@@ -52,7 +58,16 @@ import {
   updateMaterial as updateMaterialService
 } from './services/materialService';
 import { completeTask as completeTaskService } from './services/planService';
-import { getTodayView } from './services/todayService';
+import {
+  applyDebrief as applyDebriefService,
+  concretizeTask as concretizeTaskService,
+  confirmTaskDraft as confirmTaskDraftService,
+  debriefTask as debriefTaskService
+} from './services/taskDraftService';
+import {
+  appendDailyLogNote,
+  getTodayView
+} from './services/todayService';
 import { submitOnboarding as submitOnboardingService } from './services/onboardingService';
 import { previewFirstDay } from './services/onboardingPreviewService';
 import { getTree as getTreeService } from './services/treeService';
@@ -86,8 +101,47 @@ export function createHandlers(ctx: HandlerContext) {
       getTodayView(ctx.db, requireProfile().id, getStudyDate(new Date()), Date.now()),
     completeTask: (input: CompleteTaskInput): CompleteTaskResult =>
       completeTaskService(ctx.db, requireProfile().id, input, Date.now()),
+    concretizeTask: (taskId: string) =>
+      concretizeTaskService(
+        ctx.db,
+        ctx.secrets,
+        requireProfile().id,
+        taskId
+      ),
+    confirmTaskDraft: (input: ConfirmTaskDraftInput): Task =>
+      confirmTaskDraftService(
+        ctx.db,
+        requireProfile().id,
+        input,
+        Date.now()
+      ),
+    toggleStep: (stepId: string, done: boolean): TaskStep =>
+      toggleStepRepo(
+        ctx.db,
+        requireProfile().id,
+        stepId,
+        done,
+        Date.now()
+      ),
+    debriefTask: (input: DebriefTaskInput) =>
+      debriefTaskService(
+        ctx.db,
+        ctx.secrets,
+        requireProfile().id,
+        input.taskId,
+        input.text
+      ),
+    applyDebrief: (input: ApplyDebriefInput): Task =>
+      applyDebriefService(ctx.db, requireProfile().id, input, Date.now()),
     checkIn: (input: DailyLogInput): DailyLog =>
       upsertDailyLog(ctx.db, requireProfile().id, input, Date.now()),
+    appendNote: (input: AppendDailyNoteInput): DailyLog =>
+      appendDailyLogNote(
+        ctx.db,
+        requireProfile().id,
+        input.text,
+        Date.now()
+      ),
     getTree: (): TreeSubject[] => getTreeService(ctx.db, requireProfile().id),
     exportBackup: (): Promise<BackupResult> =>
       exportBackupService(ctx.db, ctx.backupDir),
@@ -141,8 +195,29 @@ export function registerIpc(ipcMain: IpcMain, handlers: AppHandlers): void {
   ipcMain.handle(IPC.completeTask, (_event, input: CompleteTaskInput) =>
     handlers.completeTask(input)
   );
+  ipcMain.handle(IPC.concretizeTask, (_event, taskId: string) =>
+    handlers.concretizeTask(taskId)
+  );
+  ipcMain.handle(
+    IPC.confirmTaskDraft,
+    (_event, input: ConfirmTaskDraftInput) => handlers.confirmTaskDraft(input)
+  );
+  ipcMain.handle(
+    IPC.toggleStep,
+    (_event, stepId: string, done: boolean) =>
+      handlers.toggleStep(stepId, done)
+  );
+  ipcMain.handle(IPC.debriefTask, (_event, input: DebriefTaskInput) =>
+    handlers.debriefTask(input)
+  );
+  ipcMain.handle(IPC.applyDebrief, (_event, input: ApplyDebriefInput) =>
+    handlers.applyDebrief(input)
+  );
   ipcMain.handle(IPC.checkIn, (_event, input: DailyLogInput) =>
     handlers.checkIn(input)
+  );
+  ipcMain.handle(IPC.appendNote, (_event, input: AppendDailyNoteInput) =>
+    handlers.appendNote(input)
   );
   ipcMain.handle(IPC.tree, () => handlers.getTree());
   ipcMain.handle(IPC.exportBackup, () => handlers.exportBackup());

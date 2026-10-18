@@ -8,7 +8,15 @@ const api: AppApi = {
     ipcRenderer.invoke(IPC.onboardingPreview, input),
   getToday: () => ipcRenderer.invoke(IPC.today),
   completeTask: (input) => ipcRenderer.invoke(IPC.completeTask, input),
+  concretizeTask: (taskId) => ipcRenderer.invoke(IPC.concretizeTask, taskId),
+  confirmTaskDraft: (input) =>
+    ipcRenderer.invoke(IPC.confirmTaskDraft, input),
+  toggleStep: (stepId, done) =>
+    ipcRenderer.invoke(IPC.toggleStep, stepId, done),
+  debriefTask: (input) => ipcRenderer.invoke(IPC.debriefTask, input),
+  applyDebrief: (input) => ipcRenderer.invoke(IPC.applyDebrief, input),
   checkIn: (input) => ipcRenderer.invoke(IPC.checkIn, input),
+  appendNote: (input) => ipcRenderer.invoke(IPC.appendNote, input),
   getTree: () => ipcRenderer.invoke(IPC.tree),
   exportBackup: () => ipcRenderer.invoke(IPC.exportBackup),
   getSettings: () => ipcRenderer.invoke(IPC.settings),

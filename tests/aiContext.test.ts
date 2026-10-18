@@ -59,6 +59,7 @@ function insertFixtureTask(
     materialId: task.materialId,
     materialRef: '第 1 章',
     specificity: 'coarse',
+    doneCriteria: null,
     createdAt: NOW,
     updatedAt: NOW
   });

@@ -315,3 +315,65 @@ select:focus-visible, a:focus-visible {
   .calendar-layout { grid-template-columns: 1fr; }
   .cal-cell { min-height: 62px; }
 }
+
+/* Task 6：步骤、计时、完成复盘与具体化草稿（只补局部样式） */
+.task-material { margin: 10px 0 0; color: var(--ink-soft); font-size: 13px; }
+.task-criteria { margin: 6px 0 0; color: var(--ink); font-size: 13px; }
+.task-steps {
+  margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line);
+}
+.task-steps h4, .debrief-panel h4 {
+  margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--ink-soft);
+}
+.task-steps ol {
+  list-style: none; margin: 0; padding: 0;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.step-row {
+  flex-direction: row; align-items: center; gap: 10px; color: var(--ink);
+}
+.step-row input[type="checkbox"] {
+  width: 16px; height: 16px; accent-color: var(--accent);
+}
+.step-text { flex: 1; font-size: 14px; }
+.step.done .step-text { text-decoration: line-through; color: var(--ink-soft); }
+.task-timer {
+  display: flex; align-items: center; gap: 10px;
+  margin-top: 14px; flex-wrap: wrap;
+}
+.timer-display {
+  font-family: Consolas, monospace; font-size: 20px; letter-spacing: 1px;
+}
+.task-complete {
+  margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--line);
+  display: flex; flex-direction: column; gap: 12px; align-items: flex-start;
+}
+.task-complete label { width: 100%; }
+.task-complete textarea { width: 100%; }
+.draft-panel {
+  margin: 14px 0; padding: 14px; border: 1px dashed var(--accent);
+  border-radius: 10px; background: var(--accent-soft);
+  display: flex; flex-direction: column; gap: 10px;
+}
+.draft-head {
+  display: flex; gap: 12px; flex-wrap: wrap; align-items: baseline;
+}
+.draft-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 140px; gap: 10px;
+}
+.draft-steps { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.draft-step { display: flex; align-items: center; gap: 8px; width: 100%; }
+.draft-step input { flex: 1; min-width: 0; }
+.draft-step input.draft-step-min { flex: 0 0 80px; }
+.draft-step-index { width: 18px; color: var(--ink-soft); font-size: 12px; }
+.debrief-panel {
+  width: 100%; padding: 12px; border: 1px solid var(--line);
+  border-radius: 10px; background: #fff;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.debrief-panel label { width: 100%; }
+.debrief-noted {
+  padding: 10px 12px; border: 1px dashed var(--line); border-radius: 8px;
+  color: var(--ink-soft); font-size: 13px;
+}
+.debrief-noted p { margin: 0 0 8px; }

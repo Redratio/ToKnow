@@ -201,6 +201,7 @@ export interface TaskRow {
   material_id: string | null;
   material_ref: string | null;
   specificity: Specificity;
+  done_criteria: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -223,6 +224,7 @@ export function mapTask(row: TaskRow): Task {
     materialId: row.material_id,
     materialRef: row.material_ref,
     specificity: row.specificity,
+    doneCriteria: row.done_criteria,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };

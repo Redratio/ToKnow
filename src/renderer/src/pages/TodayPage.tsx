@@ -1,6 +1,14 @@
 import { useEffect, useState } from 'react';
-import type { Task, TodayView } from '../../../shared/types';
+import type {
+  ConcretizeDraft,
+  Task,
+  TaskDraft,
+  TodayView
+} from '../../../shared/types';
 import { api } from '../api';
+import TaskDebrief from '../components/TaskDebrief';
+import TaskSteps from '../components/TaskSteps';
+import TaskTimer from '../components/TaskTimer';
 
 function reasonOf(error: unknown): string {
   const raw = String(error);
@@ -21,34 +29,237 @@ function clampNumber(raw: string, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+function DraftPanel({
+  draft,
+  source,
+  materialNames,
+  busy,
+  onDraft,
+  onCancel,
+  onConfirm
+}: {
+  draft: ConcretizeDraft;
+  source: 'ai' | 'fallback';
+  materialNames: Record<string, string>;
+  busy: boolean;
+  onDraft: (next: ConcretizeDraft) => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  function updateStep(
+    index: number,
+    patch: Partial<{ text: string; plannedMin: number }>
+  ): void {
+    onDraft({
+      ...draft,
+      steps: draft.steps.map((step, current) =>
+        current === index ? { ...step, ...patch } : step
+      )
+    });
+  }
+
+  const materialName = draft.materialId
+    ? materialNames[draft.materialId]
+    : null;
+
+  return (
+    <div className="draft-panel">
+      <div className="draft-head">
+        <strong>{source === 'ai' ? 'AI 草稿 · 请确认' : '规则草稿'}</strong>
+        <span className="muted">
+          {materialName
+            ? `材料：${materialName}`
+            : draft.suggestedMaterial
+              ? `建议新增材料：${draft.suggestedMaterial.title}`
+              : '未绑定材料'}
+        </span>
+      </div>
+
+      <label>
+        标题
+        <input
+          value={draft.title}
+          maxLength={60}
+          onChange={(event) =>
+            onDraft({ ...draft, title: event.target.value })
+          }
+        />
+      </label>
+
+      <div className="draft-row">
+        <label>
+          材料引用
+          <input
+            value={draft.materialRef}
+            maxLength={60}
+            placeholder="如第 3 章 12–20 题"
+            onChange={(event) =>
+              onDraft({ ...draft, materialRef: event.target.value })
+            }
+          />
+        </label>
+        <label>
+          计划分钟（10–180）
+          <input
+            type="number"
+            min={10}
+            max={180}
+            value={draft.plannedMin}
+            onChange={(event) =>
+              onDraft({
+                ...draft,
+                plannedMin: clampNumber(event.target.value, 10, 180)
+              })
+            }
+          />
+        </label>
+      </div>
+
+      <div className="draft-steps">
+        <span className="muted">步骤（1–6 步）</span>
+        {draft.steps.map((step, index) => (
+          <div className="draft-step" key={index}>
+            <span className="draft-step-index">{index + 1}</span>
+            <input
+              value={step.text}
+              maxLength={60}
+              aria-label={`步骤 ${index + 1} 文本`}
+              onChange={(event) =>
+                updateStep(index, { text: event.target.value })
+              }
+            />
+            <input
+              type="number"
+              min={1}
+              max={120}
+              className="draft-step-min"
+              aria-label={`步骤 ${index + 1} 分钟`}
+              value={step.plannedMin}
+              onChange={(event) =>
+                updateStep(index, {
+                  plannedMin: clampNumber(event.target.value, 1, 120)
+                })
+              }
+            />
+            {draft.steps.length > 1 && (
+              <button
+                className="link-button"
+                aria-label={`删除步骤 ${index + 1}`}
+                onClick={() =>
+                  onDraft({
+                    ...draft,
+                    steps: draft.steps.filter(
+                      (_, current) => current !== index
+                    )
+                  })
+                }
+              >
+                删除
+              </button>
+            )}
+          </div>
+        ))}
+        {draft.steps.length < 6 && (
+          <button
+            className="secondary"
+            onClick={() =>
+              onDraft({
+                ...draft,
+                steps: [...draft.steps, { text: '', plannedMin: 10 }]
+              })
+            }
+          >
+            添加步骤
+          </button>
+        )}
+      </div>
+
+      <label>
+        完成标准
+        <input
+          value={draft.doneCriteria}
+          maxLength={80}
+          onChange={(event) =>
+            onDraft({ ...draft, doneCriteria: event.target.value })
+          }
+        />
+      </label>
+
+      <div className="task-actions">
+        <button className="primary" disabled={busy} onClick={onConfirm}>
+          {busy ? '写入中…' : '确认草稿'}
+        </button>
+        <button disabled={busy} onClick={onCancel}>
+          取消
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function TaskCard({
   task,
   mainline,
-  onDone
+  materialNames,
+  onChanged
 }: {
   task: Task;
   mainline: boolean;
-  onDone: () => void;
+  materialNames: Record<string, string>;
+  onChanged: () => void;
 }) {
   const [minutes, setMinutes] = useState(task.plannedMin);
   const [performance, setPerformance] = useState(3);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [justCompleted, setJustCompleted] = useState(false);
 
-  async function complete(): Promise<void> {
-    setBusy(true);
-    setError(null);
+  const [draft, setDraft] = useState<ConcretizeDraft | null>(null);
+  const [draftSource, setDraftSource] = useState<'ai' | 'fallback'>('fallback');
+  const [draftBusy, setDraftBusy] = useState(false);
+  const [draftError, setDraftError] = useState<string | null>(null);
+
+  const materialName = task.materialId
+    ? materialNames[task.materialId]
+    : null;
+
+  async function concretize(): Promise<void> {
+    if (draftBusy) return;
+    setDraftBusy(true);
+    setDraftError(null);
     try {
-      await api.completeTask({
-        taskId: task.id,
-        actualMin: Math.min(600, Math.max(0, minutes)),
-        performance: Math.min(5, Math.max(1, performance))
+      const result = await api.concretizeTask(task.id);
+      setDraft({
+        ...result.output,
+        steps: result.output.steps.map((step) => ({ ...step }))
       });
-      onDone();
+      setDraftSource(result.source === 'ai' ? 'ai' : 'fallback');
     } catch (e) {
-      setError(`完成失败：${reasonOf(e)}`);
+      setDraftError(`生成草稿失败：${reasonOf(e)}`);
     } finally {
-      setBusy(false);
+      setDraftBusy(false);
+    }
+  }
+
+  async function confirmDraft(): Promise<void> {
+    if (!draft || draftBusy) return;
+    setDraftBusy(true);
+    setDraftError(null);
+    const input: TaskDraft = {
+      title: draft.title,
+      materialId: draft.materialId,
+      materialRef: draft.materialRef,
+      plannedMin: draft.plannedMin,
+      steps: draft.steps,
+      doneCriteria: draft.doneCriteria,
+      specificity: 'concrete'
+    };
+    try {
+      await api.confirmTaskDraft({ taskId: task.id, draft: input });
+      setDraft(null);
+      onChanged();
+    } catch (e) {
+      setDraftError(`确认草稿失败：${reasonOf(e)}`);
+    } finally {
+      setDraftBusy(false);
     }
   }
 
@@ -60,11 +271,50 @@ function TaskCard({
         </span>
         <h3>{task.title}</h3>
         <span className="muted">{task.plannedMin} 分钟</span>
+        {task.specificity === 'coarse' && task.status !== 'done' && (
+          <button className="secondary" disabled={draftBusy} onClick={() => void concretize()}>
+            {draftBusy && !draft ? '生成中…' : '细化这条'}
+          </button>
+        )}
       </div>
-      {task.status === 'done' ? (
+
+      {(task.materialRef || materialName) && (
+        <p className="task-material">
+          {materialName ?? '材料'}
+          {task.materialRef ? ` · ${task.materialRef}` : ''}
+        </p>
+      )}
+
+      {task.doneCriteria && (
+        <p className="task-criteria">完成标准：{task.doneCriteria}</p>
+      )}
+
+      {draftError && <p className="form-error">{draftError}</p>}
+
+      {draft && (
+        <DraftPanel
+          draft={draft}
+          source={draftSource}
+          materialNames={materialNames}
+          busy={draftBusy}
+          onDraft={setDraft}
+          onCancel={() => setDraft(null)}
+          onConfirm={() => void confirmDraft()}
+        />
+      )}
+
+      {task.status === 'done' && !justCompleted ? (
         <p className="done-note">已完成 · 实际 {task.actualMin} 分钟</p>
       ) : (
         <>
+          <TaskSteps
+            steps={task.steps ?? []}
+            onChanged={onChanged}
+          />
+          <TaskTimer
+            taskId={task.id}
+            onEnd={(timerMinutes) => setMinutes(timerMinutes)}
+          />
           <div className="task-actions">
             <label>
               实际分钟
@@ -73,7 +323,9 @@ function TaskCard({
                 min={0}
                 max={600}
                 value={minutes}
-                onChange={(e) => setMinutes(clampNumber(e.target.value, 0, 600))}
+                onChange={(e) =>
+                  setMinutes(clampNumber(e.target.value, 0, 600))
+                }
               />
             </label>
             <label>
@@ -88,11 +340,20 @@ function TaskCard({
                 }
               />
             </label>
-            <button className="primary" disabled={busy} onClick={() => void complete()}>
-              {busy ? '记录中…' : '标记完成'}
-            </button>
           </div>
-          {error && <p className="form-error">{error}</p>}
+          <TaskDebrief
+            taskId={task.id}
+            actualMin={minutes}
+            performance={performance}
+            onCompleted={() => {
+              setJustCompleted(true);
+              onChanged();
+            }}
+            onFinished={() => {
+              setJustCompleted(false);
+              onChanged();
+            }}
+          />
         </>
       )}
     </article>
@@ -101,6 +362,9 @@ function TaskCard({
 
 export default function TodayPage() {
   const [view, setView] = useState<TodayView | null>(null);
+  const [materialNames, setMaterialNames] = useState<Record<string, string>>(
+    {}
+  );
   const [error, setError] = useState<string | null>(null);
   const [sleep, setSleep] = useState('');
   const [energy, setEnergy] = useState(3);
@@ -127,6 +391,22 @@ export default function TodayPage() {
   }
 
   useEffect(load, []);
+
+  // 材料名只加载一次；用于把任务上的 materialId 显示成可读名称。
+  useEffect(() => {
+    api
+      .listMaterials({ includeInactive: true })
+      .then((materials) => {
+        setMaterialNames(
+          Object.fromEntries(
+            materials.map((material) => [material.id, material.title])
+          )
+        );
+      })
+      .catch(() => {
+        // 材料名只是展示信息，读取失败不影响任务卡片。
+      });
+  }, []);
 
   async function checkIn(): Promise<void> {
     if (!view || checkinBusy) return;
@@ -169,7 +449,12 @@ export default function TodayPage() {
       </div>
 
       {view.plan.mainline ? (
-        <TaskCard task={view.plan.mainline} mainline onDone={load} />
+        <TaskCard
+          task={view.plan.mainline}
+          mainline
+          materialNames={materialNames}
+          onChanged={load}
+        />
       ) : view.plan.supporting.length === 0 ? (
         <div className="empty">今天的计划已清空。休息，或做一次自由复习。</div>
       ) : null}
@@ -178,7 +463,13 @@ export default function TodayPage() {
         <div className="supporting">
           <h2>配套</h2>
           {view.plan.supporting.map((task) => (
-            <TaskCard key={task.id} task={task} mainline={false} onDone={load} />
+            <TaskCard
+              key={task.id}
+              task={task}
+              mainline={false}
+              materialNames={materialNames}
+              onChanged={load}
+            />
           ))}
         </div>
       )}

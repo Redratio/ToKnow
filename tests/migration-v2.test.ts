@@ -19,6 +19,7 @@ interface UpgradedTaskRow {
   specificity: string;
   material_id: string | null;
   material_ref: string | null;
+  done_criteria: string | null;
 }
 
 describe('migration v2', () => {
@@ -60,8 +61,18 @@ describe('migration v2', () => {
     expect(task.specificity).toBe('coarse');
     expect(task.material_id).toBeNull();
     expect(task.material_ref).toBeNull();
+    // v3: 旧任务没有完成标准，列为 NULL 且可以正常写入。
+    expect(task.done_criteria).toBeNull();
+    db.prepare("UPDATE task SET done_criteria = '能复述极限定义' WHERE id = 't1'").run();
+    expect(
+      (
+        db.prepare('SELECT done_criteria FROM task WHERE id = ?').get('t1') as {
+          done_criteria: string | null;
+        }
+      ).done_criteria
+    ).toBe('能复述极限定义');
 
-    expect(db.pragma('user_version', { simple: true })).toBe(2);
+    expect(db.pragma('user_version', { simple: true })).toBe(3);
     expect(
       db
         .prepare(
@@ -91,7 +102,7 @@ describe('migration v2', () => {
     const db = createDb(path.join(dir, 'a.db'));
     migrate(db);
     migrate(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(2);
+    expect(db.pragma('user_version', { simple: true })).toBe(3);
     db.close();
   });
 });

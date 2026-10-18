@@ -38,6 +38,16 @@ export function listSteps(
   return rows.map(mapTaskStep);
 }
 
+/** 删除某任务的旧步骤（确认草稿时整体替换）。先校验 profile 归属。 */
+export function deleteStepsForTask(
+  db: Database.Database,
+  taskId: string,
+  profileId: string
+): void {
+  assertTaskOwned(db, taskId, profileId);
+  db.prepare('DELETE FROM task_step WHERE task_id = ?').run(taskId);
+}
+
 export function insertSteps(
   db: Database.Database,
   taskId: string,

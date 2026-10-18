@@ -18,9 +18,9 @@ export function insertTask(db: Database.Database, task: Task): void {
     `INSERT INTO task
       (id, profile_id, title, type, planned_min, actual_min, scheduled_date,
        status, priority_score, is_mainline, source, locked, notes,
-       material_id, material_ref, specificity,
+       material_id, material_ref, specificity, done_criteria,
        created_at, updated_at, deleted_at, device_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`
   ).run(
     task.id,
     task.profileId,
@@ -38,6 +38,7 @@ export function insertTask(db: Database.Database, task: Task): void {
     task.materialId,
     task.materialRef,
     task.specificity,
+    task.doneCriteria,
     task.createdAt,
     task.updatedAt,
     'local'
@@ -124,6 +125,53 @@ export function markTaskDone(
   db.prepare(
     `UPDATE task SET status = 'done', actual_min = ?, updated_at = ? WHERE id = ?`
   ).run(actualMin, nowMs, taskId);
+}
+
+export interface TaskDraftPatch {
+  title: string;
+  materialId: string | null;
+  materialRef: string | null;
+  plannedMin: number;
+  doneCriteria: string;
+}
+
+/** 确认具体化草稿：只更新草稿字段，并把 specificity 置为 concrete。 */
+export function updateTaskDraft(
+  db: Database.Database,
+  taskId: string,
+  profileId: string,
+  patch: TaskDraftPatch,
+  nowMs: number
+): void {
+  db.prepare(
+    `UPDATE task
+     SET title = ?, material_id = ?, material_ref = ?, planned_min = ?,
+         specificity = 'concrete', done_criteria = ?, updated_at = ?
+     WHERE id = ? AND profile_id = ? AND deleted_at IS NULL`
+  ).run(
+    patch.title,
+    patch.materialId,
+    patch.materialRef,
+    patch.plannedMin,
+    patch.doneCriteria,
+    nowMs,
+    taskId,
+    profileId
+  );
+}
+
+/** 复盘产生的下一步动作只写 task.notes；该字段永不进入 AI 上下文。 */
+export function setTaskNotes(
+  db: Database.Database,
+  taskId: string,
+  profileId: string,
+  notes: string | null,
+  nowMs: number
+): void {
+  db.prepare(
+    `UPDATE task SET notes = ?, updated_at = ?
+     WHERE id = ? AND profile_id = ? AND deleted_at IS NULL`
+  ).run(notes, nowMs, taskId, profileId);
 }
 
 export function listNodeIdsForTask(
