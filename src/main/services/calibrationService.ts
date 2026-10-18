@@ -37,6 +37,8 @@ function isRecentlyDismissed(
 ): boolean {
   const raw = getSetting<unknown>(db, DISMISSED_AT_KEY, null);
   if (typeof raw !== 'number' || !Number.isFinite(raw)) return false;
+  // 未来时间戳属于异常数据，不能因此把提示无限期压住。
+  if (raw > nowMs) return false;
   return nowMs - raw < DISMISS_MS;
 }
 
@@ -73,13 +75,12 @@ export function getCalibration(
 
   let plannedMin = 0;
   let actualMin = 0;
-  let sampleDays = 0;
+  // 分组结果里每一行都代表一个至少有一条未删除任务的自然日，即使计划为 0
+  // 也算样本日；计划分钟为 0 只会影响比例的分母。
+  const sampleDays = rows.length;
   for (const row of rows) {
-    const planned = row.plannedMin ?? 0;
-    plannedMin += planned;
+    plannedMin += row.plannedMin ?? 0;
     actualMin += row.actualMin ?? 0;
-    // 只有当天确实有正计划分钟时才算一个样本日。
-    if (planned > 0) sampleDays += 1;
   }
 
   if (sampleDays < MIN_SAMPLE_DAYS) return null;

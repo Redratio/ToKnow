@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { getProfileById } from '../src/main/repositories/profileRepo';
+import { setSetting } from '../src/main/repositories/settingRepo';
 import { insertTask } from '../src/main/repositories/taskRepo';
 import {
   applyCalibration,
@@ -249,5 +250,116 @@ describe('getCalibration', () => {
     });
     expect(getCalibration(capDb, 'profile-test', NOW)?.suggestedMin).toBe(900);
     capDb.close();
+  });
+
+  it('counts a day with a non-deleted task even when planned minutes are zero', () => {
+    const db = makeTestDb();
+    insertTestProfile(db);
+    setCapacity(db, 'profile-test', 300);
+    // 三天 78%，第四天计划 0 但实际 10：只有把零计划日计入样本才够 4 天。
+    ['2026-10-14', '2026-10-15', '2026-10-16'].forEach((date, index) => {
+      addTask(db, 'profile-test', `zero-fixture-${index}`, date, 100, 78);
+    });
+    addTask(db, 'profile-test', 'zero-planned', '2026-10-17', 0, 10);
+
+    expect(getCalibration(db, 'profile-test', NOW)).toEqual({
+      currentMin: 300,
+      suggestedMin: 270,
+      sampleDays: 4,
+      actualRatio: 0.81,
+      reason: '近 7 天完成计划的 81%，建议把日容量从 300 调到 270。'
+    });
+    db.close();
+  });
+
+  it('ignores a malformed dismissedAt value', () => {
+    const db = makeTestDb();
+    insertTestProfile(db);
+    setCapacity(db, 'profile-test', 300);
+    seedSeventyEightPercent(db, 'profile-test', SEED_DAYS, 'seed');
+    setSetting(db, 'calibration.dismissedAt', 'not-a-number', NOW);
+
+    expect(getCalibration(db, 'profile-test', NOW)).not.toBeNull();
+    db.close();
+  });
+
+  it('ignores a future dismissedAt timestamp', () => {
+    const db = makeTestDb();
+    insertTestProfile(db);
+    setCapacity(db, 'profile-test', 300);
+    seedSeventyEightPercent(db, 'profile-test', SEED_DAYS, 'seed');
+    setSetting(db, 'calibration.dismissedAt', NOW + 86_400_000, NOW);
+
+    expect(getCalibration(db, 'profile-test', NOW)).not.toBeNull();
+    db.close();
+  });
+
+  it('returns null at 4% inside the dead band', () => {
+    const db = makeTestDb();
+    insertTestProfile(db);
+    setCapacity(db, 'profile-test', 300);
+    SEED_DAYS.forEach((date, index) => {
+      addTask(db, 'profile-test', `band-4-${index}`, date, 100, 96);
+    });
+
+    expect(getCalibration(db, 'profile-test', NOW)).toBeNull();
+    db.close();
+  });
+
+  it('suggests at 6% outside the dead band', () => {
+    const db = makeTestDb();
+    insertTestProfile(db);
+    setCapacity(db, 'profile-test', 300);
+    SEED_DAYS.forEach((date, index) => {
+      addTask(db, 'profile-test', `band-6-${index}`, date, 100, 94);
+    });
+
+    expect(getCalibration(db, 'profile-test', NOW)?.suggestedMin).toBe(282);
+    db.close();
+  });
+
+  it('returns null when the rounded suggestion equals the current capacity', () => {
+    const db = makeTestDb();
+    insertTestProfile(db);
+    setCapacity(db, 'profile-test', 60);
+    SEED_DAYS.forEach((date, index) => {
+      addTask(db, 'profile-test', `same-${index}`, date, 100, 95);
+    });
+
+    expect(getCalibration(db, 'profile-test', NOW)).toBeNull();
+    db.close();
+  });
+
+  it('includes a sample day exactly at today-1', () => {
+    const db = makeTestDb();
+    insertTestProfile(db);
+    setCapacity(db, 'profile-test', 300);
+    ['2026-10-14', '2026-10-15', '2026-10-16', '2026-10-17'].forEach(
+      (date, index) => {
+        addTask(db, 'profile-test', `boundary-${index}`, date, 100, 78);
+      }
+    );
+
+    const suggestion = getCalibration(db, 'profile-test', NOW);
+    expect(suggestion?.sampleDays).toBe(4);
+    expect(suggestion?.suggestedMin).toBe(270);
+    db.close();
+  });
+
+  it('throws NO_CALIBRATION when accepting after the data changed', () => {
+    const db = makeTestDb();
+    insertTestProfile(db);
+    setCapacity(db, 'profile-test', 300);
+    seedSeventyEightPercent(db, 'profile-test', SEED_DAYS, 'seed');
+    expect(getCalibration(db, 'profile-test', NOW)).not.toBeNull();
+
+    // 页面停留期间数据变成 100%：重新计算落在死区，旧建议不能再生效。
+    db.prepare("UPDATE task SET actual_min = planned_min WHERE id LIKE 'seed-%'").run();
+
+    expect(() => applyCalibration(db, 'profile-test', true, NOW)).toThrow(
+      'NO_CALIBRATION'
+    );
+    expect(getProfileById(db, 'profile-test')?.dailyCapacityMin).toBe(300);
+    db.close();
   });
 });
