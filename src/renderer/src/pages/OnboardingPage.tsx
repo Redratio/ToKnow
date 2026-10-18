@@ -168,6 +168,7 @@ export default function OnboardingPage({
   const previewRequested = useRef(false);
   const previewToken = useRef(0);
   const interviewTriggerRef = useRef<HTMLButtonElement>(null);
+  const interviewRetryRef = useRef<HTMLButtonElement>(null);
   const interviewInvokerRef = useRef<HTMLElement | null>(null);
   const confirmPanelRef = useRef<HTMLDivElement>(null);
   const restoreInterviewFocusRef = useRef(false);
@@ -229,10 +230,13 @@ export default function OnboardingPage({
     ) {
       restoreInterviewFocusRef.current = false;
       // 首次、重试、错误重试都可能打开确认；优先还给实际触发元素。
+      // 确认期间草稿面板会卸载，取消后重挂载的是新的重试按钮，因此再用 ref 兜底。
       const invoker = interviewInvokerRef.current;
       interviewInvokerRef.current = null;
       if (invoker?.isConnected) {
         invoker.focus();
+      } else if (interviewRetryRef.current) {
+        interviewRetryRef.current.focus();
       } else {
         interviewTriggerRef.current?.focus();
       }
@@ -1010,6 +1014,7 @@ export default function OnboardingPage({
                     <div className="onboarding-actions">
                       <button
                         type="button"
+                        ref={interviewRetryRef}
                         onClick={requestInterviewConfirm}
                         disabled={aiBusy}
                       >
