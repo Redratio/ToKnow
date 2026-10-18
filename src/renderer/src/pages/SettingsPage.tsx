@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react';
 import type { AppSettings } from '../../../shared/ipc';
-import type { AiConfig, AiSettingsView } from '../../../shared/types';
+import type { AiSettingsView } from '../../../shared/types';
+import {
+  buildAiSettingsSavePayload,
+  toAiSettingsDraft,
+  type AiSettingsDraft
+} from '../lib/aiSettingsForm';
 import { api } from '../api';
 
 type TestState =
@@ -11,10 +16,13 @@ type TestState =
 
 const SAVE_ERROR_TEXT: Record<string, string> = {
   'INVALID_AI_CONFIG:base_url': 'Base URL 格式不正确',
+  'INVALID_AI_CONFIG:insecure_url':
+    '仅 localhost / 127.0.0.1 可使用 http://，其他地址请使用 https://',
   'INVALID_AI_CONFIG:model': '模型名不能为空',
   'INVALID_AI_CONFIG:timeout_ms': '超时需在 1000–120000 毫秒之间',
   'INVALID_AI_CONFIG:api_key': 'API Key 格式不正确',
-  SECRETS_UNAVAILABLE: '系统不支持加密存储，密钥未保存'
+  SECRETS_UNAVAILABLE: '系统不支持加密存储，密钥未保存',
+  UNKNOWN: '保存失败，请稍后重试'
 };
 
 const TEST_ERROR_TEXT: Record<string, string> = {
@@ -26,31 +34,22 @@ const TEST_ERROR_TEXT: Record<string, string> = {
   AI_INVALID_RESPONSE: '模型返回格式异常',
   AI_SCHEMA_MISMATCH: '模型返回内容不符合约定',
   AI_KEY_UNAVAILABLE: '无法读取已保存的 API Key',
-  AI_UNKNOWN: '测试失败'
+  AI_UNKNOWN: '测试失败',
+  UNKNOWN: '未知错误'
 };
-
-function toForm(view: AiSettingsView): AiConfig {
-  return {
-    enabled: view.enabled,
-    baseUrl: view.baseUrl,
-    model: view.model,
-    confirmBeforeSend: view.confirmBeforeSend,
-    timeoutMs: view.timeoutMs
-  };
-}
 
 /** Extracts a bare code from an IPC error without exposing a stack. */
 function codeFromError(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = error instanceof Error ? error.message : '';
   const match = /(?:^|:\s)([A-Z][A-Z0-9_]*(?::[a-z_]+)?)$/.exec(message);
-  return match ? match[1] : message;
+  return match ? match[1] : 'UNKNOWN';
 }
 
 function describeTestError(code: string): string {
   if (TEST_ERROR_TEXT[code]) return TEST_ERROR_TEXT[code];
   const http = /^AI_HTTP_(\d{3})$/.exec(code);
   if (http) return `服务返回 HTTP ${http[1]}`;
-  return code;
+  return TEST_ERROR_TEXT.UNKNOWN;
 }
 
 export default function SettingsPage() {
@@ -60,9 +59,8 @@ export default function SettingsPage() {
   const [busy, setBusy] = useState(false);
 
   const [ai, setAi] = useState<AiSettingsView | null>(null);
-  const [aiForm, setAiForm] = useState<AiConfig | null>(null);
+  const [aiDraft, setAiDraft] = useState<AiSettingsDraft | null>(null);
   const [aiLoadFailed, setAiLoadFailed] = useState(false);
-  const [apiKey, setApiKey] = useState('');
   const [changingKey, setChangingKey] = useState(false);
   const [aiMessage, setAiMessage] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
@@ -74,7 +72,7 @@ export default function SettingsPage() {
       .getAiSettings()
       .then((view) => {
         setAi(view);
-        setAiForm(toForm(view));
+        setAiDraft(toAiSettingsDraft(view));
       })
       .catch(() => setAiLoadFailed(true));
   }, []);
@@ -92,28 +90,32 @@ export default function SettingsPage() {
     }
   }
 
-  function updateAi<K extends keyof AiConfig>(key: K, value: AiConfig[K]): void {
-    setAiForm((prev) => (prev ? { ...prev, [key]: value } : prev));
+  function updateAi<K extends keyof AiSettingsDraft>(
+    key: K,
+    value: AiSettingsDraft[K]
+  ): void {
+    setAiDraft((prev) => (prev ? { ...prev, [key]: value } : prev));
   }
 
-  async function saveAi(): Promise<void> {
-    if (!aiForm) return;
+  async function persistAi(clearKeyRequested = false): Promise<void> {
+    if (!aiDraft) return;
     setAiBusy(true);
     setAiMessage('');
     try {
-      const keyToSend =
-        changingKey && apiKey.trim().length > 0 ? apiKey.trim() : undefined;
-      const view = await api.saveAiSettings(
-        keyToSend === undefined ? aiForm : { ...aiForm, apiKey: keyToSend }
+      const payload = buildAiSettingsSavePayload(
+        { ...aiDraft, clearKeyRequested },
+        ai
       );
+      const view = await api.saveAiSettings(payload);
       setAi(view);
-      setAiForm(toForm(view));
-      setApiKey('');
+      setAiDraft(toAiSettingsDraft(view));
       setChangingKey(false);
-      setAiMessage('已保存');
+      setAiMessage(clearKeyRequested ? '已清除 API Key' : '已保存');
     } catch (e) {
       const code = codeFromError(e);
-      setAiMessage(`保存失败：${SAVE_ERROR_TEXT[code] ?? code}`);
+      setAiMessage(
+        `保存失败：${SAVE_ERROR_TEXT[code] ?? SAVE_ERROR_TEXT.UNKNOWN}`
+      );
     } finally {
       setAiBusy(false);
     }
@@ -164,16 +166,16 @@ export default function SettingsPage() {
             使用任意 OpenAI 兼容接口。API Key 仅加密保存在本机，渲染层不会持有明文。
           </p>
 
-          {!aiForm && (
+          {!aiDraft && (
             <p className="muted">{aiLoadFailed ? '读取失败' : '读取中…'}</p>
           )}
 
-          {aiForm && (
+          {aiDraft && (
             <>
               <label className="inline-check">
                 <input
                   type="checkbox"
-                  checked={aiForm.enabled}
+                  checked={aiDraft.enabled}
                   onChange={(e) => updateAi('enabled', e.target.checked)}
                 />
                 <span>启用 AI 功能</span>
@@ -182,7 +184,7 @@ export default function SettingsPage() {
               <label>
                 Base URL
                 <input
-                  value={aiForm.baseUrl}
+                  value={aiDraft.baseUrl}
                   onChange={(e) => updateAi('baseUrl', e.target.value)}
                   spellCheck={false}
                 />
@@ -191,7 +193,7 @@ export default function SettingsPage() {
               <label>
                 模型
                 <input
-                  value={aiForm.model}
+                  value={aiDraft.model}
                   onChange={(e) => updateAi('model', e.target.value)}
                   spellCheck={false}
                 />
@@ -207,16 +209,24 @@ export default function SettingsPage() {
                       className="secondary"
                       onClick={() => {
                         setChangingKey(true);
-                        setApiKey('');
+                        updateAi('apiKey', '');
                       }}
                     >
                       更换
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={aiBusy}
+                      onClick={() => void persistAi(true)}
+                    >
+                      清除 Key
                     </button>
                   </div>
                 ) : (
                   <input
                     type="password"
-                    value={apiKey}
+                    value={aiDraft.apiKey}
                     autoComplete="off"
                     placeholder={
                       ai?.secretsAvailable === false
@@ -226,7 +236,7 @@ export default function SettingsPage() {
                           : '输入 API Key'
                     }
                     disabled={ai?.secretsAvailable === false}
-                    onChange={(e) => setApiKey(e.target.value)}
+                    onChange={(e) => updateAi('apiKey', e.target.value)}
                   />
                 )}
                 {ai?.secretsAvailable === false && (
@@ -239,7 +249,7 @@ export default function SettingsPage() {
               <label className="inline-check">
                 <input
                   type="checkbox"
-                  checked={aiForm.confirmBeforeSend}
+                  checked={aiDraft.confirmBeforeSend}
                   onChange={(e) =>
                     updateAi('confirmBeforeSend', e.target.checked)
                   }
@@ -254,7 +264,7 @@ export default function SettingsPage() {
                   min={1000}
                   max={120000}
                   step={1000}
-                  value={aiForm.timeoutMs}
+                  value={aiDraft.timeoutMs}
                   onChange={(e) => updateAi('timeoutMs', Number(e.target.value))}
                 />
               </label>
@@ -263,7 +273,7 @@ export default function SettingsPage() {
                 <button
                   className="primary"
                   disabled={aiBusy}
-                  onClick={() => void saveAi()}
+                  onClick={() => void persistAi()}
                 >
                   {aiBusy ? '正在保存…' : '保存 AI 设置'}
                 </button>

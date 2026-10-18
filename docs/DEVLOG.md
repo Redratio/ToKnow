@@ -786,3 +786,34 @@ P0 在 `src/shared/privacy.ts` 落地访问矩阵并在 `tests/privacy.test.ts` 
 
 ### 下次从这里开始
 - Task 4：能力注册表与上下文白名单。可复用 `getAiConfig` / `getAiApiKey` / `chatJson`；`aiService.run` 在无 Key 或未启用时走 fallback，并新增 `ai:run` IPC。
+
+---
+
+## 2026-10-18 · P0.5 Task 3 修复轮（评审：1 Critical / 2 Important / 7 Minor）
+
+### 做了什么
+- **Critical：首次输入 Key 被丢弃**。设置页不再用「更换」状态门控密钥提交；新增纯函数 `src/renderer/src/lib/aiSettingsForm.ts` 的 `buildAiSettingsSavePayload(draft, current)`：只要输入框有非空值就发送 `apiKey`，空白则省略（保留旧 Key），显式清除才发送 `null`。设置页改为保存 `AiSettingsDraft`，保存与「清除 Key」都走该纯函数。新增 `tests/aiSettingsForm.test.ts`（6 个 Node 用例）覆盖首次输入、已配置空白、更换后输入、显式清除与草稿不回填掩码。
+- **Important：DeepSeek JSON 模式 400**。`chatJson` 在 messages 不含 `json` 时追加一条 system 指令，并默认发送 `max_tokens: 2048`（`ChatJsonOptions.maxTokens` 可覆盖）；测试连接探针改为 `请只返回 json：{"ping":true}`。测试连接的假 fetch 在 prompt 缺少 `json` 或 `max_tokens < 1024` 时返回 400，旧实现会直接失败。
+- **Important：超时未覆盖响应体读取**。`requestOnce` 现在让同一个 `AbortController` 与定时器贯穿 `fetch` 和 `response.json()`，并用 `Promise.race` 兜底不响应 abort 的 body；新增「headers 立即返回、body 200ms 后才完成、timeout=30ms」用例，断言 `AI_TIMEOUT` 而不是挂起。
+- **Minor 4**：已配置 Key 时显示「清除 Key」按钮（`secretsAvailable === false` 也显示），通过 `apiKey: null` 删除密文与掩码。
+- **Minor 5**：`http:` 仅允许 `localhost` / `127.0.0.1`，其余抛 `INVALID_AI_CONFIG:insecure_url`；`https:` 不受影响。
+- **Minor 6**：保存时把非敏感掩码写入 `ai.keyMask`；`getAiSettings` 只读掩码、不再解密。新增“读取设置不调用 decrypt”的测试。`getAiApiKey` 仍是唯一解密入口。
+- **Minor 7**：`ai.config`、`ai.keyCipher`、`ai.keyMask` 的写入/删除包在单个 `db.transaction` 内。
+- **Minor 8**：渲染层 `codeFromError` 无法解析时返回 `UNKNOWN`，保存/测试失败统一显示通用文案，不再回显原始 IPC 错误。
+- **Minor 9**：`testAiConnection` 优先返回响应里的 `model`（经 `ChatJsonMeta` 捕获），缺失时回退到配置模型。
+- **Minor 10**：`tests/aiSettings.test.ts` 改用 `tests/helpers/secrets.ts`，删除重复的弱实现；测试计数与报告同步更新。
+
+### 验证
+- `npx vitest run tests/modelAdapter.test.ts tests/aiSettings.test.ts tests/aiSettingsForm.test.ts`：26 passed（3 files）
+- `npm test`：**117 passed（19 files）**（修复前 108 / 18）
+- `npm run typecheck`：通过
+- `npm run build`：成功（renderer 695.46 kB）
+- **GUI 实测**（隔离 `--user-data-dir`，CDP 驱动）：全新档案进入设置页 → 输入 `sk-gui-test-ab12` → 不点「更换」直接保存 → 页面显示 `sk-••••ab12` → 点「清除 Key」→ 回到密码输入框。截图：`.superpowers/sdd/2026-10-18-ai-first-p05/task-3-settings.png`。验证进程已退出，临时数据目录已清理。
+
+### 决策 / 变化
+- `chatJson` 第 6 个参数仍是 `retryDelayMs`，第 7 个新增可选 `ChatJsonOptions`（`maxTokens` / `meta`）；Task 4 现有的 5 参数调用不受影响。
+- 旧数据库若已有 `ai.keyCipher` 但没有 `ai.keyMask`，设置页显示 `••••`；下次保存或更换 Key 时会补写掩码。未做启动时回填，避免读取设置时解密。
+- 未改动 `AiSettingsView` 的 `secretsAvailable` 扩展与 `testAiConnection` 的 `{ok:false,errorCode}` 返回形态（评审未要求改）。
+
+### 下次从这里开始
+- Task 4：能力注册表与上下文白名单；复用 `getAiConfig` / `getAiApiKey` / `chatJson`。

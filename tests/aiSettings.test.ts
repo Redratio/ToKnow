@@ -9,24 +9,13 @@ import {
 import type { FetchLike } from '../src/main/ai/modelAdapter';
 import type { SecretStore } from '../src/main/ai/secretStore';
 import { makeTestDb } from './helpers/db';
+import { makeTestSecrets } from './helpers/secrets';
 
 function memorySecrets(): SecretStore {
-  return {
-    available: () => true,
-    encrypt: (plain) => `enc:${Buffer.from(plain, 'utf8').toString('base64')}`,
-    decrypt: (cipher) => Buffer.from(cipher.slice(4), 'base64').toString('utf8')
-  };
+  return makeTestSecrets();
 }
 
-const unavailableSecrets: SecretStore = {
-  available: () => false,
-  encrypt: () => {
-    throw new Error('ENCRYPTION_UNAVAILABLE');
-  },
-  decrypt: () => {
-    throw new Error('ENCRYPTION_UNAVAILABLE');
-  }
-};
+const unavailableSecrets: SecretStore = makeTestSecrets(false);
 
 function settingValue(db: Database.Database, key: string): string | null {
   const row = db
@@ -94,6 +83,7 @@ describe('AI settings', () => {
     expect(settingValue(db, 'ai.config')).not.toContain(apiKey);
     expect(settingValue(db, 'ai.config')).not.toContain('apiKey');
     expect(settingValue(db, 'ai.keyCipher')).not.toContain(apiKey);
+    expect(JSON.parse(settingValue(db, 'ai.keyMask')!)).toBe('sk-••••ab12');
   });
 
   it('keeps the existing key when apiKey is undefined and can clear it with null', () => {
@@ -109,6 +99,7 @@ describe('AI settings', () => {
     expect(cleared.hasKey).toBe(false);
     expect(cleared.keyMask).toBe('');
     expect(settingValue(db, 'ai.keyCipher')).toBeNull();
+    expect(settingValue(db, 'ai.keyMask')).toBeNull();
     db.close();
   });
 
@@ -140,8 +131,21 @@ describe('AI settings', () => {
 
     const view = getAiSettings(db, unavailableSecrets);
     expect(view.hasKey).toBe(true);
-    expect(view.keyMask).toBe('••••');
+    expect(view.keyMask).toBe('sk-••••ab12');
     expect(view.secretsAvailable).toBe(false);
+    db.close();
+  });
+
+  it('never decrypts the key while reading settings', () => {
+    const db = makeTestDb();
+    saveAiSettings(db, memorySecrets(), { apiKey: 'sk-abcdefghijab12' });
+
+    const decrypt = vi.fn(() => 'should-not-be-called');
+    const secrets: SecretStore = { ...memorySecrets(), decrypt };
+    const view = getAiSettings(db, secrets);
+
+    expect(decrypt).not.toHaveBeenCalled();
+    expect(view.keyMask).toBe('sk-••••ab12');
     db.close();
   });
 
@@ -155,7 +159,7 @@ describe('AI settings', () => {
     db.close();
   });
 
-  it('returns latency and model from a successful minimal test request', async () => {
+  it('returns latency and response model from a successful JSON-mode test request', async () => {
     const db = makeTestDb();
     const secrets = memorySecrets();
     saveAiSettings(db, secrets, {
@@ -163,16 +167,40 @@ describe('AI settings', () => {
       apiKey: 'sk-test-abcdef'
     });
 
-    const fetchImpl = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({ choices: [{ message: { content: '{"pong":true}' } }] })
-    });
+    // Mimic DeepSeek JSON mode: reject unless the prompt mentions "json" and
+    // max_tokens is at least 1024.
+    const fetchImpl = vi.fn(
+      async (
+        _url: string,
+        init: { body: string; headers: Record<string, string> }
+      ) => {
+        const body = JSON.parse(init.body) as {
+          messages: { role: string; content: string }[];
+          max_tokens?: number;
+        };
+        const prompt = body.messages.map((m) => m.content).join(' ');
+        if (
+          !/\bjson\b/i.test(prompt) ||
+          typeof body.max_tokens !== 'number' ||
+          body.max_tokens < 1024
+        ) {
+          return { ok: false, status: 400, json: async () => ({}) };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            model: 'deepseek-response-model',
+            choices: [{ message: { content: '{"pong":true}' } }]
+          })
+        };
+      }
+    );
 
     const before = settingValue(db, 'ai.config');
     const result = await testAiConnection(db, secrets, handlerOf(fetchImpl), 0);
 
-    expect(result).toMatchObject({ ok: true, model: 'deepseek-chat' });
+    expect(result).toMatchObject({ ok: true, model: 'deepseek-response-model' });
     if (result.ok) expect(result.latencyMs).toBeGreaterThanOrEqual(0);
 
     const [url, init] = fetchImpl.mock.calls[0] as [
@@ -184,9 +212,13 @@ describe('AI settings', () => {
     const body = JSON.parse(init.body) as {
       messages: { role: string; content: string }[];
       model: string;
+      max_tokens: number;
     };
-    expect(body.messages).toEqual([{ role: 'user', content: '{"ping":true}' }]);
+    expect(body.messages).toEqual([
+      { role: 'user', content: '请只返回 json：{"ping":true}' }
+    ]);
     expect(body.model).toBe('deepseek-chat');
+    expect(body.max_tokens).toBeGreaterThanOrEqual(1024);
 
     // Test connections never touch business data or settings.
     expect(settingValue(db, 'ai.config')).toBe(before);
@@ -228,7 +260,18 @@ describe('AI settings', () => {
     expect(() =>
       saveAiSettings(db, secrets, { model: '   ' })
     ).toThrow('INVALID_AI_CONFIG:model');
-    expect(settingValue(db, 'ai.config')).toBeNull();
+    expect(() =>
+      saveAiSettings(db, secrets, { baseUrl: 'http://example.com/v1' })
+    ).toThrow('INVALID_AI_CONFIG:insecure_url');
+
+    // Plain HTTP is allowed for local model servers.
+    expect(
+      saveAiSettings(db, secrets, { baseUrl: 'http://localhost:11434/v1' }).baseUrl
+    ).toBe('http://localhost:11434/v1');
+    expect(
+      saveAiSettings(db, secrets, { baseUrl: 'http://127.0.0.1:8080/v1' }).baseUrl
+    ).toBe('http://127.0.0.1:8080/v1');
+    expect(settingValue(db, 'ai.config')).not.toContain('example.com');
     db.close();
   });
 });

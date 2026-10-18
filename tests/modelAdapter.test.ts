@@ -33,7 +33,13 @@ describe('chatJson', () => {
     const fetchImpl = vi.fn().mockResolvedValue(okResponse('{"answer":"ok"}'));
 
     await expect(
-      chatJson(cfg, 'k', [{ role: 'user', content: 'hi' }], schema, handlerOf(fetchImpl))
+      chatJson(
+        cfg,
+        'k',
+        [{ role: 'user', content: 'return json' }],
+        schema,
+        handlerOf(fetchImpl)
+      )
     ).resolves.toEqual({ answer: 'ok' });
 
     expect(fetchImpl).toHaveBeenCalledTimes(1);
@@ -46,10 +52,33 @@ describe('chatJson', () => {
     expect(init.headers.Authorization).toBe('Bearer k');
     expect(JSON.parse(init.body)).toEqual({
       model: 'm',
-      messages: [{ role: 'user', content: 'hi' }],
+      messages: [{ role: 'user', content: 'return json' }],
       temperature: 0.2,
+      max_tokens: 2048,
       response_format: { type: 'json_object' }
     });
+  });
+
+  it('injects a JSON instruction when the messages do not mention json', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(okResponse('{"answer":"ok"}'));
+
+    await chatJson(
+      cfg,
+      'k',
+      [{ role: 'user', content: '你好' }],
+      schema,
+      handlerOf(fetchImpl)
+    );
+
+    const [, init] = fetchImpl.mock.calls[0] as [string, { body: string }];
+    const body = JSON.parse(init.body) as {
+      messages: { role: string; content: string }[];
+      max_tokens: number;
+    };
+    expect(body.messages).toHaveLength(2);
+    expect(body.messages[1]).toMatchObject({ role: 'system' });
+    expect(body.messages[1].content).toMatch(/\bjson\b/i);
+    expect(body.max_tokens).toBeGreaterThanOrEqual(1024);
   });
 
   it('throws AI_INVALID_JSON when content is not JSON', async () => {
@@ -85,6 +114,33 @@ describe('chatJson', () => {
         { ...cfg, timeoutMs: 10 },
         'k',
         [{ role: 'user', content: 'hi' }],
+        schema,
+        handlerOf(fetchImpl)
+      )
+    ).rejects.toThrow('AI_TIMEOUT');
+  });
+
+  it('times out while reading the response body', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: () =>
+        new Promise((resolve) =>
+          setTimeout(
+            () =>
+              resolve({
+                choices: [{ message: { content: '{"answer":"late"}' } }]
+              }),
+            200
+          )
+        )
+    });
+
+    await expect(
+      chatJson(
+        { ...cfg, timeoutMs: 30 },
+        'k',
+        [{ role: 'user', content: 'return json' }],
         schema,
         handlerOf(fetchImpl)
       )

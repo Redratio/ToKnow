@@ -11,11 +11,16 @@ import {
   getSetting,
   setSetting
 } from '../repositories/settingRepo';
-import { chatJson, type FetchLike } from './modelAdapter';
+import {
+  chatJson,
+  type ChatJsonMeta,
+  type FetchLike
+} from './modelAdapter';
 import type { SecretStore } from './secretStore';
 
 export const AI_CONFIG_KEY = 'ai.config';
 export const AI_KEY_CIPHER_KEY = 'ai.keyCipher';
+export const AI_KEY_MASK_KEY = 'ai.keyMask';
 
 export const DEFAULT_AI_CONFIG: AiConfig = {
   enabled: false,
@@ -27,16 +32,30 @@ export const DEFAULT_AI_CONFIG: AiConfig = {
 
 const TEST_TIMEOUT_MS = 10000;
 
-function isHttpUrl(value: string): boolean {
+type UrlCheck = 'ok' | 'invalid' | 'insecure';
+
+function checkBaseUrl(value: string): UrlCheck {
+  let url: URL;
   try {
-    const url = new URL(value);
-    return (
-      (url.protocol === 'http:' || url.protocol === 'https:') &&
-      url.hostname.length > 0
-    );
+    url = new URL(value);
   } catch {
-    return false;
+    return 'invalid';
   }
+  if (
+    (url.protocol !== 'http:' && url.protocol !== 'https:') ||
+    url.hostname.length === 0
+  ) {
+    return 'invalid';
+  }
+  // Plain HTTP is only acceptable for a local model server.
+  if (
+    url.protocol === 'http:' &&
+    url.hostname !== 'localhost' &&
+    url.hostname !== '127.0.0.1'
+  ) {
+    return 'insecure';
+  }
+  return 'ok';
 }
 
 /** Reads stored config, coercing each field back to a safe default. */
@@ -51,7 +70,8 @@ export function getAiConfig(db: Database.Database): AiConfig {
         ? stored.enabled
         : DEFAULT_AI_CONFIG.enabled,
     baseUrl:
-      typeof stored.baseUrl === 'string' && isHttpUrl(stored.baseUrl)
+      typeof stored.baseUrl === 'string' &&
+      checkBaseUrl(stored.baseUrl) === 'ok'
         ? stored.baseUrl
         : DEFAULT_AI_CONFIG.baseUrl,
     model:
@@ -106,20 +126,16 @@ export function getAiSettings(
   const config = getAiConfig(db);
   const cipher = readCipher(db);
   const secretsAvailable = secrets.available();
-  let keyMask = '';
 
+  // The mask is stored at save time, so reading settings never decrypts the
+  // key. Missing masks (legacy data) fall back to a fully hidden mask.
+  let keyMask = '';
   if (cipher) {
-    // A decryption failure still means "a key is configured", but we cannot
-    // derive its mask without exposing more than the user should see.
-    keyMask = '••••';
-    if (secretsAvailable) {
-      try {
-        const plain = secrets.decrypt(cipher);
-        keyMask = maskApiKey(plain) || '••••';
-      } catch {
-        keyMask = '••••';
-      }
-    }
+    const storedMask = getSetting<unknown>(db, AI_KEY_MASK_KEY, '');
+    keyMask =
+      typeof storedMask === 'string' && storedMask.length > 0
+        ? storedMask
+        : '••••';
   }
 
   return {
@@ -140,9 +156,12 @@ function validateSaveInput(input: AiSettingsSaveInput): void {
     }
   }
   if (input.baseUrl !== undefined) {
-    if (typeof input.baseUrl !== 'string' || !isHttpUrl(input.baseUrl.trim())) {
+    if (typeof input.baseUrl !== 'string') {
       throw new Error('INVALID_AI_CONFIG:base_url');
     }
+    const check = checkBaseUrl(input.baseUrl.trim());
+    if (check === 'invalid') throw new Error('INVALID_AI_CONFIG:base_url');
+    if (check === 'insecure') throw new Error('INVALID_AI_CONFIG:insecure_url');
   }
   if (input.model !== undefined) {
     if (typeof input.model !== 'string' || input.model.trim().length === 0) {
@@ -190,24 +209,30 @@ export function saveAiSettings(
   // Encrypt before writing anything so an unavailable store cannot leave the
   // config half-updated. Empty strings mean "keep the existing key".
   let cipherToStore: string | null | undefined;
+  let maskToStore: string | undefined;
   if (input.apiKey === null) {
     cipherToStore = null;
   } else if (typeof input.apiKey === 'string' && input.apiKey.trim().length > 0) {
+    const plain = input.apiKey.trim();
     if (!secrets.available()) throw new Error('SECRETS_UNAVAILABLE');
     try {
-      cipherToStore = secrets.encrypt(input.apiKey.trim());
+      cipherToStore = secrets.encrypt(plain);
     } catch {
       throw new Error('SECRETS_UNAVAILABLE');
     }
+    maskToStore = maskApiKey(plain);
   }
 
-  setSetting(db, AI_CONFIG_KEY, next, nowMs);
-
-  if (cipherToStore === null) {
-    deleteSetting(db, AI_KEY_CIPHER_KEY);
-  } else if (typeof cipherToStore === 'string') {
-    setSetting(db, AI_KEY_CIPHER_KEY, cipherToStore, nowMs);
-  }
+  db.transaction(() => {
+    setSetting(db, AI_CONFIG_KEY, next, nowMs);
+    if (cipherToStore === null) {
+      deleteSetting(db, AI_KEY_CIPHER_KEY);
+      deleteSetting(db, AI_KEY_MASK_KEY);
+    } else if (typeof cipherToStore === 'string') {
+      setSetting(db, AI_KEY_CIPHER_KEY, cipherToStore, nowMs);
+      setSetting(db, AI_KEY_MASK_KEY, maskToStore ?? '••••', nowMs);
+    }
+  })();
 
   return getAiSettings(db, secrets);
 }
@@ -252,17 +277,23 @@ export async function testAiConnection(
 
   const cfg: AiConfig = { ...getAiConfig(db), timeoutMs: TEST_TIMEOUT_MS };
   const startedAt = Date.now();
+  const meta: ChatJsonMeta = {};
 
   try {
     await chatJson(
       cfg,
       apiKey,
-      [{ role: 'user', content: '{"ping":true}' }],
+      [{ role: 'user', content: '请只返回 json：{"ping":true}' }],
       z.unknown(),
       fetchImpl,
-      retryDelayMs
+      retryDelayMs,
+      { meta }
     );
-    return { ok: true, latencyMs: Date.now() - startedAt, model: cfg.model };
+    return {
+      ok: true,
+      latencyMs: Date.now() - startedAt,
+      model: meta.model ?? cfg.model
+    };
   } catch (error) {
     return { ok: false, errorCode: bareErrorCode(error) };
   }
