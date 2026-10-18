@@ -2,15 +2,17 @@ import { describe, expect, it, vi } from 'vitest';
 import { createHandlers, registerIpc } from '../src/main/ipc';
 import { IPC } from '../src/shared/ipc';
 import { makeTestDb } from './helpers/db';
+import { makeTestSecrets } from './helpers/secrets';
 
 describe('ipc handlers', () => {
-  it('runs the onboarding → plan → complete → check-in flow', () => {
+  it('runs the onboarding → plan → complete → check-in flow', async () => {
     const db = makeTestDb();
     const handlers = createHandlers({
       db,
       dbPath: ':memory:',
       backupDir: 'C:/tmp/toknow-test',
-      version: '0.1.0'
+      version: '0.1.0',
+      secrets: makeTestSecrets()
     });
 
     expect(handlers.bootstrap().profile).toBeNull();
@@ -71,6 +73,18 @@ describe('ipc handlers', () => {
         .listMaterials({ includeInactive: true })
         .map((m) => m.id)
     ).toContain(material.id);
+
+    expect(handlers.getAiSettings()).toMatchObject({
+      enabled: false,
+      hasKey: false
+    });
+    expect(await handlers.testAiConnection()).toEqual({
+      ok: false,
+      errorCode: 'NO_KEY'
+    });
+    const ai = handlers.saveAiSettings({ apiKey: 'sk-ipc-test-abcd' });
+    expect(ai.hasKey).toBe(true);
+    expect(ai.keyMask).toBe('sk-••••abcd');
     db.close();
   });
 
@@ -88,7 +102,8 @@ describe('ipc handlers', () => {
         db,
         dbPath: ':memory:',
         backupDir: 'C:/tmp/toknow-test',
-        version: '0.1.0'
+        version: '0.1.0',
+        secrets: makeTestSecrets()
       })
     );
 
@@ -99,6 +114,9 @@ describe('ipc handlers', () => {
     expect(IPC.materialList).toBe('material:list');
     expect(IPC.materialCreate).toBe('material:create');
     expect(IPC.materialUpdate).toBe('material:update');
+    expect(IPC.aiSettingsGet).toBe('ai:settings:get');
+    expect(IPC.aiSettingsSave).toBe('ai:settings:save');
+    expect(IPC.aiTest).toBe('ai:test');
     db.close();
   });
 });

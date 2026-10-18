@@ -1,5 +1,6 @@
-import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, safeStorage } from 'electron';
 import path from 'node:path';
+import { createSecretStore } from './ai/secretStore';
 import { closeDb, createDb, setDb } from './db/connection';
 import { createHandlers, registerIpc } from './ipc';
 
@@ -54,9 +55,24 @@ if (!gotSingleInstanceLock) {
       const db = createDb(dbPath);
       setDb(db);
 
+      // safeStorage is injected here so modules imported by tests never need
+      // an Electron runtime.
+      const secrets = createSecretStore({
+        available: () => safeStorage.isEncryptionAvailable(),
+        encrypt: (plain) => safeStorage.encryptString(plain).toString('base64'),
+        decrypt: (cipher) =>
+          safeStorage.decryptString(Buffer.from(cipher, 'base64'))
+      });
+
       registerIpc(
         ipcMain,
-        createHandlers({ db, dbPath, backupDir, version: app.getVersion() })
+        createHandlers({
+          db,
+          dbPath,
+          backupDir,
+          version: app.getVersion(),
+          secrets
+        })
       );
 
       createWindow();

@@ -232,3 +232,34 @@ export interface BackupResult {
   dbPath: string;
   jsonPath: string;
 }
+
+/** AI 模型配置。密钥永远不在这里，而是单独加密存储。 */
+export interface AiConfig {
+  enabled: boolean;
+  baseUrl: string;
+  model: string;
+  confirmBeforeSend: boolean;
+  timeoutMs: number;
+}
+
+/** 渲染层可见的 AI 设置：只暴露掩码，永远不含明文密钥。 */
+export interface AiSettingsView extends AiConfig {
+  hasKey: boolean;
+  keyMask: string;
+  /** 当前系统是否能使用加密存储。false 时密钥不会被保存。 */
+  secretsAvailable: boolean;
+}
+
+export interface AiSettingsSaveInput {
+  enabled?: boolean;
+  baseUrl?: string;
+  model?: string;
+  confirmBeforeSend?: boolean;
+  timeoutMs?: number;
+  /** undefined = 保持原密钥，null = 清除，非空字符串 = 替换。 */
+  apiKey?: string | null;
+}
+
+export type AiTestResult =
+  | { ok: true; latencyMs: number; model: string }
+  | { ok: false; errorCode: string };

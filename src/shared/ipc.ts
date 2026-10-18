@@ -1,4 +1,7 @@
 import type {
+  AiSettingsSaveInput,
+  AiSettingsView,
+  AiTestResult,
   BackupResult,
   CalendarDayView,
   CalendarMonthView,
@@ -34,7 +37,10 @@ export const IPC = {
   moveTask: 'task:move',
   materialList: 'material:list',
   materialCreate: 'material:create',
-  materialUpdate: 'material:update'
+  materialUpdate: 'material:update',
+  aiSettingsGet: 'ai:settings:get',
+  aiSettingsSave: 'ai:settings:save',
+  aiTest: 'ai:test'
 } as const;
 
 export interface Bootstrap {
@@ -64,4 +70,7 @@ export interface AppApi {
   listMaterials(opts?: MaterialListOptions): Promise<Material[]>;
   createMaterial(input: MaterialInput): Promise<Material>;
   updateMaterial(id: string, patch: MaterialPatchInput): Promise<Material>;
+  getAiSettings(): Promise<AiSettingsView>;
+  saveAiSettings(input: AiSettingsSaveInput): Promise<AiSettingsView>;
+  testAiConnection(): Promise<AiTestResult>;
 }

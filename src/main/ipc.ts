@@ -3,6 +3,9 @@ import type { IpcMain } from 'electron';
 import { getStudyDate } from '../shared/date';
 import { IPC, type AppSettings, type Bootstrap } from '../shared/ipc';
 import type {
+  AiSettingsSaveInput,
+  AiSettingsView,
+  AiTestResult,
   BackupResult,
   CalendarDayView,
   CalendarMonthView,
@@ -22,6 +25,12 @@ import type {
   TodayView,
   TreeSubject
 } from '../shared/types';
+import {
+  getAiSettings,
+  saveAiSettings,
+  testAiConnection
+} from './ai/aiService';
+import type { SecretStore } from './ai/secretStore';
 import { getActiveProfile } from './repositories/profileRepo';
 import { upsertDailyLog } from './repositories/dailyLogRepo';
 import { exportBackup as exportBackupService } from './services/backupService';
@@ -46,6 +55,7 @@ export interface HandlerContext {
   dbPath: string;
   backupDir: string;
   version: string;
+  secrets: SecretStore;
 }
 
 export function createHandlers(ctx: HandlerContext) {
@@ -89,7 +99,12 @@ export function createHandlers(ctx: HandlerContext) {
     createMaterial: (input: MaterialInput): Material =>
       createMaterialService(ctx.db, requireProfile().id, input),
     updateMaterial: (id: string, patch: MaterialPatchInput): Material =>
-      updateMaterialService(ctx.db, requireProfile().id, id, patch, Date.now())
+      updateMaterialService(ctx.db, requireProfile().id, id, patch, Date.now()),
+    getAiSettings: (): AiSettingsView => getAiSettings(ctx.db, ctx.secrets),
+    saveAiSettings: (input: AiSettingsSaveInput): AiSettingsView =>
+      saveAiSettings(ctx.db, ctx.secrets, input),
+    testAiConnection: (): Promise<AiTestResult> =>
+      testAiConnection(ctx.db, ctx.secrets)
   };
 }
 
@@ -131,4 +146,9 @@ export function registerIpc(ipcMain: IpcMain, handlers: AppHandlers): void {
   ipcMain.handle(IPC.materialUpdate, (_event, id: string, patch: MaterialPatchInput) =>
     handlers.updateMaterial(id, patch)
   );
+  ipcMain.handle(IPC.aiSettingsGet, () => handlers.getAiSettings());
+  ipcMain.handle(IPC.aiSettingsSave, (_event, input: AiSettingsSaveInput) =>
+    handlers.saveAiSettings(input)
+  );
+  ipcMain.handle(IPC.aiTest, () => handlers.testAiConnection());
 }

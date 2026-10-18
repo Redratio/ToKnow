@@ -1,0 +1,269 @@
+import type Database from 'better-sqlite3';
+import { z } from 'zod';
+import type {
+  AiConfig,
+  AiSettingsSaveInput,
+  AiSettingsView,
+  AiTestResult
+} from '../../shared/types';
+import {
+  deleteSetting,
+  getSetting,
+  setSetting
+} from '../repositories/settingRepo';
+import { chatJson, type FetchLike } from './modelAdapter';
+import type { SecretStore } from './secretStore';
+
+export const AI_CONFIG_KEY = 'ai.config';
+export const AI_KEY_CIPHER_KEY = 'ai.keyCipher';
+
+export const DEFAULT_AI_CONFIG: AiConfig = {
+  enabled: false,
+  baseUrl: 'https://api.deepseek.com/v1',
+  model: 'deepseek-chat',
+  confirmBeforeSend: true,
+  timeoutMs: 20000
+};
+
+const TEST_TIMEOUT_MS = 10000;
+
+function isHttpUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (
+      (url.protocol === 'http:' || url.protocol === 'https:') &&
+      url.hostname.length > 0
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Reads stored config, coercing each field back to a safe default. */
+export function getAiConfig(db: Database.Database): AiConfig {
+  const raw = getSetting<unknown>(db, AI_CONFIG_KEY, null);
+  if (typeof raw !== 'object' || raw === null) return { ...DEFAULT_AI_CONFIG };
+  const stored = raw as Record<string, unknown>;
+
+  return {
+    enabled:
+      typeof stored.enabled === 'boolean'
+        ? stored.enabled
+        : DEFAULT_AI_CONFIG.enabled,
+    baseUrl:
+      typeof stored.baseUrl === 'string' && isHttpUrl(stored.baseUrl)
+        ? stored.baseUrl
+        : DEFAULT_AI_CONFIG.baseUrl,
+    model:
+      typeof stored.model === 'string' && stored.model.trim().length > 0
+        ? stored.model
+        : DEFAULT_AI_CONFIG.model,
+    confirmBeforeSend:
+      typeof stored.confirmBeforeSend === 'boolean'
+        ? stored.confirmBeforeSend
+        : DEFAULT_AI_CONFIG.confirmBeforeSend,
+    timeoutMs:
+      typeof stored.timeoutMs === 'number' &&
+      Number.isInteger(stored.timeoutMs) &&
+      stored.timeoutMs >= 1000 &&
+      stored.timeoutMs <= 120000
+        ? stored.timeoutMs
+        : DEFAULT_AI_CONFIG.timeoutMs
+  };
+}
+
+function readCipher(db: Database.Database): string | null {
+  const value = getSetting<unknown>(db, AI_KEY_CIPHER_KEY, null);
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+/** The decrypted key stays inside the main process; never expose it via IPC. */
+export function getAiApiKey(
+  db: Database.Database,
+  secrets: SecretStore
+): string | null {
+  const cipher = readCipher(db);
+  if (!cipher || !secrets.available()) return null;
+  try {
+    const plain = secrets.decrypt(cipher);
+    return plain.length > 0 ? plain : null;
+  } catch {
+    return null;
+  }
+}
+
+export function maskApiKey(plain: string): string {
+  const key = plain.trim();
+  if (key.length === 0) return '';
+  if (key.length <= 8) return '••••';
+  return `${key.slice(0, 3)}••••${key.slice(-4)}`;
+}
+
+export function getAiSettings(
+  db: Database.Database,
+  secrets: SecretStore
+): AiSettingsView {
+  const config = getAiConfig(db);
+  const cipher = readCipher(db);
+  const secretsAvailable = secrets.available();
+  let keyMask = '';
+
+  if (cipher) {
+    // A decryption failure still means "a key is configured", but we cannot
+    // derive its mask without exposing more than the user should see.
+    keyMask = '••••';
+    if (secretsAvailable) {
+      try {
+        const plain = secrets.decrypt(cipher);
+        keyMask = maskApiKey(plain) || '••••';
+      } catch {
+        keyMask = '••••';
+      }
+    }
+  }
+
+  return {
+    ...config,
+    hasKey: cipher !== null,
+    keyMask,
+    secretsAvailable
+  };
+}
+
+function validateSaveInput(input: AiSettingsSaveInput): void {
+  if (input.enabled !== undefined && typeof input.enabled !== 'boolean') {
+    throw new Error('INVALID_AI_CONFIG:enabled');
+  }
+  if (input.confirmBeforeSend !== undefined) {
+    if (typeof input.confirmBeforeSend !== 'boolean') {
+      throw new Error('INVALID_AI_CONFIG:confirm_before_send');
+    }
+  }
+  if (input.baseUrl !== undefined) {
+    if (typeof input.baseUrl !== 'string' || !isHttpUrl(input.baseUrl.trim())) {
+      throw new Error('INVALID_AI_CONFIG:base_url');
+    }
+  }
+  if (input.model !== undefined) {
+    if (typeof input.model !== 'string' || input.model.trim().length === 0) {
+      throw new Error('INVALID_AI_CONFIG:model');
+    }
+  }
+  if (input.timeoutMs !== undefined) {
+    if (
+      typeof input.timeoutMs !== 'number' ||
+      !Number.isInteger(input.timeoutMs) ||
+      input.timeoutMs < 1000 ||
+      input.timeoutMs > 120000
+    ) {
+      throw new Error('INVALID_AI_CONFIG:timeout_ms');
+    }
+  }
+  if (
+    input.apiKey !== undefined &&
+    input.apiKey !== null &&
+    typeof input.apiKey !== 'string'
+  ) {
+    throw new Error('INVALID_AI_CONFIG:api_key');
+  }
+}
+
+export function saveAiSettings(
+  db: Database.Database,
+  secrets: SecretStore,
+  input: AiSettingsSaveInput,
+  nowMs: number = Date.now()
+): AiSettingsView {
+  validateSaveInput(input);
+
+  const current = getAiConfig(db);
+  const next: AiConfig = {
+    enabled: input.enabled ?? current.enabled,
+    baseUrl: (
+      input.baseUrl !== undefined ? input.baseUrl.trim() : current.baseUrl
+    ).replace(/\/+$/, ''),
+    model: input.model !== undefined ? input.model.trim() : current.model,
+    confirmBeforeSend: input.confirmBeforeSend ?? current.confirmBeforeSend,
+    timeoutMs: input.timeoutMs ?? current.timeoutMs
+  };
+
+  // Encrypt before writing anything so an unavailable store cannot leave the
+  // config half-updated. Empty strings mean "keep the existing key".
+  let cipherToStore: string | null | undefined;
+  if (input.apiKey === null) {
+    cipherToStore = null;
+  } else if (typeof input.apiKey === 'string' && input.apiKey.trim().length > 0) {
+    if (!secrets.available()) throw new Error('SECRETS_UNAVAILABLE');
+    try {
+      cipherToStore = secrets.encrypt(input.apiKey.trim());
+    } catch {
+      throw new Error('SECRETS_UNAVAILABLE');
+    }
+  }
+
+  setSetting(db, AI_CONFIG_KEY, next, nowMs);
+
+  if (cipherToStore === null) {
+    deleteSetting(db, AI_KEY_CIPHER_KEY);
+  } else if (typeof cipherToStore === 'string') {
+    setSetting(db, AI_KEY_CIPHER_KEY, cipherToStore, nowMs);
+  }
+
+  return getAiSettings(db, secrets);
+}
+
+function bareErrorCode(error: unknown): string {
+  const message = error instanceof Error ? error.message : '';
+  if (
+    /^AI_(TIMEOUT|NETWORK|INVALID_JSON|INVALID_RESPONSE|SCHEMA_MISMATCH|HTTP_\d{3})$/.test(
+      message
+    ) ||
+    message === 'SECRETS_UNAVAILABLE' ||
+    message === 'NO_KEY'
+  ) {
+    return message;
+  }
+  return 'AI_UNKNOWN';
+}
+
+/**
+ * Sends a minimal `{"ping":true}` completion with a 10s timeout. Never writes
+ * config, business data, or call logs.
+ */
+export async function testAiConnection(
+  db: Database.Database,
+  secrets: SecretStore,
+  fetchImpl?: FetchLike,
+  retryDelayMs = 100
+): Promise<AiTestResult> {
+  const cipher = readCipher(db);
+  if (!cipher) return { ok: false, errorCode: 'NO_KEY' };
+  if (!secrets.available()) {
+    return { ok: false, errorCode: 'SECRETS_UNAVAILABLE' };
+  }
+
+  let apiKey: string;
+  try {
+    apiKey = secrets.decrypt(cipher);
+  } catch {
+    return { ok: false, errorCode: 'AI_KEY_UNAVAILABLE' };
+  }
+  if (apiKey.length === 0) return { ok: false, errorCode: 'NO_KEY' };
+
+  const cfg: AiConfig = { ...getAiConfig(db), timeoutMs: TEST_TIMEOUT_MS };
+  const startedAt = Date.now();
+
+  try {
+    await chatJson(
+      cfg,
+      apiKey,
+      [{ role: 'user', content: '{"ping":true}' }],
+      z.unknown(),
+      fetchImpl,
+      retryDelayMs
+    );
+    return { ok: true, latencyMs: Date.now() - startedAt, model: cfg.model };
+  } catch (error) {
+    return { ok: false, errorCode: bareErrorCode(error) };
+  }
+}

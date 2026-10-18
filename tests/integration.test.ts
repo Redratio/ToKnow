@@ -4,6 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createDb } from '../src/main/db/connection';
 import { createHandlers } from '../src/main/ipc';
+import { makeTestSecrets } from './helpers/secrets';
 
 describe('P0 end-to-end', () => {
   it('completes the daily loop and exports a backup', async () => {
@@ -13,7 +14,8 @@ describe('P0 end-to-end', () => {
       db,
       dbPath: path.join(dir, 'toknow.db'),
       backupDir: path.join(dir, 'backups'),
-      version: '0.1.0'
+      version: '0.1.0',
+      secrets: makeTestSecrets()
     });
 
     expect(handlers.bootstrap().profile).toBeNull();

@@ -755,3 +755,34 @@ P0 在 `src/shared/privacy.ts` 落地访问矩阵并在 `tests/privacy.test.ts` 
 
 ### 下次从这里开始
 - Task 3 可继续复用 `materialService`；Task 5（引导）与 Task 9（设置页）通过 `window.api.listMaterials / createMaterial / updateMaterial` 接入。
+
+---
+
+## 2026-10-18 · P0.5 Task 3：AI 适配器、密钥与设置
+
+### 做了什么
+- **依赖**：新增 `zod@^4`（4.6.7），用于模型输出的运行时 schema 校验。
+- **`src/main/repositories/settingRepo.ts`**：`getSetting<T>`（缺失或损坏的 JSON 回退默认值）、`setSetting`（UPSERT，写 `updated_at`）、`deleteSetting`。
+- **`src/main/ai/secretStore.ts`**：`SecretStore` 接口（`available/encrypt/decrypt`）与 `createSecretStore(impl?)`。默认实现通过 `createRequire` 惰性加载 Electron `safeStorage`，模块顶层不 import `electron`；主进程在 `src/main/index.ts` 用注入的 `safeStorage` 适配器（base64 密文）构造真实 store，测试注入明文假实现。
+- **`src/main/ai/modelAdapter.ts`**：`chatJson(cfg, apiKey, messages, schema, fetchImpl?, retryDelayMs?)`。OpenAI 兼容 `POST {baseUrl}/chat/completions`，请求体含 `model`、`messages`、`temperature: 0.2`、`response_format: { type: 'json_object' }`；`AbortController` + `timeoutMs`；429/5xx 只重试一次（退避可注入，默认 100ms）；错误仅暴露裸码 `AI_TIMEOUT`、`AI_HTTP_<status>`、`AI_INVALID_JSON`、`AI_SCHEMA_MISMATCH`（另有 `AI_NETWORK` / `AI_INVALID_RESPONSE`），不包含密钥与响应正文。
+- **`src/main/ai/aiService.ts`**：`DEFAULT_AI_CONFIG`、`getAiConfig`、`getAiSettings`（`AiSettingsView` 只含 `hasKey`、`keyMask`、`secretsAvailable`）、`saveAiSettings`（配置写 `ai.config`，密文单独写 `ai.keyCipher`；`apiKey` 为 `undefined` 保持、`null` 清除、非空字符串替换；加密不可用时拒绝保存密钥但允许保存其他配置）、`getAiApiKey`（仅主进程内使用）、`testAiConnection`（无 Key 返回 `{ ok:false, errorCode:'NO_KEY' }`；最小 `{"ping":true}` 请求、10s 超时、不写配置/业务表/`ai_call_log`）。
+- **IPC**：`src/shared/ipc.ts` 新增 `ai:settings:get`、`ai:settings:save`、`ai:test` 与 `AppApi.getAiSettings/saveAiSettings/testAiConnection`；`preload` 转发；`main/ipc.ts` 的 `HandlerContext` 增加 `secrets: SecretStore`，三个 handler 全部接通。`AiConfig`、`AiSettingsView`、`AiSettingsSaveInput`、`AiTestResult` 放入 `src/shared/types.ts`。
+- **设置页**：新增「AI 模型」分区：启用开关、Base URL、模型、API Key（已配置时显示 `sk-••••ab12` 掩码与「更换」）、发送前确认、超时、保存与测试连接按钮。测试连接有 idle / testing / success（延迟 + 模型）/ failure（裸原因映射，无堆栈）状态；`secretsAvailable === false` 时显示“系统不支持加密存储”并禁用 Key 输入，其他设置仍可保存。只补充了分区堆叠与内联复选框的少量类，未做视觉改版。
+- **测试**：新增 `tests/modelAdapter.test.ts`（合法 JSON、非法 JSON、schema 不匹配、超时、429 后成功、5xx 重试一次、4xx 不重试、错误不含 Key/正文、请求体与请求头断言）与 `tests/aiSettings.test.ts`（默认值、掩码与 `hasKey`、明文不落库不返回、`apiKey` 的保持/清除语义、加密不可用路径、已有密文但不可解密、无 Key 时 `NO_KEY`、测试连接成功与失败、不写业务数据、配置校验）。新增 `tests/helpers/secrets.ts`；`tests/ipc.test.ts` 与 `tests/integration.test.ts` 的 `createHandlers` 补 `secrets`，并在 IPC 流程中覆盖 AI 三个 handler。
+
+### 验证
+- `npx vitest run tests/modelAdapter.test.ts tests/aiSettings.test.ts`：RED（模块不存在）→ GREEN，17 passed（2 files）
+- `npm test`：**108 passed（18 files）**，无回归（Task 2 基线 91 passed / 16 files）
+- `npm run typecheck`：通过，无错误
+- `npm run build`：成功（main 65.82 kB / preload 2.05 kB / renderer 694.32 kB）
+
+### 决策 / 变化
+- `AiSettingsView` 在简报的 `hasKey` / `keyMask` 之外增加 `secretsAvailable`：设置页需要区分“未配置 Key”和“系统不支持加密存储”，否则无法提示用户选择不保存。
+- `chatJson` 增加第 6 个可选参数 `retryDelayMs`（默认 100ms），让测试传 0，满足“测试不等待长睡眠”的约束；正常调用方无需关心。
+- `apiKey` 的保存语义定为：`undefined` 保持、`null` 清除、空/纯空白字符串视为保持；避免设置页空输入框误删已保存密钥。
+- 测试连接返回联合类型 `{ ok:true, latencyMs, model } | { ok:false, errorCode }`，渲染层只显示映射后的原因，不解析错误对象或堆栈。
+- 测试连接使用已保存配置而不是页面未保存的草稿，设置页明确标注“测试连接使用已保存的配置”。
+- 未新增网络访问；所有测试注入假 fetch，超时用例只等待 10ms，重试用例退避为 0。
+
+### 下次从这里开始
+- Task 4：能力注册表与上下文白名单。可复用 `getAiConfig` / `getAiApiKey` / `chatJson`；`aiService.run` 在无 Key 或未启用时走 fallback，并新增 `ai:run` IPC。
