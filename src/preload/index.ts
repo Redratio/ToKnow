@@ -21,7 +21,8 @@ const api: AppApi = {
     ipcRenderer.invoke(IPC.materialUpdate, id, patch),
   getAiSettings: () => ipcRenderer.invoke(IPC.aiSettingsGet),
   saveAiSettings: (input) => ipcRenderer.invoke(IPC.aiSettingsSave, input),
-  testAiConnection: () => ipcRenderer.invoke(IPC.aiTest)
+  testAiConnection: () => ipcRenderer.invoke(IPC.aiTest),
+  runAi: (request) => ipcRenderer.invoke(IPC.aiRun, request)
 };
 
 contextBridge.exposeInMainWorld('api', api);

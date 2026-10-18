@@ -263,3 +263,32 @@ export interface AiSettingsSaveInput {
 export type AiTestResult =
   | { ok: true; latencyMs: number; model: string }
   | { ok: false; errorCode: string };
+
+/**
+ * 渲染层只能传定位信息，不能传 AI 上下文。
+ * 主进程会用 profileId + locator 重新构建上下文。
+ */
+export interface AiLocator {
+  taskId?: string;
+  nodeId?: string;
+  date?: string;
+}
+
+export interface AiRunRequest {
+  capability: string;
+  input: unknown;
+  locator?: AiLocator;
+}
+
+/** `run` 对 AI 失败永不抛错：返回 ok:true 的规则回退结果。 */
+export type AiRunResult<O = unknown> = {
+  ok: true;
+  output: O;
+  source: 'ai' | 'fallback';
+  errorCode?: string;
+};
+
+export interface AiCapabilityInfo {
+  id: string;
+  implemented: boolean;
+}

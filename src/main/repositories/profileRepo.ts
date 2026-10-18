@@ -32,6 +32,19 @@ export function insertProfile(
   return profile;
 }
 
+export function getProfileById(
+  db: Database.Database,
+  profileId: string
+): Profile | null {
+  const row = db
+    .prepare(
+      `SELECT * FROM study_profile
+       WHERE id = ? AND deleted_at IS NULL`
+    )
+    .get(profileId) as ProfileRow | undefined;
+  return row ? mapProfile(row) : null;
+}
+
 export function getActiveProfile(db: Database.Database): Profile | null {
   const row = db
     .prepare(

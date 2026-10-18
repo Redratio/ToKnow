@@ -3,6 +3,8 @@ import type { IpcMain } from 'electron';
 import { getStudyDate } from '../shared/date';
 import { IPC, type AppSettings, type Bootstrap } from '../shared/ipc';
 import type {
+  AiRunRequest,
+  AiRunResult,
   AiSettingsSaveInput,
   AiSettingsView,
   AiTestResult,
@@ -27,6 +29,7 @@ import type {
 } from '../shared/types';
 import {
   getAiSettings,
+  run as runAiService,
   saveAiSettings,
   testAiConnection
 } from './ai/aiService';
@@ -104,7 +107,9 @@ export function createHandlers(ctx: HandlerContext) {
     saveAiSettings: (input: AiSettingsSaveInput): AiSettingsView =>
       saveAiSettings(ctx.db, ctx.secrets, input),
     testAiConnection: (): Promise<AiTestResult> =>
-      testAiConnection(ctx.db, ctx.secrets)
+      testAiConnection(ctx.db, ctx.secrets),
+    runAi: (request: AiRunRequest): Promise<AiRunResult<unknown>> =>
+      runAiService(ctx.db, ctx.secrets, requireProfile().id, request)
   };
 }
 
@@ -151,4 +156,7 @@ export function registerIpc(ipcMain: IpcMain, handlers: AppHandlers): void {
     handlers.saveAiSettings(input)
   );
   ipcMain.handle(IPC.aiTest, () => handlers.testAiConnection());
+  ipcMain.handle(IPC.aiRun, (_event, request: AiRunRequest) =>
+    handlers.runAi(request)
+  );
 }

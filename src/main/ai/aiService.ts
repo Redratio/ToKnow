@@ -1,7 +1,11 @@
 import type Database from 'better-sqlite3';
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type {
   AiConfig,
+  AiLocator,
+  AiRunRequest,
+  AiRunResult,
   AiSettingsSaveInput,
   AiSettingsView,
   AiTestResult
@@ -11,9 +15,13 @@ import {
   getSetting,
   setSetting
 } from '../repositories/settingRepo';
+import { buildContext, type AiContext } from './aiContext';
+import { getCapability } from './capabilities/registry';
+import type { Capability } from './capabilities/types';
 import {
   chatJson,
   type ChatJsonMeta,
+  type ChatMessage,
   type FetchLike
 } from './modelAdapter';
 import type { SecretStore } from './secretStore';
@@ -297,4 +305,179 @@ export async function testAiConnection(
   } catch (error) {
     return { ok: false, errorCode: bareErrorCode(error) };
   }
+}
+
+const LOCATOR_MAX_LENGTH = 200;
+
+function normalizeRunLocator(value: unknown): AiLocator {
+  if (typeof value !== 'object' || value === null) return {};
+  const raw = value as Record<string, unknown>;
+  const pick = (candidate: unknown): string | undefined =>
+    typeof candidate === 'string' &&
+    candidate.length > 0 &&
+    candidate.length <= LOCATOR_MAX_LENGTH
+      ? candidate
+      : undefined;
+  const date =
+    typeof raw.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.date)
+      ? raw.date
+      : undefined;
+  return { taskId: pick(raw.taskId), nodeId: pick(raw.nodeId), date };
+}
+
+/**
+ * Concretize 的后处理：模型给出的 materialId 必须存在于本次上下文材料列表，
+ * 否则置 null（保留 suggestedMaterial）。绝不隐式创建材料。
+ */
+function finalizeOutput<O>(
+  capabilityId: string,
+  context: AiContext,
+  output: O
+): O {
+  if (capabilityId !== 'task.concretize') return output;
+
+  const candidate = output as unknown as { materialId?: unknown };
+  const materialId = candidate.materialId;
+  if (materialId === null || materialId === undefined) return output;
+  if (typeof materialId !== 'string') return output;
+
+  const allowed = new Set(context.materials.map((material) => material.id));
+  if (allowed.has(materialId)) return output;
+
+  return {
+    ...(output as unknown as Record<string, unknown>),
+    materialId: null
+  } as unknown as O;
+}
+
+/** 只记录能力、模型、耗时、结果与错误码；永不写入请求/响应正文。 */
+function writeAiCallLog(
+  db: Database.Database,
+  capability: string,
+  model: string,
+  durationMs: number,
+  ok: boolean,
+  errorCode: string | null
+): void {
+  db.prepare(
+    `INSERT INTO ai_call_log
+      (id, capability, model, duration_ms, ok, error_code, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    randomUUID(),
+    capability,
+    model,
+    Math.max(0, Math.round(durationMs)),
+    ok ? 1 : 0,
+    errorCode,
+    Date.now()
+  );
+}
+
+/**
+ * 唯一 AI 调用入口。渲染层只传 `{ capability, input, locator }`；主进程用
+ * `profileId + locator` 重建上下文，绝不信任渲染层传入的上下文。
+ *
+ * 对 AI 失败（禁用、无 Key、网络、非法 JSON、schema 不匹配）永不抛错，
+ * 一律返回 `ok: true` 的规则回退结果。只有未知能力与输入 schema 违规会抛错。
+ */
+export async function run<O = unknown>(
+  db: Database.Database,
+  secrets: SecretStore,
+  profileId: string,
+  request: AiRunRequest,
+  fetchImpl?: FetchLike,
+  retryDelayMs = 100
+): Promise<AiRunResult<O>> {
+  const rawRequest =
+    typeof request === 'object' && request !== null
+      ? (request as unknown as Record<string, unknown>)
+      : {};
+  const capabilityId =
+    typeof rawRequest.capability === 'string' ? rawRequest.capability : '';
+
+  // 未注册能力直接抛错：这是调用方缺陷，不应静默回退。
+  const capability = getCapability(capabilityId) as Capability<unknown, O>;
+
+  // 输入先过能力自己的 schema；不合法属于调用方缺陷，也不发起网络请求。
+  const parsedInput = capability.input.safeParse(rawRequest.input);
+  if (!parsedInput.success) {
+    throw new Error(`INVALID_CAPABILITY_INPUT:${capability.id}`);
+  }
+  const input = parsedInput.data;
+
+  const locator = normalizeRunLocator(rawRequest.locator);
+  const context = buildContext(db, profileId, locator);
+
+  const fallback = (errorCode: string): AiRunResult<O> => ({
+    ok: true,
+    output: finalizeOutput(
+      capability.id,
+      context,
+      capability.fallback(context, input)
+    ),
+    source: 'fallback',
+    errorCode
+  });
+
+  const cfg = getAiConfig(db);
+  const apiKey = getAiApiKey(db, secrets);
+  if (!cfg.enabled || !apiKey) {
+    // 禁用 / 无 Key 的短路路径不发起请求，也不写 ai_call_log。
+    return fallback('AI_DISABLED');
+  }
+
+  const startedAt = Date.now();
+  const meta: ChatJsonMeta = {};
+  let attempted = false;
+  let output: O;
+
+  try {
+    const messages: ChatMessage[] = [
+      { role: 'system', content: capability.systemPrompt },
+      {
+        role: 'user',
+        content: capability.buildUserMessage(context, input)
+      }
+    ];
+    attempted = true;
+    output = await chatJson<O>(
+      cfg,
+      apiKey,
+      messages,
+      capability.output,
+      fetchImpl,
+      retryDelayMs,
+      { meta }
+    );
+  } catch (error) {
+    const errorCode = bareErrorCode(error);
+    if (attempted) {
+      writeAiCallLog(
+        db,
+        capability.id,
+        meta.model ?? cfg.model,
+        Date.now() - startedAt,
+        false,
+        errorCode
+      );
+    }
+    return fallback(errorCode);
+  }
+
+  // 每次真实尝试恰好一行日志；不记录请求与响应正文。
+  writeAiCallLog(
+    db,
+    capability.id,
+    meta.model ?? cfg.model,
+    Date.now() - startedAt,
+    true,
+    null
+  );
+
+  return {
+    ok: true,
+    output: finalizeOutput(capability.id, context, output),
+    source: 'ai'
+  };
 }

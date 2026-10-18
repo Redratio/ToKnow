@@ -1,4 +1,6 @@
 import type {
+  AiRunRequest,
+  AiRunResult,
   AiSettingsSaveInput,
   AiSettingsView,
   AiTestResult,
@@ -40,7 +42,8 @@ export const IPC = {
   materialUpdate: 'material:update',
   aiSettingsGet: 'ai:settings:get',
   aiSettingsSave: 'ai:settings:save',
-  aiTest: 'ai:test'
+  aiTest: 'ai:test',
+  aiRun: 'ai:run'
 } as const;
 
 export interface Bootstrap {
@@ -73,4 +76,5 @@ export interface AppApi {
   getAiSettings(): Promise<AiSettingsView>;
   saveAiSettings(input: AiSettingsSaveInput): Promise<AiSettingsView>;
   testAiConnection(): Promise<AiTestResult>;
+  runAi(request: AiRunRequest): Promise<AiRunResult<unknown>>;
 }

@@ -817,3 +817,37 @@ P0 在 `src/shared/privacy.ts` 落地访问矩阵并在 `tests/privacy.test.ts` 
 
 ### 下次从这里开始
 - Task 4：能力注册表与上下文白名单；复用 `getAiConfig` / `getAiApiKey` / `chatJson`。
+
+---
+
+## 2026-10-18 · P0.5 Task 4：能力注册表与上下文白名单
+
+### 做了什么
+- **`src/main/ai/aiContext.ts`**：唯一 AI 上下文构建入口。从 `profileId + locator` 重新读取数据，逐字段手工挑选 `profile`、`materials`、`node`、`task`（含步骤）、`recentCompletion` 与当周任务标题；模块顶部注释完整列出设计文档 §3.5 的白名单。绝不 import `dailyLogRepo`，`daily_log.note`、`task.notes`、`material.note` 均不会进入上下文。
+- **`src/main/ai/capabilities/types.ts`**：`Capability<I, O>` 契约（id / input / output / systemPrompt / buildUserMessage / fallback）。
+- **`src/main/ai/capabilities/schemas.ts`**：五个能力的输入/输出 Zod schema；`onboard.interview` 与 `task.concretize` 的字段和边界严格按简报，其余三个保持同构。
+- **`src/main/ai/capabilities/prompts.ts`**：统一系统提示词：只输出 JSON、使用简体中文、不得编造材料、材料必须来自给定列表。另提供 `truncate` / `clampInt` / 强度中文标签。
+- **`src/main/ai/capabilities/{onboardInterview,taskConcretize,taskDebrief,nodeAsk,logQuickCapture}.ts`**：五份能力契约，每份都有规则回退。`task.debrief` 的回退用关键词做基础卡点分类；其余回退保持保守、可解释。
+- **`src/main/ai/capabilities/registry.ts`**：`register` 在注册时校验六个必需字段与 zod schema，缺失/重复立即抛错；`getCapability` 未注册抛 `UNKNOWN_CAPABILITY`；`listCapabilities()` 返回设计地图全部 12 项，本轮 5 项 implemented。
+- **`src/main/ai/aiService.ts`**：新增 `run(db, secrets, profileId, { capability, input, locator }, fetchImpl?, retryDelayMs?)`。先校验能力与输入，再用 `buildContext` 重建上下文；未启用/无 Key 短路为 `source:'fallback', errorCode:'AI_DISABLED'` 且不写日志；真实调用失败（超时/网络/非法 JSON/schema 不匹配）记录一行 `ai_call_log` 后返回 fallback，永不把 AI 错误抛给渲染层。`task.concretize` 成功后若 `materialId` 不在本次材料列表，置 `null` 并保留 `suggestedMaterial`。
+- **IPC 三层**：`src/shared/types.ts` 增加 `AiLocator` / `AiRunRequest` / `AiRunResult` / `AiCapabilityInfo`；`IPC.aiRun = 'ai:run'` 与 `AppApi.runAi`；preload 转发；`main/ipc.ts` 的 handler 用 `requireProfile().id` 提供 profileId，渲染层传入的上下文被完全忽略。
+- **辅助**：`profileRepo.getProfileById`，以便按当前档案读取画像（`getActiveProfile` 只返回最新活跃档案）。
+
+### 验证
+- `npx vitest run tests/aiContext.test.ts tests/capabilities.test.ts`：13 passed（2 files）
+  - 上下文不含 `SECRET_DIARY_SENTINEL` / `SECRET_NOTE_SENTINEL` / `material.note`；profile A 的上下文（包括伪造跨档案 locator）不含 profile B 的材料、节点或任务。
+  - 未注册能力、非法输入（fetch 前抛错）、无 Key 不 fetch、非法 JSON 回退、未知 `materialId` 置空、五个 fallback 均通过自身 schema、12/5 能力地图、`ai_call_log` 每次真实尝试恰好一行且禁用路径零行。
+- `npm test`：**130 passed（21 files）**，无回归（Task 3 基线 117 / 19）
+- `npm run typecheck`：通过
+- `npm run build`：成功（main 92.53 kB / preload 2.14 kB / renderer 695.46 kB）
+
+### 决策 / 变化
+- `run` 的第二个参数是 `SecretStore`（与 `getAiSettings` / `saveAiSettings` / `testAiConnection` 一致），简报中的四参形式无法解密 Key，因此显式注入；IPC handler 从 `HandlerContext.secrets` 传入。
+- `aiContext` 为读取任务步骤 import 了 `taskStepRepo`（简报的 import 列表未提，但设计文档要求 `task.debrief` 看到步骤）；仍不 import `dailyLogRepo`。
+- `AiContext` 增加可选 `weekTaskTitles`，仅用于 `log.quickCapture` 的“当周任务标题”白名单；不包含备注或日记。
+- 每次 `run` 只在真正发起 `chatJson` 后写一条日志；HTTP 429/5xx 的内部重试仍属于同一次尝试，不重复记录。模型名优先取响应 `meta.model`，缺失时用配置模型。
+- 输入 schema 违规抛 `INVALID_CAPABILITY_INPUT:<id>`，未知能力抛 `UNKNOWN_CAPABILITY`；这两类之外，AI 侧失败一律回退。
+- 未新增依赖；时间仍为 Unix ms；未写任何请求/响应正文到日志。
+
+### 下次从这里开始
+- Task 5：引导第 4 步通过 `window.api.runAi({ capability:'onboard.interview', input:{ answers }, locator:{} })` 获取可编辑草案；无 Key 时隐藏该步即可，不会收到异常。

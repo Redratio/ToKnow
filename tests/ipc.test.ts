@@ -117,6 +117,7 @@ describe('ipc handlers', () => {
     expect(IPC.aiSettingsGet).toBe('ai:settings:get');
     expect(IPC.aiSettingsSave).toBe('ai:settings:save');
     expect(IPC.aiTest).toBe('ai:test');
+    expect(IPC.aiRun).toBe('ai:run');
     db.close();
   });
 });
