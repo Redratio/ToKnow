@@ -1,15 +1,28 @@
 import Database from 'better-sqlite3';
-import { mkdtempSync, readFileSync, existsSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { saveAiSettings } from '../src/main/ai/aiService';
 import { createDb } from '../src/main/db/connection';
 import { upsertDailyLog } from '../src/main/repositories/dailyLogRepo';
+import { insertMaterial } from '../src/main/repositories/materialRepo';
 import { insertTask } from '../src/main/repositories/taskRepo';
+import { insertSteps } from '../src/main/repositories/taskStepRepo';
 import { seedTargetTree } from '../src/main/seed/targetTree';
 import { exportBackup } from '../src/main/services/backupService';
 import type { Task } from '../src/shared/types';
-import { insertTestProfile } from './helpers/db';
+import {
+  insertTestNode,
+  insertTestProfile
+} from './helpers/db';
+import { makeTestSecrets } from './helpers/secrets';
 
 function makeTask(overrides: Partial<Task> & Pick<Task, 'id' | 'profileId'>): Task {
   const nowMs = Date.parse('2026-10-18T12:00:00+08:00');
@@ -176,5 +189,186 @@ describe('exportBackup', () => {
     expect(json.dailyLogs).toHaveLength(1);
     expect(json.dailyLogs[0].note).toBeNull();
     db.close();
+  });
+
+  it('exports materials and task steps without leaking keys or ai_call_log', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'toknow-'));
+    const db = createDb(path.join(dir, 'toknow.db'));
+    try {
+      insertTestProfile(db);
+      insertTestNode(db, 'profile-test', 'bak');
+      insertTestProfile(db, 'profile-other');
+      insertTestNode(db, 'profile-other', 'other');
+
+      const apiKey = 'sk-SENTINEL-PLAINTEXT-9f2c';
+      const cipherSentinel = Buffer.from(apiKey, 'utf8').toString('base64');
+      saveAiSettings(db, makeTestSecrets(), {
+        enabled: true,
+        baseUrl: 'https://api.test/v1',
+        model: 'test-model',
+        apiKey
+      });
+      db.prepare(
+        `INSERT INTO ai_call_log
+          (id, capability, model, duration_ms, ok, error_code, created_at)
+         VALUES ('log-1', 'log.quickCapture', 'test-model', 5, 1, NULL, ?)`
+      ).run(Date.now());
+
+      insertMaterial(db, {
+        id: 'mat-bak',
+        profileId: 'profile-test',
+        subjectId: 'subject-bak',
+        title: '备份资料',
+        kind: 'book',
+        edition: '2026 版',
+        note: '资料备注',
+        active: false
+      });
+      insertTask(
+        db,
+        makeTask({
+          id: 'task-bak',
+          profileId: 'profile-test',
+          title: '步骤任务',
+          materialId: 'mat-bak',
+          notes: 'SENTINEL_TASK_NOTE_BAK'
+        })
+      );
+      const steps = insertSteps(
+        db,
+        'task-bak',
+        [
+          { text: '步骤一', plannedMin: 10 },
+          { text: '步骤二', plannedMin: 20 }
+        ],
+        'profile-test'
+      );
+      db.prepare('UPDATE task_step SET done = 1, done_at = ? WHERE id = ?').run(
+        123,
+        steps[0].id
+      );
+      upsertDailyLog(
+        db,
+        'profile-test',
+        {
+          date: '2026-10-18',
+          sleepHours: 7,
+          energy: 3,
+          mood: 3,
+          focusSelf: 3,
+          note: 'SENTINEL_DAILY_NOTE_BAK'
+        },
+        Date.now()
+      );
+
+      // 已软删除任务与另一档案的步骤都不应出现在导出里。
+      insertTask(
+        db,
+        makeTask({ id: 'task-deleted', profileId: 'profile-test', title: '已删除' })
+      );
+      insertSteps(db, 'task-deleted', [{ text: '不应导出', plannedMin: 5 }], 'profile-test');
+      db.prepare('UPDATE task SET deleted_at = ? WHERE id = ?').run(
+        Date.now(),
+        'task-deleted'
+      );
+      insertTask(
+        db,
+        makeTask({ id: 'task-other', profileId: 'profile-other', title: '别人的任务' })
+      );
+      insertSteps(db, 'task-other', [{ text: '别人的步骤', plannedMin: 5 }], 'profile-other');
+
+      const result = await exportBackup(
+        db,
+        dir,
+        new Date('2026-10-18T22:30:00+08:00')
+      );
+      const raw = readFileSync(result.jsonPath, 'utf8');
+      const payload = JSON.parse(raw) as {
+        tasks: { notes: string | null }[];
+        dailyLogs: { note: string | null }[];
+        materials: {
+          id: string;
+          subjectId: string;
+          title: string;
+          kind: string;
+          edition: string | null;
+          note: string | null;
+          active: boolean;
+        }[];
+        taskSteps: {
+          id: string;
+          taskId: string;
+          orderIndex: number;
+          text: string;
+          plannedMin: number;
+          done: boolean;
+          doneAt: number | null;
+        }[];
+      };
+      const serialized = JSON.stringify(payload);
+
+      expect(payload.materials).toHaveLength(1);
+      expect(payload.materials[0]).toMatchObject({
+        id: 'mat-bak',
+        subjectId: 'subject-bak',
+        title: '备份资料',
+        kind: 'book',
+        edition: '2026 版',
+        note: '资料备注',
+        active: false
+      });
+
+      expect(payload.taskSteps.map((step) => step.text)).toEqual([
+        '步骤一',
+        '步骤二'
+      ]);
+      expect(payload.taskSteps[0]).toMatchObject({
+        taskId: 'task-bak',
+        orderIndex: 0,
+        plannedMin: 10,
+        done: true,
+        doneAt: 123
+      });
+      expect(payload.taskSteps[1]).toMatchObject({
+        orderIndex: 1,
+        done: false,
+        doneAt: null
+      });
+      expect(serialized).not.toContain('不应导出');
+      expect(serialized).not.toContain('别人的步骤');
+
+      expect(payload.tasks[0].notes).toBeNull();
+      expect(payload.dailyLogs[0].note).toBeNull();
+      expect(serialized).not.toContain('SENTINEL_TASK_NOTE_BAK');
+      expect(serialized).not.toContain('SENTINEL_DAILY_NOTE_BAK');
+
+      expect(serialized).not.toContain(cipherSentinel);
+      expect(serialized).not.toContain(apiKey);
+      expect(serialized).not.toContain('keyCipher');
+      expect(serialized).not.toContain('apiKey');
+      expect(serialized).not.toContain('ai_call_log');
+
+      expect(existsSync(result.dbPath)).toBe(true);
+      expect(statSync(result.dbPath).size).toBeGreaterThan(0);
+
+      // `.db` 副本保留完整的加密密钥与调用日志；JSON 默认导出不含它们。
+      const copy = new Database(result.dbPath, { readonly: true });
+      const stored = copy
+        .prepare("SELECT value_json FROM setting WHERE key = 'ai.keyCipher'")
+        .get() as { value_json: string };
+      expect(stored.value_json).toContain('enc:');
+      expect(stored.value_json).not.toContain(apiKey);
+      expect(
+        (
+          copy.prepare('SELECT COUNT(*) AS n FROM ai_call_log').get() as {
+            n: number;
+          }
+        ).n
+      ).toBe(1);
+      copy.close();
+    } finally {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

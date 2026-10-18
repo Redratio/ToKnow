@@ -4,13 +4,17 @@ import path from 'node:path';
 import type { BackupResult } from '../../shared/types';
 import {
   mapDailyLog,
+  mapMaterial,
   mapNode,
   mapState,
   mapTask,
+  mapTaskStep,
   type DailyLogRow,
+  type MaterialRow,
   type NodeRow,
   type StateRow,
-  type TaskRow
+  type TaskRow,
+  type TaskStepRow
 } from '../db/rows';
 import { getActiveProfile } from '../repositories/profileRepo';
 import { listSubjects } from '../repositories/treeRepo';
@@ -90,7 +94,33 @@ export async function exportBackup(
             )
             .all(profile.id) as DailyLogRow[])
         : []
-    ).map((row) => ({ ...mapDailyLog(row), note: null }))
+    ).map((row) => ({ ...mapDailyLog(row), note: null })),
+    // 资料库包含已停用项；软删除项不属于当前档案的可见数据。
+    materials: (
+      profile
+        ? (db
+            .prepare(
+              `SELECT * FROM material
+               WHERE profile_id = ? AND deleted_at IS NULL
+               ORDER BY subject_id, created_at, id`
+            )
+            .all(profile.id) as MaterialRow[])
+        : []
+    ).map(mapMaterial),
+    // 步骤只随未删除且属于当前档案的任务导出。
+    taskSteps: (
+      profile
+        ? (db
+            .prepare(
+              `SELECT s.* FROM task_step s
+               JOIN task t ON t.id = s.task_id
+               WHERE t.profile_id = ? AND t.deleted_at IS NULL
+               ORDER BY s.task_id, s.order_index, s.id`
+            )
+            .all(profile.id) as TaskStepRow[])
+        : []
+    ).map(mapTaskStep)
+    // 设置（含 ai.keyCipher）、ai_call_log 与任何密钥材料永不进入 JSON 导出。
   };
 
   writeFileSync(jsonPath, JSON.stringify(payload, null, 2), 'utf8');
