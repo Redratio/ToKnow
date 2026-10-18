@@ -954,3 +954,51 @@ P0 在 `src/shared/privacy.ts` 落地访问矩阵并在 `tests/privacy.test.ts` 
 
 ### 下次从这里开始
 - Task 8：用 `SectionLabel` / `Rule` / `EmptyState` / `Skeleton` / `AiAction` 重排今日页；接入时确认发送前确认、失败重试与 `onDone` 刷新路径。
+
+---
+
+## 2026-10-18 · P0.5 Task 8：编辑风今日页与进度状态条
+
+### 做了什么
+- **统计类型与服务**：`src/shared/types.ts` 新增 `StatsOverview`（`weekMinutes`、长度 7 的 `weekByDay`、`streakDays`、按 `SubjectCode` 的四科掌握度）。新增 `src/main/services/statsService.ts` 的 `getStatsOverview(db, profileId, nowMs)`：
+  - 今日用 `getStudyDate(new Date(nowMs))` 取学习日（04:00 边界），窗口 `[today-6, today]`；日期加减用 UTC 日序号，避免本地时区/DST 偏移。
+  - `weekMinutes` / `weekByDay` 只统计 `status='done'`、`actual_min` 非空且未删除的任务，按 `scheduled_date` 求和；窗口外的已完成日期不计入柱状。
+  - `streakDays` 只在今天有已完成任务时向前连续计数，遇到首个缺口停止；今天没有完成则为 0。
+  - `subjects` 从 `subject → module → knowledge_node` 左连接 `user_node_state`（均按 `profile_id` 与软删除过滤），按 `subject.order_index` 排序；掌握度为该科目**全部节点**的平均值，缺失状态按 0，无节点时为 0；服务保留原始精度，页面显示一位小数。
+  - 只读 `task` 与 `user_node_state`，不 import `dailyLogRepo`，不访问 `daily_log`。
+- **IPC**：`IPC` 增加 `statsOverview: 'stats:overview'`，`ToKnowApi` 增加 `getStatsOverview(): Promise<StatsOverview>`；preload 同步暴露；主进程用 `requireProfile()` 后以 `Date.now()` 调用服务。通道名唯一，`tests/ipc.test.ts` 的唯一性/注册检查继续通过。
+- **日期格式化**：新增纯函数 `src/renderer/src/lib/format.ts` 的 `formatChineseDate()`，严格校验 `YYYY-MM-DD` 并按本地日历解析，输出 `十月十八日 · 星期日`；不会把 `new Date('YYYY-MM-DD')` 当 UTC 导致日期前移。新增 `tests/format.test.ts` 覆盖 1/10/11/20/31 日、星期日、年初年末与非法日期。
+- **今日页重排**（`TodayPage.tsx`）：
+  - 报头 `十月十八日 · 星期日` + 右侧 `D-{daysLeft}`；`Rule`；`SectionLabel 01 主线`（右侧计划分钟）；衬线 22px 标题、13px 材料名 · 引用、步骤复选列表、计时与完成区。
+  - `SectionLabel 02 配套` 改为紧凑三行，行内 `aria-expanded` 展开后复用完整的材料引用、细化、步骤、计时、完成与复盘。
+  - 状态条：`本周 X.Xh`、7 日柱（高度与 `aria-label`/`title` 同时表达分钟，不只靠颜色）、`连续 N 天`、四科掌握度（名称 + 一位小数 + 细条）。统计读取失败只替换状态条为行内「统计暂时读不到。重试」，不影响主线和打卡。
+  - 空态使用刊头文案「今天没有排任务。」+「加一条」；展开为行内表单（`api.createTask`，标题必填，计划分钟 5–600 整数），Enter 提交、Escape 取消、打开后聚焦标题、保存中禁用、失败保留输入。不跳转日历。
+  - 加载态按报头/主线/步骤/计时/状态条的真实块形状输出骨架；主数据错误使用行内条 + 重试。
+  - 删除旧 `draft-panel/draft-*` 自定义草稿实现与仅其使用的 CSS，改用 `AiAction` 的确认、运行、草稿、保存状态；`sends` 严格为「当前任务标题与计划分钟 / 所属知识节点的标题与权重 / 材料库的名称、类型与科目 / 最近 7 天完成时长聚合」四项。
+  - 草稿字段仍可编辑；提交前把标题截 60、完成标准截 80、步骤截 6 条且每步 1–120 分钟、总计划 10–180 分钟，全部 `Math.round` 为整数，避免服务端 `INVALID_TASK_DRAFT` 直接抛给用户；确认后以新的 `plannedMin` 重置计时区的分钟初值。
+
+### Task 6 能力保留
+- 细化：由 `AiAction<ConcretizeDraft>` 调用 `api.concretizeTask(taskId)`，确认后 `api.confirmTaskDraft({ taskId, draft })`，仅在 `specificity === 'coarse'` 且未完成时显示「细化这条」。
+- 步骤：`TaskSteps` 保留，逐项勾选落库；计时：`TaskTimer` 保留开始/暂停/结束与刷新恢复；完成：`TaskDebrief` 保留留空只完成、完成后 `onNoteAppended` 把追加的 `DailyLog` 笔记同步到打卡表单；复盘 AI 不可用时仍显示「AI 暂时不可用，原文已记入今日笔记。」并保留原文；材料名映射与 `hasCheckin(view.dailyLog)` 的「保存打卡/更新打卡」文案不变。
+- 页面加载不调用 `api.runAi` / `concretizeTask` / `debriefTask`；`daily_log` 原文不进入任何 AI 上下文。
+
+### 验证
+- RED：先写 `tests/stats.test.ts`、`tests/format.test.ts`，实现前分别因模块不存在失败。
+- `npm run typecheck`：通过。
+- `npm test`：**205 passed / 27 files**（基线 189 / 25；新增 `stats` 7 例与 `format` 9 例——8 组日期参数 + 1 组非法日期；既有 IPC 通道唯一性检查自动覆盖新通道）。
+- `npm run build`：成功（main 120.08 kB / preload 3.09 kB / renderer 784.02 kB，CSS 33.09 kB）。
+- **隔离 Electron + CDP 实测**（独立 `--user-data-dir`，未触碰真实数据；验证后进程与临时目录已清理）：
+  - 1024×700 真实点击「细化这条」→ 确认面板逐条列出四项发送内容 → 显示「当前是规则结果」→ 草稿出现；把计划分钟改为 `47.6` 后保存，任务变为 `plannedMin: 48`、`specificity: 'concrete'`，步骤落库并刷新。
+  - 勾选第一步 → `done=true`；计时约 1 秒后结束 → 实际分钟 `1`；填写复盘「验收复盘：公式会背，计算还是慢」并标记完成 → 任务 `status=done`、`actualMin=1`，`daily_log.note` 与打卡表单同步为该原文，按钮变为「更新打卡」。
+  - 空态：清空当日任务后显示「今天没有排任务。」与「加一条」；打开表单焦点在标题，Escape 关闭；输入「验收行内任务」/30 分钟后按 Enter，创建成功并成为主线。
+  - 1024×700 与 683×467（约 150% 缩放等价）下 `scrollWidth === clientWidth`，无横向滚动；两次运行控制台 error 均为空。
+  - 截图：`task-8-today-1024.png`、`task-8-today-done-1024.png`、`task-8-empty-1024.png`、`task-8-today-683.png`（均在 `.superpowers/sdd/2026-10-18-ai-first-p05/`）。
+
+### 决策 / 变化
+- 统计失败与主数据失败分离：前者只影响状态条并保留「重试」；后者显示页面级行内错误。
+- 掌握度服务返回原始均值，渲染层统一显示一位小数；四科按 `order_index` 顺序展示，名称过长时截断并保留可读前缀。
+- 旧草稿面板样式已删除；引导页的 `draft-block/label/list` 与 `.debrief-panel` 仍被其他页面使用，未改动。
+- 未新增运行时依赖；所有数据库读写按 `profile_id` 隔离；`planService` 未新增 `dailyLogRepo` 依赖。
+
+### 下次从这里开始
+- Task 9：在今日页之外继续接入 `AiAction` 与编辑风组件；保持状态条只读、统计失败隔离和 Task 6 的步骤/计时/复盘契约。

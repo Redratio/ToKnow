@@ -327,6 +327,15 @@ export interface TodayView {
   totalCount: number;
 }
 
+/** 今日页底部状态条：只读聚合，不包含日记或任务备注原文。 */
+export interface StatsOverview {
+  weekMinutes: number;
+  /** 长度 7，index 0 最早，index 6 = 今天。 */
+  weekByDay: number[];
+  streakDays: number;
+  subjects: { code: SubjectCode; name: string; mastery: number }[];
+}
+
 export interface CompleteTaskResult {
   task: Task;
   mastery: Record<string, number>;

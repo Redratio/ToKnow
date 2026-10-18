@@ -28,6 +28,7 @@ import type {
   OnboardingPreviewInput,
   OnboardingResult,
   Profile,
+  StatsOverview,
   Task,
   TaskStep,
   TodayView,
@@ -39,6 +40,7 @@ export const IPC = {
   onboarding: 'profile:onboarding',
   onboardingPreview: 'profile:onboarding:preview',
   today: 'plan:today',
+  statsOverview: 'stats:overview',
   completeTask: 'task:complete',
   concretizeTask: 'task:concretize',
   confirmTaskDraft: 'task:confirmDraft',
@@ -79,6 +81,7 @@ export interface AppApi {
   submitOnboarding(input: OnboardingInput): Promise<OnboardingResult>;
   getOnboardingPreview(input: OnboardingPreviewInput): Promise<OnboardingPreview>;
   getToday(): Promise<TodayView>;
+  getStatsOverview(): Promise<StatsOverview>;
   completeTask(input: CompleteTaskInput): Promise<CompleteTaskResult>;
   concretizeTask(taskId: string): Promise<AiRunResult<ConcretizeDraft>>;
   confirmTaskDraft(input: ConfirmTaskDraftInput): Promise<Task>;

@@ -7,6 +7,7 @@ const api: AppApi = {
   getOnboardingPreview: (input) =>
     ipcRenderer.invoke(IPC.onboardingPreview, input),
   getToday: () => ipcRenderer.invoke(IPC.today),
+  getStatsOverview: () => ipcRenderer.invoke(IPC.statsOverview),
   completeTask: (input) => ipcRenderer.invoke(IPC.completeTask, input),
   concretizeTask: (taskId) => ipcRenderer.invoke(IPC.concretizeTask, taskId),
   confirmTaskDraft: (input) =>

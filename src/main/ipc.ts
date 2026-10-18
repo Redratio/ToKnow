@@ -30,6 +30,7 @@ import type {
   OnboardingPreviewInput,
   OnboardingResult,
   Profile,
+  StatsOverview,
   Task,
   TaskStep,
   TodayView,
@@ -58,6 +59,7 @@ import {
   updateMaterial as updateMaterialService
 } from './services/materialService';
 import { completeTask as completeTaskService } from './services/planService';
+import { getStatsOverview } from './services/statsService';
 import {
   applyDebrief as applyDebriefService,
   concretizeTask as concretizeTaskService,
@@ -99,6 +101,8 @@ export function createHandlers(ctx: HandlerContext) {
     ): OnboardingPreview => previewFirstDay(input),
     getToday: (): TodayView =>
       getTodayView(ctx.db, requireProfile().id, getStudyDate(new Date()), Date.now()),
+    getStatsOverview: (): StatsOverview =>
+      getStatsOverview(ctx.db, requireProfile().id, Date.now()),
     completeTask: (input: CompleteTaskInput): CompleteTaskResult =>
       completeTaskService(ctx.db, requireProfile().id, input, Date.now()),
     concretizeTask: (taskId: string) =>
@@ -192,6 +196,7 @@ export function registerIpc(ipcMain: IpcMain, handlers: AppHandlers): void {
     (_event, input: OnboardingPreviewInput) => handlers.getOnboardingPreview(input)
   );
   ipcMain.handle(IPC.today, () => handlers.getToday());
+  ipcMain.handle(IPC.statsOverview, () => handlers.getStatsOverview());
   ipcMain.handle(IPC.completeTask, (_event, input: CompleteTaskInput) =>
     handlers.completeTask(input)
   );
