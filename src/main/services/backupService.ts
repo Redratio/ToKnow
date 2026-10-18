@@ -96,6 +96,7 @@ export async function exportBackup(
         : []
     ).map((row) => ({ ...mapDailyLog(row), note: null })),
     // 资料库包含已停用项；软删除项不属于当前档案的可见数据。
+    // 资料备注同样属于反思层原文：JSON 置空，`.db` 副本保留。
     materials: (
       profile
         ? (db
@@ -106,7 +107,7 @@ export async function exportBackup(
             )
             .all(profile.id) as MaterialRow[])
         : []
-    ).map(mapMaterial),
+    ).map((row) => ({ ...mapMaterial(row), note: null })),
     // 步骤只随未删除且属于当前档案的任务导出。
     taskSteps: (
       profile

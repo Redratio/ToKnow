@@ -199,6 +199,11 @@ describe('exportBackup', () => {
       insertTestNode(db, 'profile-test', 'bak');
       insertTestProfile(db, 'profile-other');
       insertTestNode(db, 'profile-other', 'other');
+      // 第二个档案必须退出 active 竞争，否则同一毫秒内 created_at 排序可能让它
+      // 成为 getActiveProfile 的结果，导致本测试间歇性丢失 profile-test fixture。
+      db.prepare(
+        'UPDATE study_profile SET active = 0, created_at = 1 WHERE id = ?'
+      ).run('profile-other');
 
       const apiKey = 'sk-SENTINEL-PLAINTEXT-9f2c';
       const cipherSentinel = Buffer.from(apiKey, 'utf8').toString('base64');
@@ -224,6 +229,31 @@ describe('exportBackup', () => {
         note: '资料备注',
         active: false
       });
+      // 另一档案的资料与已软删除的资料都不能出现在默认导出里。
+      insertMaterial(db, {
+        id: 'mat-other',
+        profileId: 'profile-other',
+        subjectId: 'subject-other',
+        title: '别人的资料',
+        kind: 'book',
+        edition: null,
+        note: '别人的备注',
+        active: true
+      });
+      insertMaterial(db, {
+        id: 'mat-deleted',
+        profileId: 'profile-test',
+        subjectId: 'subject-bak',
+        title: '已删除资料',
+        kind: 'book',
+        edition: null,
+        note: '已删除备注',
+        active: true
+      });
+      db.prepare('UPDATE material SET deleted_at = ? WHERE id = ?').run(
+        Date.now(),
+        'mat-deleted'
+      );
       insertTask(
         db,
         makeTask({
@@ -314,7 +344,7 @@ describe('exportBackup', () => {
         title: '备份资料',
         kind: 'book',
         edition: '2026 版',
-        note: '资料备注',
+        note: null,
         active: false
       });
 
@@ -336,6 +366,14 @@ describe('exportBackup', () => {
       });
       expect(serialized).not.toContain('不应导出');
       expect(serialized).not.toContain('别人的步骤');
+      expect(serialized).not.toContain('资料备注');
+      expect(serialized).not.toContain('别人的资料');
+      expect(serialized).not.toContain('别人的备注');
+      expect(serialized).not.toContain('已删除资料');
+      expect(serialized).not.toContain('已删除备注');
+      expect(serialized).not.toContain('api.test');
+      expect(serialized).not.toContain('test-model');
+      expect(serialized).not.toContain('log.quickCapture');
 
       expect(payload.tasks[0].notes).toBeNull();
       expect(payload.dailyLogs[0].note).toBeNull();
@@ -365,6 +403,10 @@ describe('exportBackup', () => {
           }
         ).n
       ).toBe(1);
+      const materialCopy = copy
+        .prepare('SELECT note FROM material WHERE id = ?')
+        .get('mat-bak') as { note: string | null };
+      expect(materialCopy.note).toBe('资料备注');
       copy.close();
     } finally {
       db.close();
