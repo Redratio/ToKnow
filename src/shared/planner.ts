@@ -66,9 +66,10 @@ export function selectDailyPlan(input: PlannerInput): DailySelection | null {
   // 1 条主线 + 最多 2 条辅助是硬契约，maxTasks 只能在此区间内收窄
   const maxTasks = Math.min(3, Math.max(1, input.maxTasks ?? 3));
   const picked = ranked.slice(0, maxTasks);
+  // 单条学习块上限 180 分钟；容量按当天实际选中的任务数均分。
   const plannedMin = Math.max(
     10,
-    Math.min(60, Math.floor(input.dailyCapacityMin / picked.length))
+    Math.min(180, Math.floor(input.dailyCapacityMin / picked.length))
   );
 
   return {

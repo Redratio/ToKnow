@@ -124,22 +124,24 @@ export default function CalendarPage() {
     void refresh();
   }, [cursor.year, cursor.month, selectedDate, refresh]);
 
-  function goMonth(delta: number) {
-    const next = new Date(cursor.year, cursor.month - 1 + delta, 1);
-    const year = next.getFullYear();
-    const monthIndex = next.getMonth() + 1;
-    setCursor({ year, month: monthIndex });
-    setSelectedDate(`${year}-${pad(monthIndex)}-01`);
+  /** 选中一天时同时把月份光标移到该天，清掉上一轮的行内提示。 */
+  function selectDate(date: string): void {
+    const [year, month] = date.split('-').map(Number);
+    setCursor({ year, month });
+    setSelectedDate(date);
     setMessage(null);
     setError(null);
   }
 
+  function goMonth(delta: number) {
+    const next = new Date(cursor.year, cursor.month - 1 + delta, 1);
+    const year = next.getFullYear();
+    const monthIndex = next.getMonth() + 1;
+    selectDate(`${year}-${pad(monthIndex)}-01`);
+  }
+
   function goToday() {
-    const [year, monthIndex] = today.split('-').map(Number);
-    setCursor({ year, month: monthIndex });
-    setSelectedDate(today);
-    setMessage(null);
-    setError(null);
+    selectDate(today);
   }
 
   async function handleCreate(event: FormEvent) {
@@ -162,6 +164,8 @@ export default function CalendarPage() {
 
   async function handleComplete(task: Task) {
     if (task.status === 'done' || completingId !== null) return;
+    // 渲染层可能短暂持有上一天的 payload，绝不能把它写到今天。
+    if (task.scheduledDate !== selectedDate) return;
     setMessage(null);
     setError(null);
     setCompletingId(task.id);
@@ -209,11 +213,19 @@ export default function CalendarPage() {
     return <CalendarSkeleton />;
   }
 
+  // 月份或当天 payload 与当前选择不一致时，宁可先显示骨架也不展示错日数据。
+  const monthReady =
+    month.year === cursor.year && month.month === cursor.month;
+  const dayReady = day?.date === selectedDate;
   const offset = (new Date(month.year, month.month - 1, 1).getDay() + 6) % 7;
   const maxPlanned = month.days.reduce(
     (max, entry) => Math.max(max, entry.plannedMin),
     0
   );
+  // 最后一行补空格，避免 1px 网格底色在行尾露出。
+  const trailingBlanks = monthReady
+    ? (7 - ((offset + month.days.length) % 7)) % 7
+    : 0;
   const subjectColors = new Map(
     month.subjects.map((subject) => [subject.code, subject.color])
   );
@@ -265,71 +277,95 @@ export default function CalendarPage() {
             ))}
           </div>
           <div className="cal-grid">
-            {Array.from({ length: offset }, (_, index) => (
-              <div
-                key={`blank-${index}`}
-                className="cal-cell blank"
-                aria-hidden="true"
-              />
-            ))}
-            {month.days.map((entry) => {
-              const selected = entry.date === selectedDate;
-              const isToday = entry.date === today;
-              const loadWidth =
-                entry.plannedMin > 0 && maxPlanned > 0
-                  ? Math.min(100, Math.max(6, (entry.plannedMin / maxPlanned) * 100))
-                  : 0;
-              return (
-                <button
-                  key={entry.date}
-                  type="button"
-                  className={`cal-cell${selected ? ' selected' : ''}${isToday ? ' today' : ''}`}
-                  aria-pressed={selected}
-                  aria-label={`${entry.date}，${entry.taskCount} 项任务`}
-                  onClick={() => setSelectedDate(entry.date)}
-                  onDoubleClick={() => {
-                    setSelectedDate(entry.date);
-                    titleRef.current?.focus();
-                  }}
-                  onDragOver={(event) => event.preventDefault()}
-                  onDrop={(event) => {
-                    event.preventDefault();
-                    const taskId = event.dataTransfer.getData('text/task-id');
-                    if (taskId) void handleMove(taskId, entry.date);
-                  }}
-                >
-                  <span className="cal-cell-top">
-                    <span className="cal-date">
-                      {Number(entry.date.slice(8))}
-                    </span>
-                    <span className="cal-count">
-                      {entry.taskCount > 0
-                        ? `${entry.doneCount}/${entry.taskCount}`
-                        : ''}
-                    </span>
-                  </span>
-                  <span className="cal-dots" aria-hidden="true">
-                    {entry.subjectCodes.map((code: SubjectCode) => (
-                      <span
-                        key={code}
-                        className="cal-subject-dot"
-                        style={{
-                          background:
-                            subjectColors.get(code) ?? 'var(--line-strong)'
-                        }}
-                      />
-                    ))}
-                  </span>
-                  {loadWidth > 0 && (
-                    <span
-                      className="cal-load"
-                      style={{ width: `${loadWidth}%` }}
-                      aria-hidden="true"
-                    />
-                  )}
-                </button>
-              );
-            })}
+            {!monthReady ? (
+              Array.from({ length: 35 }, (_, index) => (
+                <div
+                  key={`month-skeleton-${index}`}
+                  className="cal-cell blank skeleton-cell"
+                  aria-hidden="true"
+                />
+              ))
+            ) : (
+              <>
+                {Array.from({ length: offset }, (_, index) => (
+                  <div
+                    key={`blank-${index}`}
+                    className="cal-cell blank"
+                    aria-hidden="true"
+                  />
+                ))}
+                {month.days.map((entry) => {
+                  const selected = entry.date === selectedDate;
+                  const isToday = entry.date === today;
+                  const loadWidth =
+                    entry.plannedMin > 0 && maxPlanned > 0
+                      ? Math.min(
+                          100,
+                          Math.max(6, (entry.plannedMin / maxPlanned) * 100)
+                        )
+                      : 0;
+                  return (
+                    <button
+                      key={entry.date}
+                      type="button"
+                      className={`cal-cell${selected ? ' selected' : ''}${isToday ? ' today' : ''}`}
+                      aria-pressed={selected}
+                      aria-label={`${entry.date}，${entry.doneCount}/${entry.taskCount} 项已完成`}
+                      onClick={() => selectDate(entry.date)}
+                      onDoubleClick={() => {
+                        selectDate(entry.date);
+                        titleRef.current?.focus();
+                      }}
+                      onDragOver={(event) => event.preventDefault()}
+                      onDrop={(event) => {
+                        event.preventDefault();
+                        const taskId =
+                          event.dataTransfer.getData('text/task-id');
+                        if (taskId) void handleMove(taskId, entry.date);
+                      }}
+                    >
+                      <span className="cal-cell-top">
+                        <span className="cal-date">
+                          {Number(entry.date.slice(8))}
+                        </span>
+                        <span className="cal-count">
+                          {entry.taskCount > 0
+                            ? `${entry.doneCount}/${entry.taskCount}`
+                            : ''}
+                        </span>
+                      </span>
+                      <span className="cal-dots" aria-hidden="true">
+                        {entry.subjectCodes.map((code: SubjectCode) => (
+                          <span
+                            key={code}
+                            className="cal-subject-dot"
+                            style={{
+                              background:
+                                subjectColors.get(code) ??
+                                'var(--line-strong)'
+                            }}
+                          />
+                        ))}
+                      </span>
+                      {loadWidth > 0 && (
+                        <span
+                          className="cal-load"
+                          style={{ width: `${loadWidth}%` }}
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+                {Array.from({ length: trailingBlanks }, (_, index) => (
+                  <div
+                    key={`trailing-${index}`}
+                    className="cal-cell blank"
+                    aria-hidden="true"
+                  />
+                ))}
+              </>
+            )}
           </div>
         </section>
 
@@ -338,49 +374,73 @@ export default function CalendarPage() {
             <h2>{formatChineseDate(selectedDate)}</h2>
             <span
               className={
-                hasCheckin(day?.dailyLog) ? 'day-checkin checked' : 'day-checkin'
+                dayReady && hasCheckin(day?.dailyLog)
+                  ? 'day-checkin checked'
+                  : 'day-checkin'
               }
             >
-              {hasCheckin(day?.dailyLog) ? '已打卡' : '未打卡'}
+              {dayReady && hasCheckin(day?.dailyLog) ? '已打卡' : '未打卡'}
             </span>
           </div>
 
-          {!day && <Skeleton lines={3} height={18} />}
+          {!dayReady && <Skeleton lines={3} height={18} />}
 
-          {day && day.tasks.length === 0 && (
+          {day && dayReady && day.tasks.length === 0 && (
             <p className="empty">这一天还没有安排。先加一件具体的事。</p>
           )}
 
           <ul className="cal-task-list">
-            {day?.tasks.map((task) => (
-              <li
-                key={task.id}
-                className={`cal-task${task.status === 'done' ? ' done' : ''}${task.isMainline ? ' mainline' : ''}`}
-                draggable={!moving && !task.isMainline}
-                onDragStart={(event) => {
-                  if (task.isMainline) {
-                    event.preventDefault();
-                    return;
-                  }
-                  event.dataTransfer.setData('text/task-id', task.id);
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={task.status === 'done'}
-                  disabled={task.status === 'done' || completingId !== null}
-                  onChange={() => void handleComplete(task)}
-                  aria-label={`完成 ${task.title}`}
-                />
-                <span className="cal-task-title">{task.title}</span>
-                {task.isMainline && (
-                  <span className="cal-task-lock">主线不可改期</span>
-                )}
-                <span className="cal-task-min">
-                  {completingId === task.id ? '记录中…' : `${task.plannedMin}′`}
-                </span>
-              </li>
-            ))}
+            {day &&
+              dayReady &&
+              day.tasks.map((task) => (
+                <li
+                  key={task.id}
+                  className={`cal-task${task.status === 'done' ? ' done' : ''}${task.isMainline ? ' mainline' : ''}`}
+                  draggable={!moving && !task.isMainline}
+                  onDragStart={(event) => {
+                    if (task.isMainline) {
+                      event.preventDefault();
+                      return;
+                    }
+                    event.dataTransfer.setData('text/task-id', task.id);
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={task.status === 'done'}
+                    disabled={
+                      task.status === 'done' ||
+                      completingId !== null ||
+                      !dayReady
+                    }
+                    onChange={() => void handleComplete(task)}
+                    aria-label={`完成 ${task.title}`}
+                  />
+                  <span className="cal-task-title">{task.title}</span>
+                  {task.isMainline ? (
+                    <span className="cal-task-lock">主线不可改期</span>
+                  ) : (
+                    <input
+                      type="date"
+                      className="cal-task-date"
+                      aria-label={`改期 ${task.title}`}
+                      title={`改期 ${task.title}`}
+                      value={task.scheduledDate}
+                      disabled={moving}
+                      onChange={(event) => {
+                        if (event.target.value) {
+                          void handleMove(task.id, event.target.value);
+                        }
+                      }}
+                    />
+                  )}
+                  <span className="cal-task-min">
+                    {completingId === task.id
+                      ? '记录中…'
+                      : `${task.plannedMin}′`}
+                  </span>
+                </li>
+              ))}
           </ul>
 
           <form className="cal-form" onSubmit={handleCreate}>

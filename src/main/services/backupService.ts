@@ -67,7 +67,15 @@ export async function exportBackup(
     states: (
       profile
         ? (db
-            .prepare('SELECT * FROM user_node_state WHERE profile_id = ?')
+            .prepare(
+              `SELECT st.* FROM user_node_state st
+               JOIN knowledge_node n ON n.id = st.node_id
+               JOIN module m ON m.id = n.module_id
+               JOIN subject s ON s.id = m.subject_id
+               WHERE st.profile_id = ?
+                 AND n.deleted_at IS NULL AND m.deleted_at IS NULL
+                 AND s.deleted_at IS NULL`
+            )
             .all(profile.id) as StateRow[])
         : []
     ).map(mapState),

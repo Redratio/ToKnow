@@ -59,7 +59,12 @@ export function previewFirstDay(
     input.dailyCapacityMin,
     input.weeklyTargetDays
   );
-  const capacityMin = clampCapacity(resolved.dailyCapacityMin);
+  // 已确认的容量修正优先于档位解析；非法值（非有限数）回退到解析结果。
+  const capacityMin =
+    typeof input.acceptedCapacityMin === 'number' &&
+    Number.isFinite(input.acceptedCapacityMin)
+      ? clampCapacity(input.acceptedCapacityMin)
+      : clampCapacity(resolved.dailyCapacityMin);
 
   const subjectCode = lowestRatedSubject(input);
   const seedSubject = TARGET_TREE.find(

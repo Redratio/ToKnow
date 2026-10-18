@@ -199,6 +199,8 @@ export interface OnboardingPreviewInput {
   weeklyTargetDays: number;
   materials: OnboardingMaterialDraft[];
   selfRatings: Record<string, number>;
+  /** 第 5 步已接受的容量修正；存在时覆盖档位解析结果。 */
+  acceptedCapacityMin?: number;
 }
 
 export interface OnboardingPreview {

@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { daysBetween, getStudyDate } from '../../shared/date';
 import type { DailyLog, Task, TodayView } from '../../shared/types';
-import { getActiveProfile } from '../repositories/profileRepo';
+import { getProfileById } from '../repositories/profileRepo';
 import { getDailyLog, upsertDailyLog } from '../repositories/dailyLogRepo';
 import { listTasksForDate } from '../repositories/taskRepo';
 import { listSteps } from '../repositories/taskStepRepo';
@@ -21,7 +21,9 @@ export function getTodayView(
   date: string,
   nowMs: number
 ): TodayView {
-  const profile = getActiveProfile(db);
+  // 必须按调用方传入的 profileId 读取，不能用活动档案：
+  // 否则非活动档案的 daysLeft 会悄悄使用另一个档案的考试日期。
+  const profile = getProfileById(db, profileId);
   if (!profile) throw new Error('NO_PROFILE');
 
   const plan = generateDailyPlan(db, profileId, date, nowMs);
@@ -47,7 +49,8 @@ export function getTodayView(
 
 /**
  * 把一段复盘原文追加到当天 `daily_log.note` 的新一行（不覆盖旧内容），
- * 其余 check-in 字段保持不变。`todayService` 仍是 daily_log 的唯一读取者。
+ * 其余 check-in 字段保持不变。`calendarService` 也会为展示读取
+ * `daily_log`，因此这里不是该表的唯一读取者。
  */
 export function appendDailyLogNote(
   db: Database.Database,

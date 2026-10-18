@@ -229,7 +229,7 @@ export function AiAction<T>({
         <div
           className="ai-draft-panel"
           role="group"
-          aria-label={`${label}草稿`}
+          aria-label={readOnly ? `${label}回答` : `${label}草稿`}
           tabIndex={-1}
           ref={panelRef}
         >

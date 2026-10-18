@@ -23,10 +23,18 @@ export default function App() {
   }, []);
 
   if (error) {
-    return <div className="center-note">启动失败：{error}</div>;
+    return (
+      <div className="center-note" role="alert">
+        启动失败：{error}
+      </div>
+    );
   }
   if (!boot) {
-    return <div className="center-note">正在打开今日主线…</div>;
+    return (
+      <div className="center-note" role="status">
+        正在打开今日主线…
+      </div>
+    );
   }
   if (!boot.profile) {
     return (

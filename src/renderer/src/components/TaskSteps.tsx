@@ -49,7 +49,7 @@ export default function TaskSteps({
               <input
                 type="checkbox"
                 checked={step.done}
-                disabled={busyId === step.id}
+                disabled={busyId !== null}
                 aria-label={`步骤：${step.text}`}
                 onChange={(event) =>
                   void toggle(step.id, event.target.checked)
@@ -62,7 +62,7 @@ export default function TaskSteps({
         ))}
       </ol>
       {error && (
-        <p className="form-error">
+        <p className="form-error" role="alert">
           {error}
           {failed && (
             <button

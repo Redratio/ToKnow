@@ -97,6 +97,77 @@ describe('migration v2', () => {
     db.close();
   });
 
+  it('upgrades a v2 database containing a full task row to v3', () => {
+    const db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    db.pragma('user_version = 2');
+    // v2 的 task 已经包含 material_id / material_ref / specificity，
+    // 只缺 v3 的 done_criteria。
+    db.exec(`
+      CREATE TABLE task (
+        id TEXT PRIMARY KEY,
+        profile_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        type TEXT NOT NULL,
+        planned_min INTEGER NOT NULL,
+        actual_min INTEGER,
+        scheduled_date TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'todo',
+        priority_score REAL NOT NULL DEFAULT 0,
+        is_mainline INTEGER NOT NULL DEFAULT 0,
+        source TEXT NOT NULL DEFAULT 'plan',
+        locked INTEGER NOT NULL DEFAULT 0,
+        notes TEXT,
+        material_id TEXT,
+        material_ref TEXT,
+        specificity TEXT NOT NULL DEFAULT 'coarse',
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        deleted_at INTEGER,
+        device_id TEXT NOT NULL
+      );
+    `);
+    db.prepare(
+      `INSERT INTO task
+        (id, profile_id, title, type, planned_min, actual_min, scheduled_date,
+         status, priority_score, is_mainline, source, locked, notes,
+         material_id, material_ref, specificity, created_at, updated_at,
+         deleted_at, device_id)
+       VALUES ('task-v2', 'p1', 'v2 任务', 'study', 45, 40, '2026-10-18',
+               'done', 1.5, 1, 'manual', 0, '旧备注',
+               'mat-1', '第 1 章', 'concrete', 100, 200, NULL, 'local')`
+    ).run();
+
+    migrate(db);
+
+    expect(db.pragma('user_version', { simple: true })).toBe(3);
+    const columns = db
+      .prepare("PRAGMA table_info('task')")
+      .all() as { name: string }[];
+    expect(columns.map((column) => column.name)).toContain('done_criteria');
+
+    const row = db
+      .prepare('SELECT * FROM task WHERE id = ?')
+      .get('task-v2') as UpgradedTaskRow & {
+      title: string;
+      planned_min: number;
+      actual_min: number | null;
+      status: string;
+      notes: string | null;
+      specificity: string;
+    };
+    expect(row.done_criteria).toBeNull();
+    expect(row.title).toBe('v2 任务');
+    expect(row.planned_min).toBe(45);
+    expect(row.actual_min).toBe(40);
+    expect(row.status).toBe('done');
+    expect(row.notes).toBe('旧备注');
+    expect(row.material_id).toBe('mat-1');
+    expect(row.material_ref).toBe('第 1 章');
+    expect(row.specificity).toBe('concrete');
+    db.close();
+  });
+
   it('is idempotent', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'toknow-mig-'));
     const db = createDb(path.join(dir, 'a.db'));

@@ -9,19 +9,19 @@ export const INTENSITY_PRESETS = {
     label: '保底',
     dailyCapacityMin: 180,
     weeklyTargetDays: 5,
-    hint: '课多、实习或状态差的时候用。连续三天做不到，系统会把主线缩到 20 分钟。'
+    hint: '课多、实习或状态差的时候用。学习块更短，先保住连续性。'
   },
   standard: {
     label: '标准',
     dailyCapacityMin: 300,
     weeklyTargetDays: 6,
-    hint: '常规备考节奏。每周留一天不排主线，用来补进度。'
+    hint: '常规备考节奏。学习块适中，按当天的容量分配。'
   },
   sprint: {
     label: '冲刺',
     dailyCapacityMin: 420,
     weeklyTargetDays: 7,
-    hint: '脱产或假期。强度高，系统会盯着你的实际完成率下调。'
+    hint: '脱产或假期。学习块更长，系统会按完成率校准容量。'
   }
 } as const;
 

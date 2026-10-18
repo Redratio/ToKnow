@@ -97,6 +97,8 @@ export function confirmTaskDraft(
 ): Task {
   const task = getTaskById(db, input.taskId, profileId);
   if (!task) throw new Error('TASK_NOT_FOUND');
+  // 已完成的任务不再接受结构改写：校验必须发生在任何写入之前。
+  if (task.status === 'done') throw new Error('TASK_ALREADY_DONE');
 
   const draft = input.draft;
   if (typeof draft !== 'object' || draft === null) draftError('draft');
@@ -217,19 +219,35 @@ export function applyDebrief(
   }
 
   const latest = getLatestEvidenceForTask(db, task.id);
-  if (latest) {
-    updateEvidenceMeta(
-      db,
-      latest.id,
-      JSON.stringify({ blockerType: input.blockerType })
-    );
+  // 合并到既有 meta_json，而不是替换掉其它字段；损坏的旧 JSON 从空对象开始。
+  let meta: Record<string, unknown> = {};
+  if (latest?.metaJson) {
+    try {
+      const parsed = JSON.parse(latest.metaJson) as unknown;
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        meta = parsed as Record<string, unknown>;
+      }
+    } catch {
+      meta = {};
+    }
   }
 
   const nextAction =
     typeof input.nextAction === 'string' ? input.nextAction.trim() : '';
-  if (nextAction.length > 0) {
-    setTaskNotes(db, task.id, profileId, nextAction.slice(0, 200), nowMs);
-  }
+  // 用户确认没有下一步时显式清空备注，避免旧建议残留。
+  const notes = nextAction.length > 0 ? nextAction.slice(0, 200) : null;
+
+  const tx = db.transaction(() => {
+    if (latest) {
+      updateEvidenceMeta(
+        db,
+        latest.id,
+        JSON.stringify({ ...meta, blockerType: input.blockerType })
+      );
+    }
+    setTaskNotes(db, task.id, profileId, notes, nowMs);
+  });
+  tx();
 
   return getTaskById(db, task.id, profileId) ?? task;
 }

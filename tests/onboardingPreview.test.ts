@@ -87,6 +87,38 @@ describe('previewFirstDay', () => {
     expect(custom.plannedMin).toBeLessThanOrEqual(60);
   });
 
+  it('uses an accepted capacity override and falls back for invalid values', () => {
+    // 预设 standard = 300 → 规则草稿 75 分钟；覆盖 360 → 90 分钟。
+    const preset = previewFirstDay(previewInput, TODAY);
+    expect(preset.plannedMin).toBe(75);
+
+    const accepted = previewFirstDay(
+      { ...previewInput, acceptedCapacityMin: 360 },
+      TODAY
+    );
+    expect(accepted.plannedMin).toBe(90);
+    expect(accepted.plannedMin).not.toBe(preset.plannedMin);
+
+    const invalid = previewFirstDay(
+      { ...previewInput, acceptedCapacityMin: Number.NaN },
+      TODAY
+    );
+    expect(invalid.plannedMin).toBe(preset.plannedMin);
+
+    const absent = previewFirstDay(
+      { ...previewInput, acceptedCapacityMin: undefined },
+      TODAY
+    );
+    expect(absent.plannedMin).toBe(preset.plannedMin);
+
+    // 越界值夹到 60–900：20 → 60 → 15 分钟。
+    const clamped = previewFirstDay(
+      { ...previewInput, acceptedCapacityMin: 20 },
+      TODAY
+    );
+    expect(clamped.plannedMin).toBe(15);
+  });
+
   it('does not write to the database', () => {
     const db = makeTestDb();
     const before = db

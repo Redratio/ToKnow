@@ -307,6 +307,13 @@ function TaskWork({
   const [performance, setPerformance] = useState(3);
   const [justCompleted, setJustCompleted] = useState(false);
 
+  // 任务切换时清空上一条任务的完成状态与质量评分；计时器另行按 key 重挂载。
+  useEffect(() => {
+    setMinutes(task.plannedMin);
+    setPerformance(3);
+    setJustCompleted(false);
+  }, [task.id]);
+
   // 草稿确认后 plannedMin 会变化，实际分钟不能停在旧值。
   useEffect(() => {
     setMinutes(task.plannedMin);
@@ -325,7 +332,11 @@ function TaskWork({
       <TaskSteps steps={task.steps ?? []} onChanged={onChanged} />
 
       <div className="task-timer-row">
-        <TaskTimer taskId={task.id} onEnd={(value) => setMinutes(value)} />
+        <TaskTimer
+          key={task.id}
+          taskId={task.id}
+          onEnd={(value) => setMinutes(value)}
+        />
         <label className="inline-number">
           实际分钟
           <input
@@ -358,6 +369,8 @@ function TaskWork({
 
       <TaskDebrief
         taskId={task.id}
+        taskTitle={task.title}
+        stepTexts={(task.steps ?? []).map((step) => step.text)}
         actualMin={minutes}
         performance={performance}
         onNoteAppended={onNoteAppended}
@@ -658,8 +671,11 @@ export default function TodayPage() {
   const [addError, setAddError] = useState<string | null>(null);
 
   const requestRef = useRef(0);
-  const formInitializedRef = useRef(false);
+  const statsRequestRef = useRef(0);
+  const formInitializedForRef = useRef<string | null>(null);
   const addTitleRef = useRef<HTMLInputElement>(null);
+  const addTriggerRef = useRef<HTMLButtonElement>(null);
+  const restoreAddFocusRef = useRef(false);
 
   function applyLog(log: DailyLog | null): void {
     setSleep(log?.sleepHours?.toString() ?? '');
@@ -670,13 +686,18 @@ export default function TodayPage() {
   }
 
   function loadStats(): void {
+    const requestId = ++statsRequestRef.current;
     api
       .getStatsOverview()
       .then((next) => {
+        if (requestId !== statsRequestRef.current) return;
         setStats(next);
         setStatsError(null);
       })
-      .catch((e: unknown) => setStatsError(reasonOf(e)));
+      .catch((e: unknown) => {
+        if (requestId !== statsRequestRef.current) return;
+        setStatsError(reasonOf(e));
+      });
   }
 
   function load(): void {
@@ -687,8 +708,10 @@ export default function TodayPage() {
       .then((next) => {
         if (requestId !== requestRef.current) return;
         setView(next);
-        if (!formInitializedRef.current) {
-          formInitializedRef.current = true;
+        // 跨过 04:00（或从别的学习日返回）时，表单必须切到新一天；
+        // 同一天的刷新保持用户正在编辑的内容。
+        if (formInitializedForRef.current !== next.date) {
+          formInitializedForRef.current = next.date;
           applyLog(next.dailyLog);
         }
       })
@@ -716,10 +739,10 @@ export default function TodayPage() {
     setCalibrationBusy(true);
     setCalibrationError(null);
     try {
-      await api.applyCalibration(accept);
+      const profile = await api.applyCalibration(accept);
       setCalibration(null);
       if (accept) {
-        setCalibrationNote('已采用新的日容量。');
+        setCalibrationNote(`已采用新的日容量：${profile.dailyCapacityMin} 分钟。`);
         load();
       }
     } catch (e) {
@@ -781,7 +804,19 @@ export default function TodayPage() {
   }
 
   function handleNoteAppended(log: DailyLog): void {
-    setNote(log.note ?? '');
+    const previous = view?.dailyLog?.note ?? '';
+    // 只把本次追加的行接进草稿；用户尚未保存的打卡文本不能被覆盖。
+    const added =
+      log.note && log.note !== previous
+        ? log.note.startsWith(previous)
+          ? log.note.slice(previous.length).replace(/^\n/, '')
+          : log.note
+        : '';
+    setNote((draft) => {
+      if (draft === previous) return log.note ?? '';
+      if (added.length === 0) return draft;
+      return draft.length > 0 ? `${draft}\n${added}` : added;
+    });
     setView((current) =>
       current ? { ...current, dailyLog: log } : current
     );
@@ -789,6 +824,14 @@ export default function TodayPage() {
 
   useEffect(() => {
     if (adding) addTitleRef.current?.focus();
+  }, [adding]);
+
+  // 取消 / Escape 关闭新增表单后，把焦点还给触发按钮。
+  useEffect(() => {
+    if (!adding && restoreAddFocusRef.current) {
+      restoreAddFocusRef.current = false;
+      addTriggerRef.current?.focus();
+    }
   }, [adding]);
 
   async function addTask(event: FormEvent<HTMLFormElement>): Promise<void> {
@@ -820,6 +863,7 @@ export default function TodayPage() {
 
   function cancelAdd(): void {
     if (addBusy) return;
+    restoreAddFocusRef.current = true;
     setAdding(false);
     setAddError(null);
   }
@@ -952,6 +996,7 @@ export default function TodayPage() {
                   </form>
                 ) : (
                   <Button
+                    ref={addTriggerRef}
                     variant="primary"
                     onClick={() => {
                       setAddError(null);
@@ -1080,7 +1125,11 @@ export default function TodayPage() {
             onChange={(event) => setNote(event.target.value)}
           />
         </label>
-        {checkinError && <p className="form-error">{checkinError}</p>}
+        {checkinError && (
+          <p className="form-error" role="alert">
+            {checkinError}
+          </p>
+        )}
         <Button
           busy={checkinBusy}
           busyLabel="保存中…"

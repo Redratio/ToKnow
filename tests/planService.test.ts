@@ -30,7 +30,8 @@ describe('generateDailyPlan', () => {
     expect(plan.mainline).not.toBeNull();
     expect(plan.mainline?.isMainline).toBe(true);
     expect(plan.supporting).toHaveLength(2);
-    expect(plan.totalPlannedMin).toBe(180);
+    // 480 容量按 3 条任务均分，每条 160 分钟。
+    expect(plan.totalPlannedMin).toBe(480);
     db.close();
   });
 
@@ -250,6 +251,35 @@ describe('completeTask', () => {
     db.close();
   });
 
+  it('rejects non-finite actual minutes or performance', () => {
+    const db = seededDb();
+    const plan = generateDailyPlan(db, 'profile-test', today, now);
+    const task = plan.mainline!;
+
+    expect(() =>
+      completeTask(
+        db,
+        'profile-test',
+        { taskId: task.id, actualMin: Number.NaN, performance: 3 },
+        now
+      )
+    ).toThrow('INVALID_TASK_COMPLETION');
+    expect(() =>
+      completeTask(
+        db,
+        'profile-test',
+        { taskId: task.id, actualMin: 30, performance: Number.POSITIVE_INFINITY },
+        now
+      )
+    ).toThrow('INVALID_TASK_COMPLETION');
+
+    const stored = db
+      .prepare('SELECT status, actual_min FROM task WHERE id = ?')
+      .get(task.id) as { status: string; actual_min: number | null };
+    expect(stored).toEqual({ status: 'todo', actual_min: null });
+    db.close();
+  });
+
   it('writes no evidence for a manual task without a linked node', () => {
     const db = seededDb();
     const task = createManualTask(
@@ -385,6 +415,24 @@ describe('getTodayView', () => {
     expect(view.completedCount).toBe(1);
     expect(view.totalCount).toBe(3);
     expect(view.dailyLog).toBeNull();
+    db.close();
+  });
+
+  it('uses the passed profile exam date even when it is not active', () => {
+    const db = seededDb();
+    insertTestProfile(db, 'profile-other');
+    db.prepare(
+      `UPDATE study_profile
+       SET active = 0, exam_date = '2027-12-19', daily_capacity_min = 120
+       WHERE id = ?`
+    ).run('profile-other');
+
+    const view = getTodayView(db, 'profile-other', today, now);
+
+    // 活动档案 profile-test 的考试日是 2026-12-19（62 天）；
+    // 非活动档案必须使用自己的 2027-12-19（427 天）。
+    expect(view.daysLeft).toBe(427);
+    expect(view.plan.mainline).toBeNull();
     db.close();
   });
 });

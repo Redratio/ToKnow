@@ -167,6 +167,9 @@ export default function OnboardingPage({
   const [previewLoading, setPreviewLoading] = useState(false);
   const previewRequested = useRef(false);
   const previewToken = useRef(0);
+  const interviewTriggerRef = useRef<HTMLButtonElement>(null);
+  const confirmPanelRef = useRef<HTMLDivElement>(null);
+  const restoreInterviewFocusRef = useRef(false);
 
   const preset = isPresetIntensity(intensity)
     ? INTENSITY_PRESETS[intensity]
@@ -203,6 +206,31 @@ export default function OnboardingPage({
     Math.max(60, Math.round(effectiveCapacity + interview.capacityAdjust))
   );
 
+  // 确认面板打开时接管焦点；Escape 等同取消，并把焦点还给触发按钮。
+  useEffect(() => {
+    if (interview.phase !== 'confirming') return;
+    confirmPanelRef.current?.focus();
+
+    function onKeyDown(event: KeyboardEvent): void {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      restoreInterviewFocusRef.current = true;
+      dispatchInterview({ type: 'cancelConfirm' });
+    }
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [interview.phase]);
+
+  useEffect(() => {
+    if (
+      restoreInterviewFocusRef.current &&
+      interview.phase !== 'confirming'
+    ) {
+      restoreInterviewFocusRef.current = false;
+      interviewTriggerRef.current?.focus();
+    }
+  }, [interview.phase]);
+
   useEffect(() => {
     if (step !== 4 || aiRequested.current) return;
     aiRequested.current = true;
@@ -237,6 +265,7 @@ export default function OnboardingPage({
         intensity,
         dailyCapacityMin: effectiveCapacity,
         weeklyTargetDays: effectiveWeekly,
+        acceptedCapacityMin: finalCapacity,
         materials: materials.map(({ subjectCode, title, kind, edition }) => ({
           subjectCode,
           title: title.trim(),
@@ -526,12 +555,12 @@ export default function OnboardingPage({
   const confirmOpen = interview.phase === 'confirming';
 
   return (
-    <div className="onboarding" onKeyDown={handleKeyDown}>
+    <main className="onboarding" onKeyDown={handleKeyDown}>
       <div className="onboarding-card onboarding-card-wide">
         <div className="brand">ToKnow</div>
         <h1>先把目标定清楚</h1>
         <p className="muted">
-          这些信息只保存在本机。分五步完成，之后可以随时重看首日预览。
+          除你确认发送给 AI 的内容外，其余信息只保存在本机。分五步完成，之后可以随时重看首日预览。
         </p>
 
         <nav className="onboarding-steps" aria-label="引导步骤">
@@ -821,8 +850,14 @@ export default function OnboardingPage({
                 ))}
 
                 {confirmOpen && (
-                  <div className="confirm-panel">
-                    <h3>发送前确认</h3>
+                  <div
+                    className="confirm-panel"
+                    role="group"
+                    aria-labelledby="onboarding-confirm-title"
+                    tabIndex={-1}
+                    ref={confirmPanelRef}
+                  >
+                    <h3 id="onboarding-confirm-title">发送前确认</h3>
                     <p className="muted">
                       将发送：强度档位、每日容量、每条资料的名称、类型与所属科目，以及三问回答。不含资料备注、版本或日记。
                     </p>
@@ -858,7 +893,10 @@ export default function OnboardingPage({
                     <div className="onboarding-actions">
                       <button
                         type="button"
-                        onClick={() => dispatchInterview({ type: 'cancelConfirm' })}
+                        onClick={() => {
+                          restoreInterviewFocusRef.current = true;
+                          dispatchInterview({ type: 'cancelConfirm' });
+                        }}
                         disabled={aiBusy}
                       >
                         取消
@@ -979,7 +1017,7 @@ export default function OnboardingPage({
                 )}
 
                 {interview.error && (
-                  <div className="form-error">
+                  <div className="form-error" role="alert">
                     {interview.error}
                     <button
                       type="button"
@@ -1017,6 +1055,7 @@ export default function OnboardingPage({
                     <button
                       type="button"
                       className="primary"
+                      ref={interviewTriggerRef}
                       onClick={requestInterviewConfirm}
                     >
                       生成追问草案
@@ -1121,7 +1160,7 @@ export default function OnboardingPage({
         )}
 
         {errors.length > 0 && (
-          <ul className="errors">
+          <ul className="errors" role="alert">
             {errors.map((error) => (
               <li key={error}>{error}</li>
             ))}
@@ -1161,6 +1200,6 @@ export default function OnboardingPage({
           )}
         </div>
       </div>
-    </div>
+    </main>
   );
 }

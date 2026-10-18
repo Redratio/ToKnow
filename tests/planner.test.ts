@@ -84,22 +84,43 @@ describe('selectDailyPlan', () => {
     });
     expect(plan?.mainline.nodeId).toBe('a');
     expect(plan?.supporting).toHaveLength(2);
-    expect(plan?.plannedMin).toBe(60);
+    expect(plan?.plannedMin).toBe(160);
   });
 
-  it('respects a smaller daily capacity', () => {
-    const plan = selectDailyPlan({
+  it('scales per-task minutes with the daily capacity, up to 180', () => {
+    const nodes: PlannerNode[] = ['a', 'b', 'c'].map((nodeId) => ({
+      ...baseNode,
+      nodeId
+    }));
+
+    const cases: [number, number][] = [
+      [90, 30],
+      [180, 60],
+      [300, 100],
+      [420, 140],
+      [480, 160]
+    ];
+    for (const [dailyCapacityMin, expected] of cases) {
+      const plan = selectDailyPlan({
+        today: '2026-10-18',
+        examDate: '2026-12-19',
+        dailyCapacityMin,
+        nowMs: now,
+        nodes
+      });
+      expect(plan?.plannedMin).toBe(expected);
+    }
+
+    // 单个学习块上限 180：容量再大也不会让一条任务超过 3 小时。
+    const single = selectDailyPlan({
       today: '2026-10-18',
       examDate: '2026-12-19',
-      dailyCapacityMin: 90,
+      dailyCapacityMin: 480,
       nowMs: now,
-      nodes: [
-        { ...baseNode, nodeId: 'a' },
-        { ...baseNode, nodeId: 'b' },
-        { ...baseNode, nodeId: 'c' }
-      ]
+      nodes: [baseNode],
+      maxTasks: 1
     });
-    expect(plan?.plannedMin).toBe(30);
+    expect(single?.plannedMin).toBe(180);
   });
 
   it('never returns more than one mainline and two supporting tasks', () => {

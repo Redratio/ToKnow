@@ -131,9 +131,7 @@ export default function TaskTimer({
 
   return (
     <div className="task-timer">
-      <span className="timer-display" aria-live="polite">
-        {format(elapsed)}
-      </span>
+      <span className="timer-display">{format(elapsed)}</span>
       {state.running ? (
         <button className="secondary" onClick={pause}>
           暂停

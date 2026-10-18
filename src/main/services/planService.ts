@@ -7,7 +7,7 @@ import type {
   DailyPlan,
   Task
 } from '../../shared/types';
-import { getActiveProfile } from '../repositories/profileRepo';
+import { getProfileById } from '../repositories/profileRepo';
 import {
   getTaskById,
   insertTask,
@@ -86,7 +86,7 @@ export function generateDailyPlan(
     return buildPlan(existing, date);
   }
 
-  const profile = getActiveProfile(db);
+  const profile = getProfileById(db, profileId);
   if (!profile) throw new Error('NO_PROFILE');
 
   // 手动任务表达用户意图，优先级高于自动规划：最早创建的手动任务当主线。
@@ -166,6 +166,13 @@ export function completeTask(
 ): CompleteTaskResult {
   const task = getTaskById(db, input.taskId, profileId);
   if (!task) throw new Error('TASK_NOT_FOUND');
+  // NaN / Infinity 无法夹取，必须在任何写入前拒绝。
+  if (
+    !Number.isFinite(input.actualMin) ||
+    !Number.isFinite(input.performance)
+  ) {
+    throw new Error('INVALID_TASK_COMPLETION');
+  }
   if (task.status === 'done') return { task, mastery: {} };
 
   const performance = Math.min(5, Math.max(0, input.performance));

@@ -305,6 +305,28 @@ describe('confirmTaskDraft', () => {
     expect(getTaskById(db, task.id, 'profile-test')?.specificity).toBe('coarse');
     db.close();
   });
+
+  it('rejects a task that is already done before writing', () => {
+    const { db, task } = fixture();
+    db.prepare("UPDATE task SET status = 'done' WHERE id = ?").run(task.id);
+
+    expect(() =>
+      confirmTaskDraft(
+        db,
+        'profile-test',
+        { taskId: task.id, draft: validDraft },
+        NOW + 1_000
+      )
+    ).toThrow('TASK_ALREADY_DONE');
+
+    expect(getTaskById(db, task.id, 'profile-test')).toMatchObject({
+      title: '粗任务',
+      specificity: 'coarse',
+      status: 'done'
+    });
+    expect(listSteps(db, task.id, 'profile-test')).toHaveLength(0);
+    db.close();
+  });
 });
 
 describe('debriefTask / applyDebrief', () => {
@@ -332,7 +354,8 @@ describe('debriefTask / applyDebrief', () => {
       `INSERT INTO evidence
         (id, node_id, task_id, kind, performance, expected, weight, meta_json, created_at)
        VALUES ('ev-old', ?, ?, 'task_completion', 0.5, 0, 0.5, NULL, 100),
-              ('ev-new', ?, ?, 'task_completion', 0.8, 0, 0.5, NULL, 200)`
+              ('ev-new', ?, ?, 'task_completion', 0.8, 0, 0.5,
+               '{"performance":0.8,"source":"completion"}', 200)`
     ).run(nodeId, task.id, nodeId, task.id);
 
     const sentinel = '下一步：重做 1–5 题并检查符号';
@@ -350,7 +373,10 @@ describe('debriefTask / applyDebrief', () => {
       )
       .all(task.id) as { id: string; meta_json: string | null }[];
     expect(rows[0].meta_json).toBeNull();
+    // 合并而不是替换：既有 performance/source 必须保留。
     expect(JSON.parse(rows[1].meta_json!)).toEqual({
+      performance: 0.8,
+      source: 'completion',
       blockerType: 'calculation'
     });
 
@@ -370,6 +396,75 @@ describe('debriefTask / applyDebrief', () => {
       { taskId: task.id, blockerType: 'none', nextAction: null },
       NOW + 1_000
     );
+    expect(getTaskById(db, task.id, 'profile-test')?.notes).toBeNull();
+    db.close();
+  });
+
+  it('clears an existing note when the confirmed nextAction is empty', () => {
+    const { db, task } = fixture();
+    db.prepare("UPDATE task SET notes = '旧建议' WHERE id = ?").run(task.id);
+
+    applyDebrief(
+      db,
+      'profile-test',
+      { taskId: task.id, blockerType: 'none', nextAction: '   ' },
+      NOW + 1_000
+    );
+
+    expect(getTaskById(db, task.id, 'profile-test')?.notes).toBeNull();
+    db.close();
+  });
+
+  it('starts from an empty meta object when existing JSON is malformed', () => {
+    const { db, nodeId, task } = fixture();
+    db.prepare(
+      `INSERT INTO evidence
+        (id, node_id, task_id, kind, performance, expected, weight, meta_json, created_at)
+       VALUES ('ev-broken', ?, ?, 'task_completion', 0.8, 0, 0.5, '{oops', 100)`
+    ).run(nodeId, task.id);
+
+    applyDebrief(
+      db,
+      'profile-test',
+      { taskId: task.id, blockerType: 'time', nextAction: null },
+      NOW + 1_000
+    );
+
+    const row = db
+      .prepare("SELECT meta_json FROM evidence WHERE id = 'ev-broken'")
+      .get() as { meta_json: string };
+    expect(JSON.parse(row.meta_json)).toEqual({ blockerType: 'time' });
+    db.close();
+  });
+
+  it('rolls back the evidence meta update when the notes write fails', () => {
+    const { db, nodeId, task } = fixture();
+    db.prepare(
+      `INSERT INTO evidence
+        (id, node_id, task_id, kind, performance, expected, weight, meta_json, created_at)
+       VALUES ('ev-atomic', ?, ?, 'task_completion', 0.8, 0, 0.5,
+               '{"performance":0.8}', 100)`
+    ).run(nodeId, task.id);
+    db.exec(
+      `CREATE TRIGGER fail_task_notes
+       BEFORE UPDATE ON task
+       WHEN NEW.id = 'task-1'
+       BEGIN SELECT RAISE(ABORT, 'forced notes failure'); END;`
+    );
+
+    expect(() =>
+      applyDebrief(
+        db,
+        'profile-test',
+        { taskId: task.id, blockerType: 'state', nextAction: '重做错题' },
+        NOW + 1_000
+      )
+    ).toThrow('forced notes failure');
+
+    const row = db
+      .prepare("SELECT meta_json FROM evidence WHERE id = 'ev-atomic'")
+      .get() as { meta_json: string };
+    expect(JSON.parse(row.meta_json)).toEqual({ performance: 0.8 });
     expect(getTaskById(db, task.id, 'profile-test')?.notes).toBeNull();
     db.close();
   });

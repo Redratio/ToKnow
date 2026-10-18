@@ -45,7 +45,7 @@ describe('getMonthView', () => {
     const day = month.days.find((d) => d.date === '2026-10-18')!;
     expect(day.taskCount).toBe(3);
     expect(day.doneCount).toBe(0);
-    expect(day.plannedMin).toBe(180);
+    expect(day.plannedMin).toBe(480);
     expect(day.hasCheckIn).toBe(true);
 
     expect(month.days.find((d) => d.date === '2026-10-19')?.taskCount).toBe(0);

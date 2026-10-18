@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Bootstrap, AppSettings } from '../../../shared/ipc';
 import { daysBetween, getStudyDate } from '../../../shared/date';
 import type {
@@ -132,18 +132,21 @@ export default function SettingsPage() {
   const [aiLoadFailed, setAiLoadFailed] = useState(false);
   const [changingKey, setChangingKey] = useState(false);
   const [aiMessage, setAiMessage] = useState('');
+  const [aiError, setAiError] = useState<string | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
   const [testState, setTestState] = useState<TestState>({ status: 'idle' });
+  const testRequestRef = useRef(0);
 
   const [backupMessage, setBackupMessage] = useState('');
   const [backupBusy, setBackupBusy] = useState(false);
 
-  const loadMaterials = useCallback(() => {
+  const loadMaterials = useCallback(async (): Promise<void> => {
     setMaterialsFailed(false);
-    api
-      .listMaterials()
-      .then(setMaterials)
-      .catch(() => setMaterialsFailed(true));
+    try {
+      setMaterials(await api.listMaterials());
+    } catch {
+      setMaterialsFailed(true);
+    }
   }, []);
 
   useEffect(() => {
@@ -160,7 +163,7 @@ export default function SettingsPage() {
         setAiDraft(toAiSettingsDraft(view));
       })
       .catch(() => setAiLoadFailed(true));
-    loadMaterials();
+    void loadMaterials();
   }, [loadMaterials]);
 
   useEffect(() => {
@@ -285,6 +288,9 @@ export default function SettingsPage() {
     key: K,
     value: AiSettingsDraft[K]
   ): void {
+    // 配置一改，旧连接测试结果不再代表当前配置。
+    testRequestRef.current += 1;
+    setTestState({ status: 'idle' });
     setAiDraft((prev) => (prev ? { ...prev, [key]: value } : prev));
   }
 
@@ -292,6 +298,10 @@ export default function SettingsPage() {
     if (!aiDraft) return;
     setAiBusy(true);
     setAiMessage('');
+    setAiError(null);
+    // 保存会让在途测试与旧结果失效。
+    testRequestRef.current += 1;
+    setTestState({ status: 'idle' });
     try {
       const payload = buildAiSettingsSavePayload(
         { ...aiDraft, clearKeyRequested },
@@ -304,7 +314,7 @@ export default function SettingsPage() {
       setAiMessage(clearKeyRequested ? '已清除 API Key' : '已保存');
     } catch (e) {
       const code = codeFromError(e);
-      setAiMessage(
+      setAiError(
         `保存失败：${SAVE_ERROR_TEXT[code] ?? SAVE_ERROR_TEXT.UNKNOWN}`
       );
     } finally {
@@ -313,9 +323,11 @@ export default function SettingsPage() {
   }
 
   async function testConnection(): Promise<void> {
+    const requestId = ++testRequestRef.current;
     setTestState({ status: 'testing' });
     try {
       const result = await api.testAiConnection();
+      if (requestId !== testRequestRef.current) return;
       if (result.ok) {
         setTestState({
           status: 'success',
@@ -326,6 +338,7 @@ export default function SettingsPage() {
         setTestState({ status: 'failure', errorCode: result.errorCode });
       }
     } catch (e) {
+      if (requestId !== testRequestRef.current) return;
       setTestState({ status: 'failure', errorCode: codeFromError(e) });
     }
   }
@@ -404,7 +417,7 @@ export default function SettingsPage() {
         {materialsFailed ? (
           <div className="settings-inline-error" role="alert">
             <span>资料读取失败。</span>
-            <Button onClick={loadMaterials}>重试</Button>
+            <Button onClick={() => void loadMaterials()}>重试</Button>
           </div>
         ) : !materials ? (
           <Skeleton lines={4} height={22} />
@@ -609,7 +622,7 @@ export default function SettingsPage() {
       <section className="settings-section">
         <SectionLabel index="03">AI 模型</SectionLabel>
         <p className="muted">
-          使用任意 OpenAI 兼容接口。API Key 仅加密保存在本机，渲染层不会持有明文。
+          使用任意 OpenAI 兼容接口。API Key 仅加密保存在本机；已保存的 Key 不会以明文返回；新输入的 Key 只在本次编辑中临时保留。
         </p>
 
         {!aiDraft && (
@@ -646,47 +659,60 @@ export default function SettingsPage() {
             </label>
 
             <div className="ai-key-field">
-              <span className="ai-key-label">API Key</span>
               {ai?.hasKey && !changingKey ? (
-                <div className="ai-key-row">
-                  <span className="ai-key-mask">{ai.keyMask}</span>
-                  <button
-                    type="button"
-                    className="secondary"
-                    onClick={() => {
-                      setChangingKey(true);
-                      updateAi('apiKey', '');
-                    }}
-                  >
-                    更换
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary"
-                    disabled={aiBusy}
-                    onClick={() => void persistAi(true)}
-                  >
-                    清除 Key
-                  </button>
-                </div>
+                <>
+                  <span className="ai-key-label">API Key</span>
+                  <div className="ai-key-row">
+                    <span className="ai-key-mask">{ai.keyMask}</span>
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => {
+                        setChangingKey(true);
+                        updateAi('apiKey', '');
+                      }}
+                    >
+                      更换
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={aiBusy}
+                      onClick={() => void persistAi(true)}
+                    >
+                      清除 Key
+                    </button>
+                  </div>
+                </>
               ) : (
-                <input
-                  type="password"
-                  value={aiDraft.apiKey}
-                  autoComplete="off"
-                  placeholder={
-                    ai?.secretsAvailable === false
-                      ? '系统不支持加密存储'
-                      : ai?.hasKey
-                        ? '输入新的 API Key'
-                        : '输入 API Key'
-                  }
-                  disabled={ai?.secretsAvailable === false}
-                  onChange={(e) => updateAi('apiKey', e.target.value)}
-                />
+                <>
+                  <label className="ai-key-label" htmlFor="ai-key">
+                    API Key
+                  </label>
+                  <input
+                    id="ai-key"
+                    type="password"
+                    value={aiDraft.apiKey}
+                    autoComplete="off"
+                    aria-describedby={
+                      ai?.secretsAvailable === false
+                        ? 'ai-key-warning'
+                        : undefined
+                    }
+                    placeholder={
+                      ai?.secretsAvailable === false
+                        ? '系统不支持加密存储'
+                        : ai?.hasKey
+                          ? '输入新的 API Key'
+                          : '输入 API Key'
+                    }
+                    disabled={ai?.secretsAvailable === false}
+                    onChange={(e) => updateAi('apiKey', e.target.value)}
+                  />
+                </>
               )}
               {ai?.secretsAvailable === false && (
-                <p className="form-error">
+                <p className="form-error" id="ai-key-warning">
                   当前系统不支持加密存储，API Key 不会被保存；其他设置仍可保存。
                 </p>
               )}
@@ -741,6 +767,11 @@ export default function SettingsPage() {
             {testState.status === 'failure' && (
               <p className="form-error">
                 连接失败：{describeTestError(testState.errorCode)}
+              </p>
+            )}
+            {aiError && (
+              <p className="form-error" role="alert">
+                {aiError}
               </p>
             )}
             {aiMessage && <p className="message">{aiMessage}</p>}

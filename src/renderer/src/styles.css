@@ -1554,6 +1554,8 @@ hr.rule::after {
   display: flex;
   gap: 3px;
   min-height: 6px;
+  margin-top: auto;
+  align-self: flex-end;
 }
 
 .cal-subject-dot {
@@ -1644,6 +1646,34 @@ hr.rule::after {
   font-size: 11px;
   letter-spacing: .03em;
   white-space: nowrap;
+}
+
+.cal-task-date {
+  width: 116px;
+  padding: 2px 4px;
+  font: inherit;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-soft);
+  background: transparent;
+  border: 1px solid transparent;
+  border-bottom-color: var(--line);
+  border-radius: 0;
+}
+
+.cal-task-date:hover:not(:disabled) {
+  color: var(--ink);
+  border-bottom-color: var(--line-strong);
+}
+
+.cal-task-date:focus-visible {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+  outline-offset: 2px;
+}
+
+.cal-task-date:disabled {
+  opacity: .5;
 }
 
 .cal-task-min {
@@ -1944,6 +1974,27 @@ hr.rule::after {
 
 .debrief-panel label {
   width: 100%;
+}
+
+.debrief-lead,
+.debrief-hint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.debrief-sends {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.debrief-confirm:focus-visible {
+  outline-offset: 2px;
 }
 
 .debrief-noted {
