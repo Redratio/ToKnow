@@ -1059,3 +1059,43 @@ P0 在 `src/shared/privacy.ts` 落地访问矩阵并在 `tests/privacy.test.ts` 
 
 ### 下次从这里开始
 - P0.5 页面全部落地，进入人工验收；若后续增加 AI 能力，继续复用只读 `AiAction` 并逐项同步白名单。
+
+---
+
+## 2026-10-18 · P0.5 Task 10：容量校准、备份补全与结构修复重试
+
+### 做了什么
+- **容量校准服务**：新增 `src/main/services/calibrationService.ts` 的 `getCalibration(db, profileId, nowMs)` 与 `applyCalibration(db, profileId, accept, nowMs)`。
+  - 窗口为学习日意义上的「今天前 7 个自然日」，即 `today-7` 至 `today-1`；不含今天。`planned = SUM(planned_min)` 覆盖窗口内该档案未删除任务；`actual = SUM(actual_min)` 只统计 `status = 'done'` 且 `actual_min IS NOT NULL` 的任务；`sampleDays` 为 `planned_min > 0` 的天数。
+  - `actualRatio = round(actual / planned, 2)`；`sampleDays < 4`、`|ratio - 1| < 0.05` 或建议值与当前值相同均返回 `null`。
+  - `delta = round(current × (ratio - 1))`，先夹到当前容量的 ±10%，再 `round(current + delta)` 并夹到 60–900 分钟；结果写入 `daily_capacity_min`，同时置 `capacity_source = 'observed'`、`capacity_confidence = 0.7`。
+  - 拒绝或采用后写 `setting` 的 `calibration.dismissedAt`，7 天内不再提示；采用路径会以当前数据重新计算，若期间已无建议则抛 `NO_CALIBRATION`，界面提示「安排已变化，本次校准已跳过。」。
+  - 文案固定为「近 7 天完成计划的 78%，建议把日容量从 300 调到 270。」这一格式。
+- **共享类型与 IPC**：`CalibrationSuggestion` 加入 `src/shared/types.ts`；`IPC.calibrationGet = 'calibration:get'`、`IPC.calibrationApply = 'calibration:apply'` 加入 `src/shared/ipc.ts` 与 `AppApi`；preload 暴露 `getCalibration()` / `applyCalibration(accept)`；主进程用 `requireProfile()` 后调用服务。校准完全本地，不发起任何网络请求。
+- **今日页提示条**：`TodayPage.tsx` 在挂载时静默读取校准建议，不阻塞页面、不改变骨架流程；提示条位于日期状态行之下、`01 主线` 之上，显示建议原因与「采用」「先不用」两个文字按钮，无弹窗、卡片或 toast。请求中两按钮禁用；采用成功显示「已采用新的日容量。」并刷新今日计划；拒绝直接隐藏；`NO_CALIBRATION` 与其它失败均行内提示并保留可重试入口。Task 8 的细化、步骤、计时、复盘与打卡文案未改。
+- **备份 JSON 补全**：`backupService.ts` 的默认 JSON 新增 `materials` 与 `taskSteps`。`materials` 导出当前档案未软删除的全部资料（包含 `active = 0` 的停用项），按科目、创建时间、ID 排序；`taskSteps` 只导出属于当前档案且任务未软删除的步骤，按任务、`order_index`、ID 排序。任务 `notes` 与日记 `note` 继续置空；设置（含 `ai.keyCipher`）、`ai_call_log` 与任何密钥材料仍永不进入 JSON；`.db` 副本保持完整数据库。
+- **结构修复重试**：`src/main/ai/aiService.ts` 的 `run` 改为最多两次真实请求。仅当第一次错误码为 `AI_SCHEMA_MISMATCH` 时追加一条用户消息后重试一次，消息含字面量 `json`：「上一次回复不符合约定的 JSON 结构。请只输出 json，字段与类型严格符合系统提示中的要求，不要任何解释。」；每次真实尝试各自写一行 `ai_call_log`，记录本次耗时、成功与否与错误码。网络、超时、HTTP、非法 JSON 失败不重试。
+- **统计巡检**：核对 `statsService.ts` 的档案隔离、`deleted_at` 过滤与 `actual_min IS NOT NULL` 口径，未发现与校准相关的正确性缺口，未作改动。
+
+### 验证
+- `npm run typecheck`：通过。
+- `npm test`：**232 passed / 29 files**。新增 `tests/calibration.test.ts` 10 例：`returns null when there are fewer than 4 sample days`、`suggests 270 when four days complete 78% of a 300-minute capacity`、`excludes today and tasks older than the window from amounts and sample days`、`returns null inside the 5% dead band`、`suppresses suggestions for 7 days after declining, then returns`、`applies the suggestion and suppresses the next one for 7 days`、`throws NO_CALIBRATION when accepting without a current suggestion`、`isolates another profile tasks from the sample`、`clamps the low bound at 60 minutes`、`clamps the high bound at +10% and at 900 minutes`。
+- `tests/capabilities.test.ts` 新增 3 例：`retries exactly once with a json repair message and logs both attempts`、`falls back after two schema mismatches and reports the final code`、`does not retry non-schema transport failures`；既有的逐次日志用例更新为两次 `node.ask` 结构失败各记一行。
+- `tests/backup.test.ts` 新增 `exports materials and task steps without leaking keys or ai_call_log`：断言停用资料与步骤形状、软删除任务/跨档案步骤不导出、`notes`/`note` 为 null、明文密钥/密文/`keyCipher`/`apiKey`/`ai_call_log` 均不出现、`.db` 非空且保留密文与调用日志。
+- `npm run dist`：成功（main 128.17 kB / preload 3.44 kB / renderer 821.52 kB，CSS 39.64 kB），生成 NSIS 安装包与 portable exe。
+- **隔离 Electron + CDP 实测**（`--user-data-dir` 指向临时目录，未触碰真实数据；验证后进程与临时目录已清理）：
+  - 引导输入容量 300 → 今日页真实点击「细化这条」，确认面板列出 5 项发送内容 → 规则回退「当前是规则结果」→ 保存；勾选第一步落库 `done=1`；计时约 1 秒结束得实际分钟 1；复盘原文在无 Key 时回退「AI 暂时不可用，原文已记入今日笔记。」并同步到 `daily_log.note`；任务完成。
+  - 直接向隔离库种入 `today-7..today-4` 四天样本（计划 100，实际 100/100/100/12）后重载：提示条文案精确为「近 7 天完成计划的 78%，建议把日容量从 300 调到 270。」；1024×683 截图见 `task-10-calibration.png`。
+  - 点「采用」：容量 270、来源 `observed`、置信度 0.7，并写入 `dismissedAt`，提示条消失并显示「已采用新的日容量。」；重置后重载点「先不用」：容量保持 300、`dismissedAt` 写入、提示条消失。
+  - 日历 31 格、知识树 4 科 47 行、设置五栏齐全；导出 JSON 键为 `exportedAt,profile,subjects,nodes,states,tasks,dailyLogs,materials,taskSteps`，包含停用资料「验收资料」与步骤「验收步骤」，任务备注/日记原文均为 null，明文密钥、密文、`keyCipher`、`apiKey`、`ai_call_log` 均未出现，`.db` 副本 167936 字节。
+  - 1024×683 与 683×455（约 150% 缩放等价）均无横向滚动；控制台 error/异常事件为 0。
+
+### 决策 / 变化
+- 提示条放在日期状态行与 `01 主线` 之间：Task 8 的底部 `.today-stats` 状态条在结构上位于主线之后，若严格按其位置会落到页面底部，因此以「状态行」理解为顶部日期/剩余天数行，保证建议出现在当天主任务之前。
+- `calibration.dismissedAt` 按任务书使用全局 `setting` 表；当前应用只有一个活动档案，暂无按档案区分的影响。
+- 采用时重新计算而非直接信任渲染层建议，避免界面停留期间计划变化导致写入过期值；重新计算为空时按 `NO_CALIBRATION` 处理。
+- 结构修复重试只针对 schema 不匹配，保留既有的 `bot` 消息序列与每次真实请求的日志口径；禁用/无 Key 仍不写日志。
+- 未新增运行时依赖；未触碰 `planService`、`todayService`、`dailyLogRepo`；`src/main/ai/**` 未新增 `dailyLogRepo` 依赖。
+
+### 下次从这里开始
+- P0 十三项任务全部实现并完成自动化与隔离实机验证，进入人工验收；后续如需多档案并行，应把校准拒绝时间按 `profile_id` 迁移。
