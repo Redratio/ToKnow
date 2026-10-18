@@ -924,3 +924,33 @@ P0 在 `src/shared/privacy.ts` 落地访问矩阵并在 `tests/privacy.test.ts` 
 
 ### 下次从这里开始
 - Task 7/8：在现有任务卡局部样式之上再做设计系统与今日页结构，不要回退步骤/计时/复盘契约。
+
+---
+
+## 2026-10-18 · P0.5 Task 7：编辑风设计系统与 AI 交互原语
+
+### 做了什么
+- **设计令牌与排版**：重写 `src/renderer/src/styles.css`，以纸面/墨色/细线/单一重点绿为骨架，加入 12/13/15/17/22/32 字阶、`--radius: 2px`、7 档间距、`font-variant-numeric: tabular-nums`、全局 `:focus-visible`、160ms 动效与 `prefers-reduced-motion` 关闭。旧页面使用的 `--paper-2`、`--accent-soft` 保留为兼容别名。
+- **旧样式零删除**：用 `git show HEAD:...styles.css` 与新版类名做集合比较，旧选择器无缺失；任务卡、引导五步、材料、知识树、日历、设置与 Task 6 的步骤/计时/复盘样式均改为令牌重写，视觉更收敛但仍保留原有结构。
+- **基础组件**：新增 `components/ui/Button.tsx`（`primary|ghost|danger`、`busy` 双标签叠放固定宽度、默认 `type="button"`、透传原生属性）、`Field.tsx`（label 包裹、hint/error、error `role="alert"`）、`Rule.tsx`、`SectionLabel.tsx`（衬线两位数序号）、`Skeleton.tsx`（`aria-hidden`、尺寸由 props 决定、仅 160ms opacity）、`EmptyState.tsx`（标题/说明/action 槽）。均为命名导出。
+- **`AiAction<T>`**：实现 `idle → confirming → running → draft → saving → idle`。点击后才 `await api.getAiSettings()`；`confirmBeforeSend === true` 或读取失败进入确认态，逐条展示 `sends`，`Escape` 取消；`false` 直接运行。规则回退显示「当前是规则结果」，AI 显示「AI 草稿，确认后生效」。run 失败行内提示「这次没拿到结果，可以再试或手动填写」并允许重试；onConfirm 失败保留草稿与编辑内容；成功后回调 `onDone`。挂载时不调用 `run`。
+- **Layout 报头**：左侧 `ToKnow` 衬线字标 + `YYYY-MM-DD` 日期，右侧纯文字导航，当前项用下划线（`aria-current` / `.active`），底部 1px 通栏细线，移除 ⚙。保留 `content-wide`；`main` 增加 `id="main"` 与键盘跳转链接（HashRouter 下只移动焦点，不改路由）。
+
+### 验证
+- `npm run typecheck`：通过。
+- `npm test`：**189 passed / 25 files**（未新增测试）。
+- `npm run build`：通过（main 117.27 kB / preload 2.99 kB / renderer 756.73 kB，CSS 27.77 kB）。
+- **隔离 Electron + CDP 实测**（独立 `--user-data-dir`，未触碰真实数据；结束后进程与临时目录已清理）：
+  - 1024×700 下引导、今日、日历、知识树、设置五页 `scrollWidth === clientWidth`，无横向滚动；报头字标字体为 Georgia、日期 `tabular-nums`、当前导航下划线、无 ⚙、日历页 `content-wide` 生效。
+  - 键盘 Tab 首个焦点为「跳到正文」，Enter 后焦点落到 `main` 且 hash 不变；再 Tab 到「今日」时焦点环 2px。
+  - 150% 缩放用 683×467 CSS 视口（1024×700 的 1.5 倍）复核设置页，无横向滚动。Electron 桌面页上 `Emulation.setPageScaleFactor(1.5)` 的 `visualViewport.scale` 仍为 1，故以视口尺寸等价检查为准。
+  - 控制台无 error，无未捕获异常。截图：`task-7-today-1024.png`、`task-7-settings-1024.png`、`task-7-settings-150.png`。
+- AiAction 尚未被页面消费，因此本轮无页面级交互截图；行为由类型检查与代码路径核查覆盖，待 Task 8/9 接入时做真实点击验收。
+
+### 决策 / 变化
+- `AiAction` 的 `sends` 由调用方逐条声明，确认面板只展示这些字段；设置读取异常按「需要确认」处理。
+- 跳过链接落点 `main` 为 `tabIndex={-1}`，并用 `#main:focus { outline: none }` 避免整块内容出现巨大焦点框；可交互元素仍统一使用全局焦点环。
+- 未新增 IPC、数据库访问或运行时依赖；未修改 `pages/**`、`src/main/**`、`src/shared/**`。
+
+### 下次从这里开始
+- Task 8：用 `SectionLabel` / `Rule` / `EmptyState` / `Skeleton` / `AiAction` 重排今日页；接入时确认发送前确认、失败重试与 `onDone` 刷新路径。
