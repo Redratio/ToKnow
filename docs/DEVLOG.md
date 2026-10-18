@@ -1097,5 +1097,15 @@ P0 在 `src/shared/privacy.ts` 落地访问矩阵并在 `tests/privacy.test.ts` 
 - 结构修复重试只针对 schema 不匹配，保留既有的 `bot` 消息序列与每次真实请求的日志口径；禁用/无 Key 仍不写日志。
 - 未新增运行时依赖；未触碰 `planService`、`todayService`、`dailyLogRepo`；`src/main/ai/**` 未新增 `dailyLogRepo` 依赖。
 
+### 评审修复
+- **备份测试去抖**：新增备份用例中的 `profile-other` 插入后立即置 `active = 0, created_at = 1`，避免同毫秒插入时 `getActiveProfile` 按 `created_at DESC` 选中另一档案；`npx vitest run tests/backup.test.ts` 连续 10 次均 5/5 通过。
+- **样本日口径**：`sampleDays` 改为统计窗口内所有按日期分组的行，即有至少一条未删除任务的自然日；计划分钟为 0 的日期也计入。新增「三天 100/78 + 一天 0/10 → planned 300、actual 244、ratio 0.81、sampleDays 4、建议 270」用例。
+- **资料备注脱敏**：默认 JSON 的 `materials[].note` 统一置空，与任务备注、日记原文同属反思层原文；`.db` 副本保留原文。备份测试断言 `note = null`、序列化文本不含「资料备注」，并断言副本仍保留该备注。
+- **拒绝时间异常值**：抑制仅在 `raw` 为有限数字且 `raw <= nowMs` 且 `nowMs - raw < 7 天` 时生效；新增 malformed string 与未来时间戳两例，均不抑制。
+- **边界测试**：新增死区 4%（null）与 6%（建议 282）、四舍五入后等于当前容量（60 分钟、0.95 → null）、样本日恰为 `today-1`（10-14..10-17）、数据变化后陈旧采用抛 `NO_CALIBRATION` 五组用例。
+- **备份排除项**：新增另一档案资料与软删除资料，断言两者均不导出；同时断言序列化文本不含 `api.test`、`test-model`、`log.quickCapture`，而不只检查键名。
+- **AI 成功日志顺序**：先执行 `finalizeOutput` 再写 `ok = 1` 日志；后处理抛错时该次尝试只留下失败行，不会同时出现成功与失败两行。
+- **回归**：`npx vitest run tests/backup.test.ts` 10/10 次通过（每次 5/5）；`npm test` 连续 3 次 **240 passed / 29 files**；`npm run typecheck` 通过；`npm run dist` 成功（main 128.23 kB / preload 3.44 kB / renderer 821.52 kB，CSS 39.64 kB）。
+
 ### 下次从这里开始
 - P0 十三项任务全部实现并完成自动化与隔离实机验证，进入人工验收；后续如需多档案并行，应把校准拒绝时间按 `profile_id` 迁移。
