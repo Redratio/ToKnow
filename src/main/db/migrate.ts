@@ -158,7 +158,60 @@ CREATE INDEX IF NOT EXISTS idx_evidence_node ON evidence(node_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_daily_date ON daily_log(profile_id, date);
 `;
 
-const MIGRATIONS: { version: number; sql: string }[] = [{ version: 1, sql: INIT_SQL }];
+const V2_SQL = `
+ALTER TABLE study_profile ADD COLUMN intensity TEXT NOT NULL DEFAULT 'standard';
+ALTER TABLE study_profile ADD COLUMN weekly_target_days INTEGER NOT NULL DEFAULT 6;
+ALTER TABLE study_profile ADD COLUMN capacity_source TEXT NOT NULL DEFAULT 'user';
+ALTER TABLE study_profile ADD COLUMN capacity_confidence REAL NOT NULL DEFAULT 0.5;
+
+CREATE TABLE IF NOT EXISTS material (
+  id TEXT PRIMARY KEY,
+  profile_id TEXT NOT NULL REFERENCES study_profile(id),
+  subject_id TEXT NOT NULL REFERENCES subject(id),
+  title TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('book','question_bank','past_paper','notes','other')),
+  edition TEXT,
+  note TEXT,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  deleted_at INTEGER,
+  device_id TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_material_profile ON material(profile_id, subject_id, active);
+
+CREATE TABLE IF NOT EXISTS task_step (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES task(id),
+  order_index INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  planned_min INTEGER NOT NULL DEFAULT 0,
+  done INTEGER NOT NULL DEFAULT 0,
+  done_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_step_task ON task_step(task_id, order_index);
+
+ALTER TABLE task ADD COLUMN material_id TEXT REFERENCES material(id);
+ALTER TABLE task ADD COLUMN material_ref TEXT;
+ALTER TABLE task ADD COLUMN specificity TEXT NOT NULL DEFAULT 'coarse';
+
+CREATE TABLE IF NOT EXISTS ai_call_log (
+  id TEXT PRIMARY KEY,
+  capability TEXT NOT NULL,
+  model TEXT NOT NULL,
+  duration_ms INTEGER NOT NULL,
+  ok INTEGER NOT NULL,
+  error_code TEXT,
+  created_at INTEGER NOT NULL
+);
+`;
+
+const MIGRATIONS: { version: number; sql: string }[] = [
+  { version: 1, sql: INIT_SQL },
+  { version: 2, sql: V2_SQL }
+];
 
 export function migrate(db: Database.Database): void {
   const current = db.pragma('user_version', { simple: true }) as number;

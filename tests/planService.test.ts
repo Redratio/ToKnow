@@ -189,6 +189,9 @@ describe('generateDailyPlan', () => {
       source: 'manual',
       locked: false,
       notes: null,
+      materialId: null,
+      materialRef: null,
+      specificity: 'coarse',
       createdAt: now,
       updatedAt: now
     };
@@ -318,6 +321,9 @@ describe('completeTask', () => {
       source: 'manual',
       locked: false,
       notes: null,
+      materialId: null,
+      materialRef: null,
+      specificity: 'coarse',
       createdAt: now,
       updatedAt: now
     });

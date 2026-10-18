@@ -1,6 +1,10 @@
 export type NodeKind = 'chapter' | 'section' | 'point';
 export type TaskStatus = 'todo' | 'doing' | 'done' | 'skipped' | 'blocked';
 export type TaskType = 'study' | 'review' | 'practice' | 'memorize' | 'mock' | 'other';
+export type Intensity = 'floor' | 'standard' | 'sprint' | 'custom';
+export type CapacitySource = 'intensity' | 'ai' | 'observed' | 'user';
+export type MaterialKind = 'book' | 'question_bank' | 'past_paper' | 'notes' | 'other';
+export type Specificity = 'coarse' | 'concrete';
 
 export interface Profile {
   id: string;
@@ -9,6 +13,31 @@ export interface Profile {
   dailyCapacityMin: number;
   timezone: string;
   active: boolean;
+  intensity: Intensity;
+  weeklyTargetDays: number;
+  capacitySource: CapacitySource;
+  capacityConfidence: number;
+}
+
+export interface Material {
+  id: string;
+  profileId: string;
+  subjectId: string;
+  title: string;
+  kind: MaterialKind;
+  edition: string | null;
+  note: string | null;
+  active: boolean;
+}
+
+export interface TaskStep {
+  id: string;
+  taskId: string;
+  orderIndex: number;
+  text: string;
+  plannedMin: number;
+  done: boolean;
+  doneAt: number | null;
 }
 
 export interface Subject {
@@ -69,6 +98,10 @@ export interface Task {
   source: 'manual' | 'plan' | 'llm' | 'journal';
   locked: boolean;
   notes: string | null;
+  materialId: string | null;
+  materialRef: string | null;
+  specificity: Specificity;
+  steps?: TaskStep[];
   createdAt: number;
   updatedAt: number;
 }

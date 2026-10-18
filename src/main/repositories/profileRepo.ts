@@ -11,8 +11,9 @@ export function insertProfile(
   db.prepare(
     `INSERT INTO study_profile
       (id, name, exam_date, daily_capacity_min, timezone, active,
+       intensity, weekly_target_days, capacity_source, capacity_confidence,
        created_at, updated_at, deleted_at, device_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`
   ).run(
     profile.id,
     profile.name,
@@ -20,6 +21,10 @@ export function insertProfile(
     profile.dailyCapacityMin,
     profile.timezone,
     profile.active ? 1 : 0,
+    profile.intensity,
+    profile.weeklyTargetDays,
+    profile.capacitySource,
+    profile.capacityConfidence,
     now,
     now,
     deviceId

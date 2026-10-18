@@ -698,3 +698,31 @@ P0 在 `src/shared/privacy.ts` 落地访问矩阵并在 `tests/privacy.test.ts` 
 
 ### 下次从这里开始
 - 人工 GUI 验收：双击 `release/ToKnow-0.1.0-portable.exe`（免安装）走一遍引导 → 今日 → 日历 → 知识树 → 备份导出。P1 再考虑图标、安装包签名与自动更新。
+
+---
+
+## 2026-10-18 · P0.5 Task 1：数据库 v2 与仓库层
+
+### 做了什么
+- `src/main/db/migrate.ts`：`MIGRATIONS` 追加 v2。`study_profile` 新增 `intensity`（默认 `standard`）、`weekly_target_days`（默认 `6`）、`capacity_source`（默认 `user`）、`capacity_confidence`（默认 `0.5`）；新建 `material`、`task_step`、`ai_call_log` 三表及两个索引；`task` 新增 `material_id`（引用 `material`）、`material_ref`、`specificity`（默认 `coarse`）。`INIT_SQL` 未改动，`user_version` 仍按版本递增并保持幂等。
+- `src/shared/types.ts`：新增 `Intensity`、`CapacitySource`、`MaterialKind`、`Specificity`、`Material`、`TaskStep`；`Profile` 增加四个强度/容量字段；`Task` 增加 `materialId`、`materialRef`、`specificity` 与可选 `steps`（本任务不填充）。
+- `src/main/db/rows.ts`：`ProfileRow` / `mapProfile` 补四列，`TaskRow` / `mapTask` 补三列，新增 `MaterialRow` / `mapMaterial` 与 `TaskStepRow` / `mapTaskStep`。
+- `src/main/repositories/profileRepo.ts`、`taskRepo.ts`：`insertProfile` 与 `insertTask` 写入新增列。
+- 新建 `src/main/repositories/materialRepo.ts`：`listMaterials`（按 `profile_id` 与 `deleted_at IS NULL` 过滤，默认排除 `active = 0`，支持 `subjectId` / `includeInactive`）、`insertMaterial`、`updateMaterial`（按 `profile_id` 限定，缺失或已软删除抛 `MATERIAL_NOT_FOUND`）。
+- 新建 `src/main/repositories/taskStepRepo.ts`：`listSteps`、`insertSteps`、`toggleStep`。三者都通过 `JOIN task` 校验 `t.profile_id = ? AND t.deleted_at IS NULL`；`toggleStep` 设置 / 清空 `done_at`，越权或任务已删除抛 `STEP_NOT_FOUND`。
+- 既有 `Profile` / `Task` 构造点补齐新字段：`onboardingService`、`planService`、`calendarService`、`tests/helpers/db.ts`、`tests/backup.test.ts`、`tests/planService.test.ts`。
+- 新增 `tests/migration-v2.test.ts`（v1 → v2 无损升级、幂等）与 `tests/materialRepo.test.ts`（资料过滤、软删除、跨 profile 更新、步骤顺序、跨 profile 读写与勾选）。
+
+### 验证
+- `npx vitest run tests/migration-v2.test.ts tests/materialRepo.test.ts`：RED（缺 `intensity`、仓库模块不存在）→ GREEN，8 passed（2 files）
+- `npm test`：73 passed（15 files），无回归（P0 基线 65 passed / 13 files）
+- `npm run typecheck`：通过，无错误
+
+### 决策 / 变化
+- 与简报签名的唯一偏离：`listSteps` 与 `insertSteps` 增加必填 `profileId` 参数（`listSteps(db, taskId, profileId)`、`insertSteps(db, taskId, steps, profileId)`）。`task_step` 没有 `profile_id`，若不传入档案就无法执行“必须按 `t.profile_id` 过滤”的全局约束；其余签名与简报一致。
+- 迁移测试的 v1 fixture 补齐了 `subject` 与 `task` 最小表：真实 v1 数据库包含 `INIT_SQL` 全量 schema，而 v2 的 `ALTER TABLE task` 要求该表存在；测试意图（保留旧行、默认值、幂等）不变。
+- `listMaterials` 排除 `deleted_at IS NOT NULL`；`active = 0` 默认隐藏但可用 `includeInactive` 取回。本任务未新增删除函数，软删除字段留给后续服务写入。
+- `Task.steps` 保持可选且仓库不填充，Task 6 再接入步骤读取；未新增依赖。
+
+### 下次从这里开始
+- Task 2：资料库服务与 IPC（`materialService`、`material:*` 通道），直接复用 `materialRepo` 与本次新增类型。

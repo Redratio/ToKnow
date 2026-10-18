@@ -1,10 +1,16 @@
 import type {
+  CapacitySource,
   DailyLog,
+  Intensity,
   KnowledgeNode,
+  Material,
+  MaterialKind,
   Module,
   Profile,
+  Specificity,
   Subject,
   Task,
+  TaskStep,
   UserNodeState
 } from '../../shared/types';
 
@@ -15,6 +21,10 @@ export interface ProfileRow {
   daily_capacity_min: number;
   timezone: string;
   active: number;
+  intensity: Intensity;
+  weekly_target_days: number;
+  capacity_source: CapacitySource;
+  capacity_confidence: number;
 }
 
 export function mapProfile(row: ProfileRow): Profile {
@@ -24,7 +34,57 @@ export function mapProfile(row: ProfileRow): Profile {
     examDate: row.exam_date,
     dailyCapacityMin: row.daily_capacity_min,
     timezone: row.timezone,
+    active: row.active === 1,
+    intensity: row.intensity,
+    weeklyTargetDays: row.weekly_target_days,
+    capacitySource: row.capacity_source,
+    capacityConfidence: row.capacity_confidence
+  };
+}
+
+export interface MaterialRow {
+  id: string;
+  profile_id: string;
+  subject_id: string;
+  title: string;
+  kind: MaterialKind;
+  edition: string | null;
+  note: string | null;
+  active: number;
+}
+
+export function mapMaterial(row: MaterialRow): Material {
+  return {
+    id: row.id,
+    profileId: row.profile_id,
+    subjectId: row.subject_id,
+    title: row.title,
+    kind: row.kind,
+    edition: row.edition,
+    note: row.note,
     active: row.active === 1
+  };
+}
+
+export interface TaskStepRow {
+  id: string;
+  task_id: string;
+  order_index: number;
+  text: string;
+  planned_min: number;
+  done: number;
+  done_at: number | null;
+}
+
+export function mapTaskStep(row: TaskStepRow): TaskStep {
+  return {
+    id: row.id,
+    taskId: row.task_id,
+    orderIndex: row.order_index,
+    text: row.text,
+    plannedMin: row.planned_min,
+    done: row.done === 1,
+    doneAt: row.done_at
   };
 }
 
@@ -138,6 +198,9 @@ export interface TaskRow {
   source: Task['source'];
   locked: number;
   notes: string | null;
+  material_id: string | null;
+  material_ref: string | null;
+  specificity: Specificity;
   created_at: number;
   updated_at: number;
 }
@@ -157,6 +220,9 @@ export function mapTask(row: TaskRow): Task {
     source: row.source,
     locked: row.locked === 1,
     notes: row.notes,
+    materialId: row.material_id,
+    materialRef: row.material_ref,
+    specificity: row.specificity,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };

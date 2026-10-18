@@ -53,7 +53,11 @@ export function submitOnboarding(
     examDate: input.examDate,
     dailyCapacityMin: input.dailyCapacityMin,
     timezone: 'Asia/Shanghai',
-    active: true
+    active: true,
+    intensity: 'standard',
+    weeklyTargetDays: 6,
+    capacitySource: 'user',
+    capacityConfidence: 0.5
   };
 
   const tx = db.transaction(() => {

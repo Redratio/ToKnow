@@ -25,6 +25,9 @@ function makeTask(overrides: Partial<Task> & Pick<Task, 'id' | 'profileId'>): Ta
     source: 'manual',
     locked: false,
     notes: null,
+    materialId: null,
+    materialRef: null,
+    specificity: 'coarse',
     createdAt: nowMs,
     updatedAt: nowMs,
     ...overrides

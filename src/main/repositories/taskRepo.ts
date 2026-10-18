@@ -7,8 +7,9 @@ export function insertTask(db: Database.Database, task: Task): void {
     `INSERT INTO task
       (id, profile_id, title, type, planned_min, actual_min, scheduled_date,
        status, priority_score, is_mainline, source, locked, notes,
+       material_id, material_ref, specificity,
        created_at, updated_at, deleted_at, device_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`
   ).run(
     task.id,
     task.profileId,
@@ -23,6 +24,9 @@ export function insertTask(db: Database.Database, task: Task): void {
     task.source,
     task.locked ? 1 : 0,
     task.notes,
+    task.materialId,
+    task.materialRef,
+    task.specificity,
     task.createdAt,
     task.updatedAt,
     'local'

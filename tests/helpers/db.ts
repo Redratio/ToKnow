@@ -10,9 +10,24 @@ export function insertTestProfile(db: Database.Database, id = 'profile-test'): v
   db.prepare(
     `INSERT INTO study_profile
       (id, name, exam_date, daily_capacity_min, timezone, active,
+       intensity, weekly_target_days, capacity_source, capacity_confidence,
        created_at, updated_at, deleted_at, device_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`
-  ).run(id, '测试用户', '2026-12-19', 480, 'Asia/Shanghai', 1, now, now, 'test-device');
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`
+  ).run(
+    id,
+    '测试用户',
+    '2026-12-19',
+    480,
+    'Asia/Shanghai',
+    1,
+    'standard',
+    6,
+    'user',
+    0.5,
+    now,
+    now,
+    'test-device'
+  );
 }
 
 /** 为一个 profile 插入一套最小的 subject/module/node，返回 node id。 */

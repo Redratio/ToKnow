@@ -62,6 +62,9 @@ function insertPlanTasks(
       source: 'plan',
       locked: false,
       notes: null,
+      materialId: null,
+      materialRef: null,
+      specificity: 'coarse',
       createdAt: nowMs,
       updatedAt: nowMs
     };
