@@ -30,6 +30,27 @@ export interface Material {
   active: boolean;
 }
 
+export interface MaterialInput {
+  subjectCode: 'math' | 'english' | 'politics' | '825';
+  title: string;
+  kind: MaterialKind;
+  edition?: string;
+  note?: string;
+}
+
+export interface MaterialPatchInput {
+  title?: string;
+  kind?: MaterialKind;
+  edition?: string | null;
+  note?: string | null;
+  active?: boolean;
+}
+
+export interface MaterialListOptions {
+  subjectId?: string;
+  includeInactive?: boolean;
+}
+
 export interface TaskStep {
   id: string;
   taskId: string;

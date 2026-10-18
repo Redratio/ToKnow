@@ -7,6 +7,10 @@ import type {
   CreateTaskInput,
   DailyLog,
   DailyLogInput,
+  Material,
+  MaterialInput,
+  MaterialListOptions,
+  MaterialPatchInput,
   MoveTaskInput,
   OnboardingInput,
   Profile,
@@ -27,7 +31,10 @@ export const IPC = {
   calendarMonth: 'calendar:month',
   calendarDay: 'calendar:day',
   createTask: 'task:create',
-  moveTask: 'task:move'
+  moveTask: 'task:move',
+  materialList: 'material:list',
+  materialCreate: 'material:create',
+  materialUpdate: 'material:update'
 } as const;
 
 export interface Bootstrap {
@@ -54,4 +61,7 @@ export interface AppApi {
   getCalendarDay(date: string): Promise<CalendarDayView>;
   createTask(input: CreateTaskInput): Promise<Task>;
   moveTask(input: MoveTaskInput): Promise<Task>;
+  listMaterials(opts?: MaterialListOptions): Promise<Material[]>;
+  createMaterial(input: MaterialInput): Promise<Material>;
+  updateMaterial(id: string, patch: MaterialPatchInput): Promise<Material>;
 }

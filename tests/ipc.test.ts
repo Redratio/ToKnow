@@ -47,6 +47,30 @@ describe('ipc handlers', () => {
 
     expect(handlers.getTree()).toHaveLength(4);
     expect(handlers.getSettings().dbPath).toBe(':memory:');
+
+    const material = handlers.createMaterial({
+      subjectCode: 'math',
+      title: '  电路理论  ',
+      kind: 'book'
+    });
+    expect(material).toMatchObject({
+      profileId: profile.id,
+      title: '电路理论',
+      active: true
+    });
+    expect(handlers.listMaterials().map((m) => m.id)).toContain(material.id);
+
+    const updatedMaterial = handlers.updateMaterial(material.id, {
+      title: '电路理论·第二版',
+      active: false
+    });
+    expect(updatedMaterial.title).toBe('电路理论·第二版');
+    expect(handlers.listMaterials().map((m) => m.id)).not.toContain(material.id);
+    expect(
+      handlers
+        .listMaterials({ includeInactive: true })
+        .map((m) => m.id)
+    ).toContain(material.id);
     db.close();
   });
 
@@ -71,6 +95,10 @@ describe('ipc handlers', () => {
     expect(handle).toHaveBeenCalledTimes(Object.keys(IPC).length);
     expect(registered).toHaveLength(Object.keys(IPC).length);
     expect(new Set(registered)).toEqual(new Set(Object.values(IPC)));
+
+    expect(IPC.materialList).toBe('material:list');
+    expect(IPC.materialCreate).toBe('material:create');
+    expect(IPC.materialUpdate).toBe('material:update');
     db.close();
   });
 });

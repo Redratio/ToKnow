@@ -14,7 +14,11 @@ const api: AppApi = {
     ipcRenderer.invoke(IPC.calendarMonth, year, month),
   getCalendarDay: (date) => ipcRenderer.invoke(IPC.calendarDay, date),
   createTask: (input) => ipcRenderer.invoke(IPC.createTask, input),
-  moveTask: (input) => ipcRenderer.invoke(IPC.moveTask, input)
+  moveTask: (input) => ipcRenderer.invoke(IPC.moveTask, input),
+  listMaterials: (opts) => ipcRenderer.invoke(IPC.materialList, opts),
+  createMaterial: (input) => ipcRenderer.invoke(IPC.materialCreate, input),
+  updateMaterial: (id, patch) =>
+    ipcRenderer.invoke(IPC.materialUpdate, id, patch)
 };
 
 contextBridge.exposeInMainWorld('api', api);

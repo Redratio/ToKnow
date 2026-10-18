@@ -11,6 +11,10 @@ import type {
   CreateTaskInput,
   DailyLog,
   DailyLogInput,
+  Material,
+  MaterialInput,
+  MaterialListOptions,
+  MaterialPatchInput,
   MoveTaskInput,
   OnboardingInput,
   Profile,
@@ -27,6 +31,11 @@ import {
   getMonthView as getCalendarMonthView,
   rescheduleTask
 } from './services/calendarService';
+import {
+  createMaterial as createMaterialService,
+  listMaterials as listMaterialService,
+  updateMaterial as updateMaterialService
+} from './services/materialService';
 import { completeTask as completeTaskService } from './services/planService';
 import { getTodayView } from './services/todayService';
 import { submitOnboarding as submitOnboardingService } from './services/onboardingService';
@@ -74,7 +83,13 @@ export function createHandlers(ctx: HandlerContext) {
     createTask: (input: CreateTaskInput): Task =>
       createManualTask(ctx.db, requireProfile().id, input, Date.now()),
     moveTask: (input: MoveTaskInput): Task =>
-      rescheduleTask(ctx.db, requireProfile().id, input, Date.now())
+      rescheduleTask(ctx.db, requireProfile().id, input, Date.now()),
+    listMaterials: (opts?: MaterialListOptions): Material[] =>
+      listMaterialService(ctx.db, requireProfile().id, opts),
+    createMaterial: (input: MaterialInput): Material =>
+      createMaterialService(ctx.db, requireProfile().id, input, Date.now()),
+    updateMaterial: (id: string, patch: MaterialPatchInput): Material =>
+      updateMaterialService(ctx.db, requireProfile().id, id, patch, Date.now())
   };
 }
 
@@ -106,5 +121,14 @@ export function registerIpc(ipcMain: IpcMain, handlers: AppHandlers): void {
   );
   ipcMain.handle(IPC.moveTask, (_event, input: MoveTaskInput) =>
     handlers.moveTask(input)
+  );
+  ipcMain.handle(IPC.materialList, (_event, opts?: MaterialListOptions) =>
+    handlers.listMaterials(opts)
+  );
+  ipcMain.handle(IPC.materialCreate, (_event, input: MaterialInput) =>
+    handlers.createMaterial(input)
+  );
+  ipcMain.handle(IPC.materialUpdate, (_event, id: string, patch: MaterialPatchInput) =>
+    handlers.updateMaterial(id, patch)
   );
 }
