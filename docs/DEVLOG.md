@@ -674,3 +674,27 @@ P0 在 `src/shared/privacy.ts` 落地访问矩阵并在 `tests/privacy.test.ts` 
 
 ### 下次从这里开始
 - 人工执行 P0 的 `npm run dev` 验收清单；P1 再实现设置页编辑、换一个/锁定/标记卡住、手动任务节点选择器与设计 17/8.1 的延后项。
+
+---
+
+## 2026-10-18 · Windows 打包（.exe）
+
+### 做了什么
+- **打包配置**：`package.json` 新增 `build` 段（electron-builder）：`appId: com.redratio.toknow`、`productName: ToKnow`、输出目录 `release/`；`files` 只收 `out/**/*` 与 `package.json`；`asarUnpack` 放行 `better-sqlite3`，让原生模块能从 `app.asar.unpacked` 加载。
+- **产物**：`win.target` 同时产出 NSIS 安装包（可选安装目录、桌面与开始菜单快捷方式）和 portable 单文件 exe。
+- **脚本**：新增 `npm run dist`（`electron-vite build && electron-builder --win`）；开发仍用 `npm run dev`。
+- **数据目录连续性**：打包后 `productName` 会让 `app.getPath('userData')` 指向 `%APPDATA%\ToKnow`，而开发模式用的是 `%APPDATA%\toknow`。在 `src/main/index.ts` 顶部加 `app.setName('toknow')`，两种运行方式共用同一份 `toknow.db`，避免装了正式版之后开发期数据“消失”。
+- **`.gitignore`**：加入 `release/`，构建产物不入库。
+
+### 验证
+- `npm run dist`：成功，生成 `release/ToKnow Setup 0.1.0.exe`（约 116 MB）、`release/ToKnow-0.1.0-portable.exe`（约 116 MB）、`release/win-unpacked/ToKnow.exe`。
+- 直接启动 `release/win-unpacked/ToKnow.exe`：主进程与渲染进程均正常存活，`%APPDATA%\toknow\toknow.db` 被创建（4096 B），说明原生模块从 asar.unpacked 加载成功、`app.setName` 生效。验证后已关闭进程。
+- `npm test`：65 passed（13 files）；`npm run typecheck` 通过。
+
+### 决策 / 变化
+- 只打 Windows x64（当前唯一目标平台），不引入自动更新与代码签名（P1 视需要）。
+- 未配置应用图标，暂用 Electron 默认图标；补图标属于后续体验项，不阻塞验收。
+- 打包不改变运行期行为：仍无网络请求、数据仍只在本地。
+
+### 下次从这里开始
+- 人工 GUI 验收：双击 `release/ToKnow-0.1.0-portable.exe`（免安装）走一遍引导 → 今日 → 日历 → 知识树 → 备份导出。P1 再考虑图标、安装包签名与自动更新。

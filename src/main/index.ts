@@ -3,6 +3,11 @@ import path from 'node:path';
 import { closeDb, createDb, setDb } from './db/connection';
 import { createHandlers, registerIpc } from './ipc';
 
+// 打包后 productName 是 ToKnow，会把 userData 指到 %APPDATA%\ToKnow；开发模式用的是
+// package.json 的 name（toknow）。这里固定成 toknow，保证两种运行方式共用同一份数据，
+// 不会出现「装了正式版之后数据不见」的情况。
+app.setName('toknow');
+
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
     width: 1180,
