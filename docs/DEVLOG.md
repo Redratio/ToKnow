@@ -1014,3 +1014,48 @@ P0 在 `src/shared/privacy.ts` 落地访问矩阵并在 `tests/privacy.test.ts` 
 
 ### 下次从这里开始
 - Task 9：在今日页之外继续接入 `AiAction` 与编辑风组件；保持状态条只读、统计失败隔离和 Task 6 的步骤/计时/复盘契约。
+
+---
+
+## 2026-10-18 · P0.5 Task 9：细线月历、知识树目录、节点详情与设置五栏
+
+### 做了什么
+- **节点详情服务**：新增 `src/main/services/nodeDetailService.ts` 的 `getNodeDetail(db, profileId, nodeId): NodeDetailView`。
+  - 节点经 `knowledge_node → module → subject` 连接，按 `profile_id` 过滤且节点/模块/科目均未软删除；缺失时抛 `NODE_NOT_FOUND`，不泄露是否存在。
+  - `state` 直接取 `user_node_state` 行，缺失返回 `null`，不合成零状态。
+  - `evidenceCount` 统计该节点证据；`tasks` 经 `task_node` 关联，按 `profile_id` 与 `deleted_at IS NULL` 过滤，`scheduled_date DESC, id DESC` 取 20 条；`taskCount` 为不限量的总数。
+- **共享类型与 IPC**：`src/shared/types.ts` 新增 `NodeDetailView`、`NodeAnswer`；`CalendarDay` 增加 `subjectCodes: SubjectCode[]`，`CalendarMonthView` 增加 `subjects: { code; name; color }[]`。
+  - `IPC.nodeDetail = 'node:detail'`，`ToKnowApi.getNodeDetail(nodeId)`；preload 暴露；`src/main/ipc.ts` 用 `requireProfile()` 后调用服务并注册通道。
+- **日历学科标记**：`calendarService.getMonthView` 用一次连接查询 `task → task_node → knowledge_node → module → subject`（任务可见、节点未删除、按 `profile_id`），按日期去重、依 `subject.order_index` 排序并截到 3 个；`subjects` 来自 `listSubjects`，顺序与颜色完整返回。
+- **`AiAction` 只读模式**：`onConfirm` 改为可选；`onConfirm === undefined` 即只读。只读草稿显示内容、不显示保存按钮与保存错误，底部仅「关闭」并回到 idle；运行中标签为「已生成回答」，来源为「AI 回答」；规则结果仍显示「当前是规则结果」。确认模式行为未改，`save()` 在只读模式下直接返回。
+- **日历页重排**：`CalendarPage.tsx` 改为细线月历——星期表头、前置空格、1px `--line` 分隔、无卡片边框；今天为 `inset` 1px `--accent` 环，选中为抬起纸色，二者可同时存在。每格显示日号、最多 3 个学科圆点（`aria-hidden`）、完成/总数、按当月最大计划分钟归一化的细工作线。保留 ‹ ›、今天、点选、双击聚焦新任务标题、HTML5 拖放改期与主线不可拖拽；主线锁定改为行内「主线不可改期」，不再使用 `title`。右侧日面板复用 `formatChineseDate`、`hasCheckin`、任务复选与分钟、行内新建表单及跳转「今日」。
+- **知识树目录**：`TreePage.tsx` 读取 `api.getTree()`，以衬线大标题列出科目、模块标题与递归节点行；`TreeNode.tsx` 改为 `{ node, depth }` 的整行 `<Link to={'/tree/' + node.id}>`，按深度缩进，显示标题、掌握度细条、一位小数与次要的权重。无编辑与卡片；加载骨架、错误重试、空态。
+- **节点详情页**：新增 `src/renderer/src/pages/NodeDetailPage.tsx` 与 `App.tsx` 的 `/tree/:nodeId` 路由。固定四段 `01 掌握度`、`02 证据`、`03 关联任务`、`04 AI 追问`：面包屑、标题、掌握度 `/ 5`、目标、细条、上次学习中文日期或「还没有学习记录」、复习次数；证据条数；任务标题/日期/状态/计划分钟与「共 N 条」上限说明；`node.ask` 以只读 `AiAction` 呈现，`sends` 与 `nodeAsk.ts` 白名单逐项一致（节点 ID、标题、科目名、模块名、权重、掌握度、目标掌握度、上次学习时间、你的问题）。AI 关闭或未配置密钥时隐藏输入并提示「在设置里开启 AI 后可追问。」；设置读取失败只降级该段。页面加载不发网络请求。
+- **设置页五栏**：`SettingsPage.tsx` 重排为 `01 档案`、`02 资料库`、`03 AI 模型`、`04 备份`、`05 关于`，均本地读取。
+  - 档案：姓名、考试日期、剩余天数（`getStudyDate` + `daysBetween`）、强度、每日容量、每周目标、容量来源与置信度，只读。
+  - 资料库：仅列 `listMaterials()` 的启用项；科目筛选来自 `getTree()`；新增/行内编辑；移除走 `updateMaterial(id, { active: false })` 两步行内确认；每次变更后刷新，保存失败保留表单值。
+  - AI 模型保留原有 `SECRETS_UNAVAILABLE`、`changingKey`、首次密钥、遮罩、测试连接与超时处理，仅改版式；密钥不进入 DOM 明文、不记录日志。
+  - 备份保留导出与提示并显示备份目录；关于显示版本、数据库路径、备份目录与本地优先隐私说明。
+- **样式**：`styles.css` 以细线月历、目录行、设置表单/资料行、节点详情段替换旧卡片块；沿用既有 tokens 与 `Button`/`Skeleton`/`EmptyState`/`SectionLabel`/`Rule`。
+
+### 验证
+- `npm test`：**218 passed / 28 files**（新增 `tests/nodeDetail.test.ts` 6 例；`tests/calendar.test.ts` 增 5 例：单节点得出科目代码、同科两节点去重、四科截为三科、`subjects` 顺序与颜色、无节点任务为空）。
+- `npm run typecheck`：通过。
+- `npm run build`：成功（main 123.06 kB / preload 3.20 kB / renderer 819.13 kB，CSS 38.97 kB）。
+- **隔离 Electron + CDP 实测**（`--user-data-dir` 指向临时目录，脚本先校验 `dbPath` 含 `toknow-task9-profile`；未触碰真实数据；验证后进程与临时目录清理）：
+  - 月历 31 格；今天与选中同格，选中背景 `rgb(251, 248, 241)`，今天内阴影 `rgb(47, 90, 78) 0px 0px 0px 1px inset`；最多 2 个圆点（3 个上限由测试覆盖）；主线行内锁定存在；`.cal-task [title]` 数量 0；月历仅上边框，格子无边框，网格 1px `rgb(214, 207, 191)`。
+  - 双击 10-18 后焦点落在新建表单标题输入；拖拽配套任务 10-18 → 10-25 成功，再通过 API 移回。
+  - 知识树 4 科、16 模块、47 行；点击首行进入 `#/tree/node_0_0_0`，标题「函数、极限与连续」。
+  - 节点详情 `node_1_0_0`：面包屑「英语一 / 阅读理解」、四段齐全、掌握度 2.1、目标 4.0、上次学习「十月十八日 · 星期日」、证据 1 条、4 条任务（状态待开始/已完成）。
+  - 首钥流程：保存后 `keyMask: sk-••••1234`，正文无明文；开启 AI 后节点详情出现追问输入与只读确认面板，9 项发送说明齐全；取消后无请求；两轮 `httpRequests` 均为 `[]`。
+  - 截图：`task-9-calendar.png`、`task-9-tree.png`、`task-9-node-detail.png`、`task-9-settings-top.png`、`task-9-settings-materials.png`（均在 `.superpowers/sdd/2026-10-18-ai-first-p05/`）。
+
+### 决策 / 变化
+- 日历学科标记在服务端一次查询完成去重与排序，渲染层只按颜色映射；不新增运行时依赖。
+- `AiAction` 以 `onConfirm` 是否传入区分只读与确认模式，避免新增布尔参数导致两种调用方式分叉。
+- 设置页以纵向栏目替代原分区卡片，AI 逻辑原样保留；资料移除语义为停用而非删除，无新增 IPC。
+- 知识树行使用整行链接，键盘焦点可见；掌握度条 `aria-hidden`，数值以文本提供。
+- 未触碰 `planService`、`todayService`、`dailyLogRepo`；`src/main/ai/**` 未新增 `dailyLogRepo` 依赖。
+
+### 下次从这里开始
+- P0.5 页面全部落地，进入人工验收；若后续增加 AI 能力，继续复用只读 `AiAction` 并逐项同步白名单。
