@@ -6,6 +6,7 @@ import type {
   CalendarMonthView,
   CreateTaskInput,
   MoveTaskInput,
+  SubjectCode,
   Task
 } from '../../shared/types';
 import { hasCheckin } from '../../shared/dailyLog';
@@ -21,7 +22,7 @@ import {
   listTasksForMonth,
   updateTaskDate
 } from '../repositories/taskRepo';
-import { nodeBelongsToProfile } from '../repositories/treeRepo';
+import { listSubjects, nodeBelongsToProfile } from '../repositories/treeRepo';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -72,6 +73,35 @@ export function getMonthView(
   // 仅追加复盘笔记的行不能点亮日历圆点。
   const logsByDate = new Map(logs.map((log) => [log.date, log]));
 
+  // 任务 → 节点 → 模块 → 科目：只取本月可见任务，按 order_index 排序后
+  // 为每天去重并截到前 3 个学科。任务没有关联节点时不会出现在这里。
+  const subjectRows = db
+    .prepare(
+      `SELECT t.scheduled_date, s.code
+       FROM task t
+       JOIN task_node tn ON tn.task_id = t.id
+       JOIN knowledge_node n ON n.id = tn.node_id
+       JOIN module m ON m.id = n.module_id
+       JOIN subject s ON s.id = m.subject_id
+       WHERE t.profile_id = ? AND t.scheduled_date BETWEEN ? AND ?
+         AND t.deleted_at IS NULL
+         AND n.deleted_at IS NULL AND m.deleted_at IS NULL
+         AND s.deleted_at IS NULL
+       ORDER BY t.scheduled_date, s.order_index, s.id`
+    )
+    .all(profileId, start, end) as {
+    scheduled_date: string;
+    code: string;
+  }[];
+
+  const subjectCodesByDate = new Map<string, SubjectCode[]>();
+  for (const row of subjectRows) {
+    const codes = subjectCodesByDate.get(row.scheduled_date) ?? [];
+    const code = row.code as SubjectCode;
+    if (codes.length < 3 && !codes.includes(code)) codes.push(code);
+    subjectCodesByDate.set(row.scheduled_date, codes);
+  }
+
   const byDate = new Map<string, Task[]>();
   for (const task of tasks) {
     const list = byDate.get(task.scheduledDate) ?? [];
@@ -89,11 +119,22 @@ export function getMonthView(
       taskCount: dayTasks.length,
       doneCount: dayTasks.filter((task) => task.status === 'done').length,
       plannedMin: dayTasks.reduce((sum, task) => sum + task.plannedMin, 0),
-      hasCheckIn: hasCheckin(logsByDate.get(date))
+      hasCheckIn: hasCheckin(logsByDate.get(date)),
+      subjectCodes: subjectCodesByDate.get(date) ?? []
     });
   }
 
-  return { year, month, days, tasks };
+  return {
+    year,
+    month,
+    days,
+    tasks,
+    subjects: listSubjects(db, profileId).map((subject) => ({
+      code: subject.code as SubjectCode,
+      name: subject.name,
+      color: subject.color
+    }))
+  };
 }
 
 export function getDayView(

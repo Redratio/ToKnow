@@ -23,6 +23,7 @@ import type {
   MaterialListOptions,
   MaterialPatchInput,
   MoveTaskInput,
+  NodeDetailView,
   OnboardingInput,
   OnboardingPreview,
   OnboardingPreviewInput,
@@ -50,6 +51,7 @@ export const IPC = {
   checkIn: 'log:checkin',
   appendNote: 'log:appendNote',
   tree: 'tree:get',
+  nodeDetail: 'node:detail',
   exportBackup: 'backup:export',
   settings: 'app:settings',
   calendarMonth: 'calendar:month',
@@ -91,6 +93,7 @@ export interface AppApi {
   checkIn(input: DailyLogInput): Promise<DailyLog>;
   appendNote(input: AppendDailyNoteInput): Promise<DailyLog>;
   getTree(): Promise<TreeSubject[]>;
+  getNodeDetail(nodeId: string): Promise<NodeDetailView>;
   exportBackup(): Promise<BackupResult>;
   getSettings(): Promise<AppSettings>;
   getCalendarMonth(year: number, month: number): Promise<CalendarMonthView>;

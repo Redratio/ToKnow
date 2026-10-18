@@ -25,6 +25,7 @@ import type {
   MaterialListOptions,
   MaterialPatchInput,
   MoveTaskInput,
+  NodeDetailView,
   OnboardingInput,
   OnboardingPreview,
   OnboardingPreviewInput,
@@ -73,6 +74,7 @@ import {
 import { submitOnboarding as submitOnboardingService } from './services/onboardingService';
 import { previewFirstDay } from './services/onboardingPreviewService';
 import { getTree as getTreeService } from './services/treeService';
+import { getNodeDetail as getNodeDetailService } from './services/nodeDetailService';
 
 export interface HandlerContext {
   db: Database.Database;
@@ -147,6 +149,8 @@ export function createHandlers(ctx: HandlerContext) {
         Date.now()
       ),
     getTree: (): TreeSubject[] => getTreeService(ctx.db, requireProfile().id),
+    getNodeDetail: (nodeId: string): NodeDetailView =>
+      getNodeDetailService(ctx.db, requireProfile().id, nodeId),
     exportBackup: (): Promise<BackupResult> =>
       exportBackupService(ctx.db, ctx.backupDir),
     getSettings: (): AppSettings => ({
@@ -225,6 +229,9 @@ export function registerIpc(ipcMain: IpcMain, handlers: AppHandlers): void {
     handlers.appendNote(input)
   );
   ipcMain.handle(IPC.tree, () => handlers.getTree());
+  ipcMain.handle(IPC.nodeDetail, (_event, nodeId: string) =>
+    handlers.getNodeDetail(nodeId)
+  );
   ipcMain.handle(IPC.exportBackup, () => handlers.exportBackup());
   ipcMain.handle(IPC.settings, () => handlers.getSettings());
   ipcMain.handle(IPC.calendarMonth, (_event, year: number, month: number) =>

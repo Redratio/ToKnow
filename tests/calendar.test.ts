@@ -275,6 +275,105 @@ describe('manual tasks', () => {
   });
 });
 
+describe('getMonthView subject markers', () => {
+  function dayOf(db: ReturnType<typeof seededDb>, date: string) {
+    return getMonthView(db, 'profile-test', 2026, 10).days.find(
+      (day) => day.date === date
+    )!;
+  }
+
+  it('includes the subject code of a task linked to a node', () => {
+    const db = seededDb();
+    createManualTask(
+      db,
+      'profile-test',
+      {
+        title: '数学任务',
+        date: '2026-10-20',
+        plannedMin: 45,
+        nodeId: 'node_0_0_0'
+      },
+      now
+    );
+
+    expect(dayOf(db, '2026-10-20').subjectCodes).toEqual(['math']);
+    db.close();
+  });
+
+  it('deduplicates two nodes in the same subject to one code', () => {
+    const db = seededDb();
+    const task = createManualTask(
+      db,
+      'profile-test',
+      {
+        title: '同一科目的两个节点',
+        date: '2026-10-20',
+        plannedMin: 45,
+        nodeId: 'node_0_0_0'
+      },
+      now
+    );
+    linkTaskNode(db, task.id, 'node_0_0_1');
+
+    expect(dayOf(db, '2026-10-20').subjectCodes).toEqual(['math']);
+    db.close();
+  });
+
+  it('caps four subjects at three codes in subject order', () => {
+    const db = seededDb();
+    const nodeIds = ['node_0_0_0', 'node_1_0_0', 'node_2_0_0', 'node_3_0_0'];
+    nodeIds.forEach((nodeId, index) => {
+      createManualTask(
+        db,
+        'profile-test',
+        {
+          title: `学科任务 ${index}`,
+          date: '2026-10-21',
+          plannedMin: 20,
+          nodeId
+        },
+        now + index
+      );
+    });
+
+    expect(dayOf(db, '2026-10-21').subjectCodes).toEqual([
+      'math',
+      'english',
+      'politics'
+    ]);
+    db.close();
+  });
+
+  it('returns [] for a task without a node', () => {
+    const db = seededDb();
+    createManualTask(
+      db,
+      'profile-test',
+      { title: '未关联节点', date: '2026-10-22', plannedMin: 30 },
+      now
+    );
+
+    expect(dayOf(db, '2026-10-22').subjectCodes).toEqual([]);
+    db.close();
+  });
+
+  it('carries the profile subjects in order with code, name and color', () => {
+    const db = seededDb();
+    const month = getMonthView(db, 'profile-test', 2026, 10);
+
+    expect(month.subjects).toEqual([
+      { code: 'math', name: '数学一', color: '#3B6EA5' },
+      { code: 'english', name: '英语一', color: '#8A6D3B' },
+      { code: 'politics', name: '政治', color: '#9A4F4F' },
+      { code: '825', name: '825 电气科学基础', color: '#3F7A6B' }
+    ]);
+    expect(month.days.every((day) => Array.isArray(day.subjectCodes))).toBe(
+      true
+    );
+    db.close();
+  });
+});
+
 describe('getDayView', () => {
   it('returns the day tasks and the check-in summary', () => {
     const db = seededDb();

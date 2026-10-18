@@ -19,6 +19,7 @@ const api: AppApi = {
   checkIn: (input) => ipcRenderer.invoke(IPC.checkIn, input),
   appendNote: (input) => ipcRenderer.invoke(IPC.appendNote, input),
   getTree: () => ipcRenderer.invoke(IPC.tree),
+  getNodeDetail: (nodeId) => ipcRenderer.invoke(IPC.nodeDetail, nodeId),
   exportBackup: () => ipcRenderer.invoke(IPC.exportBackup),
   getSettings: () => ipcRenderer.invoke(IPC.settings),
   getCalendarMonth: (year, month) =>

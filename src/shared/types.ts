@@ -291,6 +291,8 @@ export interface CalendarDay {
   doneCount: number;
   plannedMin: number;
   hasCheckIn: boolean;
+  /** 去重后的学科代码，最多 3 个，按 subject.order_index 排序。 */
+  subjectCodes: SubjectCode[];
 }
 
 export interface CalendarMonthView {
@@ -298,6 +300,7 @@ export interface CalendarMonthView {
   month: number; // 1–12
   days: CalendarDay[];
   tasks: Task[];
+  subjects: { code: SubjectCode; name: string; color: string }[];
 }
 
 export interface CalendarDayView {
@@ -328,6 +331,23 @@ export interface TodayView {
 }
 
 /** 今日页底部状态条：只读聚合，不包含日记或任务备注原文。 */
+export interface NodeDetailView {
+  node: KnowledgeNode;
+  subjectName: string;
+  subjectCode: SubjectCode;
+  moduleName: string;
+  state: UserNodeState | null;
+  evidenceCount: number;
+  tasks: Task[];
+  taskCount: number;
+}
+
+/** node.ask 的输出形状，渲染层只做展示。 */
+export interface NodeAnswer {
+  answer: string;
+  suggestedNext: string | null;
+}
+
 export interface StatsOverview {
   weekMinutes: number;
   /** 长度 7，index 0 最早，index 6 = 今天。 */
