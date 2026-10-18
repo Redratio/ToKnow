@@ -168,6 +168,7 @@ export default function OnboardingPage({
   const previewRequested = useRef(false);
   const previewToken = useRef(0);
   const interviewTriggerRef = useRef<HTMLButtonElement>(null);
+  const interviewInvokerRef = useRef<HTMLElement | null>(null);
   const confirmPanelRef = useRef<HTMLDivElement>(null);
   const restoreInterviewFocusRef = useRef(false);
 
@@ -227,7 +228,14 @@ export default function OnboardingPage({
       interview.phase !== 'confirming'
     ) {
       restoreInterviewFocusRef.current = false;
-      interviewTriggerRef.current?.focus();
+      // 首次、重试、错误重试都可能打开确认；优先还给实际触发元素。
+      const invoker = interviewInvokerRef.current;
+      interviewInvokerRef.current = null;
+      if (invoker?.isConnected) {
+        invoker.focus();
+      } else {
+        interviewTriggerRef.current?.focus();
+      }
     }
   }, [interview.phase]);
 
@@ -428,6 +436,8 @@ export default function OnboardingPage({
       });
       return;
     }
+    const active = document.activeElement;
+    interviewInvokerRef.current = active instanceof HTMLElement ? active : null;
     dispatchInterview({ type: 'confirm' });
   }
 

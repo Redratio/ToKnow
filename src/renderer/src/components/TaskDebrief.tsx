@@ -81,13 +81,13 @@ export default function TaskDebrief({
     if (phase === 'confirming') confirmPanelRef.current?.focus();
   }, [phase]);
 
-  // 原生 disabled 会先移走焦点，等 React 提交回 idle 后再归还给「标记完成」。
+  // 原生 disabled 会先移走焦点，等 React 提交回 idle 且不再 busy 后再归还。
   useEffect(() => {
-    if (restoreFocusRef.current && phase === 'idle') {
+    if (!busy && restoreFocusRef.current && phase === 'idle') {
       restoreFocusRef.current = false;
       completeButtonRef.current?.focus();
     }
-  }, [phase]);
+  }, [phase, busy]);
 
   useEffect(() => {
     if (phase !== 'confirming') return;

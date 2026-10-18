@@ -368,6 +368,7 @@ function TaskWork({
       </div>
 
       <TaskDebrief
+        key={task.id}
         taskId={task.id}
         taskTitle={task.title}
         stepTexts={(task.steps ?? []).map((step) => step.text)}

@@ -288,9 +288,10 @@ export default function SettingsPage() {
     key: K,
     value: AiSettingsDraft[K]
   ): void {
-    // 配置一改，旧连接测试结果不再代表当前配置。
+    // 配置一改，旧连接测试结果和保存错误都不再代表当前配置。
     testRequestRef.current += 1;
     setTestState({ status: 'idle' });
+    setAiError(null);
     setAiDraft((prev) => (prev ? { ...prev, [key]: value } : prev));
   }
 
@@ -765,7 +766,7 @@ export default function SettingsPage() {
               </p>
             )}
             {testState.status === 'failure' && (
-              <p className="form-error">
+              <p className="form-error" role="alert">
                 连接失败：{describeTestError(testState.errorCode)}
               </p>
             )}
