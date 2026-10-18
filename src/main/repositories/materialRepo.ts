@@ -58,6 +58,15 @@ export function insertMaterial(
   db: Database.Database,
   material: Material
 ): Material {
+  // 资料必须挂在当前 profile 自己的科目上，防止跨 profile 关联。
+  const subject = db
+    .prepare(
+      `SELECT 1 FROM subject
+       WHERE id = ? AND profile_id = ? AND deleted_at IS NULL`
+    )
+    .get(material.subjectId, material.profileId);
+  if (!subject) throw new Error('SUBJECT_NOT_FOUND');
+
   const now = Date.now();
   db.prepare(
     `INSERT INTO material

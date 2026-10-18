@@ -80,6 +80,14 @@ describe('materialRepo', () => {
     db.close();
   });
 
+  it('rejects a subject owned by another profile', () => {
+    const db = seededDb();
+    expect(() =>
+      insertMaterial(db, makeMaterial({ subjectId: 'subject-c' }))
+    ).toThrow('SUBJECT_NOT_FOUND');
+    db.close();
+  });
+
   it('lists only active, non-deleted materials of the requested profile', () => {
     const db = seededDb();
     insertMaterial(db, makeMaterial({ id: 'm-book' }));
@@ -152,6 +160,29 @@ describe('materialRepo', () => {
   });
 });
 
+describe('task material linkage', () => {
+  it('rejects a material owned by another profile', () => {
+    const db = seededDb();
+    insertMaterial(db, makeMaterial({ id: 'own-material' }));
+    insertMaterial(
+      db,
+      makeMaterial({
+        id: 'other-material',
+        profileId: 'profile-other',
+        subjectId: 'subject-c'
+      })
+    );
+
+    expect(() =>
+      insertTask(db, makeTask({ materialId: 'other-material' }))
+    ).toThrow('MATERIAL_NOT_FOUND');
+    expect(() =>
+      insertTask(db, makeTask({ id: 'task-2', materialId: 'own-material' }))
+    ).not.toThrow();
+    db.close();
+  });
+});
+
 describe('taskStepRepo', () => {
   it('inserts and lists steps in order', () => {
     const db = seededDb();
@@ -174,6 +205,25 @@ describe('taskStepRepo', () => {
 
     const listed = listSteps(db, 'task-1', 'profile-test');
     expect(listed.map((step) => step.id)).toEqual(inserted.map((step) => step.id));
+    db.close();
+  });
+
+  it('appends steps after existing ones and returns only the new rows', () => {
+    const db = seededDb();
+    insertTask(db, makeTask());
+
+    const first = insertSteps(db, 'task-1', [{ text: 'A' }], 'profile-test');
+    const second = insertSteps(db, 'task-1', [{ text: 'B' }], 'profile-test');
+
+    expect(first).toHaveLength(1);
+    expect(second).toHaveLength(1);
+    expect(second[0].text).toBe('B');
+    expect(second[0].orderIndex).toBe(1);
+
+    const all = listSteps(db, 'task-1', 'profile-test');
+    expect(all.map((step) => step.text)).toEqual(['A', 'B']);
+    expect(all.map((step) => step.orderIndex)).toEqual([0, 1]);
+    expect(new Set(all.map((step) => step.id)).size).toBe(2);
     db.close();
   });
 

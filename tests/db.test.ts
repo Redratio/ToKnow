@@ -37,7 +37,8 @@ describe('database migration', () => {
       'module',
       'knowledge_node',
       'task',
-      'daily_log'
+      'daily_log',
+      'material'
     ];
     for (const table of tables) {
       const columns = db

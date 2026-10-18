@@ -14,6 +14,13 @@ interface UpgradedProfileRow {
   capacity_confidence: number;
 }
 
+interface UpgradedTaskRow {
+  id: string;
+  specificity: string;
+  material_id: string | null;
+  material_ref: string | null;
+}
+
 describe('migration v2', () => {
   it('upgrades a v1 database without losing rows', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'toknow-mig-'));
@@ -33,6 +40,7 @@ describe('migration v2', () => {
     `);
     db.prepare(`INSERT INTO study_profile VALUES
       ('p1','A','2026-12-19',480,'Asia/Shanghai',1,1,1,NULL,'local')`).run();
+    db.prepare(`INSERT INTO task (id, profile_id) VALUES ('t1', 'p1')`).run();
 
     migrate(db);
 
@@ -44,6 +52,15 @@ describe('migration v2', () => {
     expect(row.capacity_source).toBe('user');
     expect(row.weekly_target_days).toBe(6);
     expect(row.capacity_confidence).toBe(0.5);
+
+    const task = db
+      .prepare('SELECT * FROM task WHERE id = ?')
+      .get('t1') as UpgradedTaskRow;
+    expect(task.id).toBe('t1');
+    expect(task.specificity).toBe('coarse');
+    expect(task.material_id).toBeNull();
+    expect(task.material_ref).toBeNull();
+
     expect(db.pragma('user_version', { simple: true })).toBe(2);
     expect(
       db

@@ -3,6 +3,17 @@ import type { Task } from '../../shared/types';
 import { mapTask, type TaskRow } from '../db/rows';
 
 export function insertTask(db: Database.Database, task: Task): void {
+  // 任务引用的资料必须属于同一个 profile，防止跨 profile 关联。
+  if (task.materialId) {
+    const owned = db
+      .prepare(
+        `SELECT 1 FROM material
+         WHERE id = ? AND profile_id = ? AND deleted_at IS NULL`
+      )
+      .get(task.materialId, task.profileId);
+    if (!owned) throw new Error('MATERIAL_NOT_FOUND');
+  }
+
   db.prepare(
     `INSERT INTO task
       (id, profile_id, title, type, planned_min, actual_min, scheduled_date,

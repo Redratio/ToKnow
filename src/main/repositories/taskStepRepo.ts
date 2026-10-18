@@ -46,6 +46,15 @@ export function insertSteps(
 ): TaskStep[] {
   assertTaskOwned(db, taskId, profileId);
   const now = Date.now();
+  const start = (
+    db
+      .prepare(
+        `SELECT COALESCE(MAX(order_index) + 1, 0) AS next
+         FROM task_step WHERE task_id = ?`
+      )
+      .get(taskId) as { next: number }
+  ).next;
+  const ids: string[] = [];
 
   const tx = db.transaction(() => {
     const insert = db.prepare(
@@ -55,10 +64,12 @@ export function insertSteps(
        VALUES (?, ?, ?, ?, ?, 0, NULL, ?, ?)`
     );
     steps.forEach((step, index) => {
+      const id = randomUUID();
+      ids.push(id);
       insert.run(
-        randomUUID(),
+        id,
         taskId,
-        index,
+        start + index,
         step.text,
         step.plannedMin ?? 0,
         now,
@@ -68,7 +79,16 @@ export function insertSteps(
   });
   tx();
 
-  return listSteps(db, taskId, profileId);
+  if (ids.length === 0) return [];
+  const placeholders = ids.map(() => '?').join(', ');
+  const rows = db
+    .prepare(
+      `SELECT * FROM task_step
+       WHERE task_id = ? AND id IN (${placeholders})
+       ORDER BY order_index, id`
+    )
+    .all(taskId, ...ids) as TaskStepRow[];
+  return rows.map(mapTaskStep);
 }
 
 export function toggleStep(
