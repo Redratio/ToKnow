@@ -481,6 +481,9 @@ export async function run<O = unknown>(
         retryDelayMs,
         { meta }
       );
+      // 先完成后处理再记成功日志：后处理抛错时本次尝试只能留下失败行，
+      // 不能同时出现 ok=1 与 ok=0 两行。
+      const finalized = finalizeOutput(capability.id, context, output);
       writeAiCallLog(
         db,
         capability.id,
@@ -491,7 +494,7 @@ export async function run<O = unknown>(
       );
       return {
         ok: true,
-        output: finalizeOutput(capability.id, context, output),
+        output: finalized,
         source: 'ai'
       };
     } catch (error) {
