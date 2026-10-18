@@ -4,6 +4,8 @@ import { IPC, type AppApi } from '../shared/ipc';
 const api: AppApi = {
   bootstrap: () => ipcRenderer.invoke(IPC.bootstrap),
   submitOnboarding: (input) => ipcRenderer.invoke(IPC.onboarding, input),
+  getOnboardingPreview: (input) =>
+    ipcRenderer.invoke(IPC.onboardingPreview, input),
   getToday: () => ipcRenderer.invoke(IPC.today),
   completeTask: (input) => ipcRenderer.invoke(IPC.completeTask, input),
   checkIn: (input) => ipcRenderer.invoke(IPC.checkIn, input),

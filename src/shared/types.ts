@@ -5,6 +5,7 @@ export type Intensity = 'floor' | 'standard' | 'sprint' | 'custom';
 export type CapacitySource = 'intensity' | 'ai' | 'observed' | 'user';
 export type MaterialKind = 'book' | 'question_bank' | 'past_paper' | 'notes' | 'other';
 export type Specificity = 'coarse' | 'concrete';
+export type SubjectCode = 'math' | 'english' | 'politics' | '825';
 
 export interface Profile {
   id: string;
@@ -31,7 +32,7 @@ export interface Material {
 }
 
 export interface MaterialInput {
-  subjectCode: 'math' | 'english' | 'politics' | '825';
+  subjectCode: SubjectCode;
   title: string;
   kind: MaterialKind;
   edition?: string;
@@ -159,11 +160,51 @@ export interface DailyPlan {
   totalPlannedMin: number;
 }
 
+/** 引导期尚无档案，资料草稿用 subjectCode 而不是数据库 subjectId。 */
+export interface OnboardingMaterialDraft {
+  subjectCode: SubjectCode;
+  title: string;
+  kind: MaterialKind;
+  edition?: string;
+}
+
+export interface OnboardingInterviewInput {
+  answers: [string, string, string];
+  acceptedCapacityMin?: number;
+  acceptedTraits?: { key: string; text: string }[];
+}
+
 export interface OnboardingInput {
   name: string;
   examDate: string;
+  intensity: Intensity;
+  weeklyTargetDays: number;
   dailyCapacityMin: number;
+  materials: OnboardingMaterialDraft[];
   selfRatings: Record<string, number>;
+  interview?: OnboardingInterviewInput;
+}
+
+export interface OnboardingResult {
+  profile: Profile;
+  warnings: string[];
+}
+
+export interface OnboardingPreviewInput {
+  examDate: string;
+  intensity: Intensity;
+  dailyCapacityMin: number;
+  weeklyTargetDays: number;
+  materials: OnboardingMaterialDraft[];
+  selfRatings: Record<string, number>;
+}
+
+export interface OnboardingPreview {
+  title: string;
+  plannedMin: number;
+  steps: { text: string; plannedMin: number }[];
+  doneCriteria: string;
+  rationale: string;
 }
 
 export interface DailyLogInput {

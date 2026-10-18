@@ -18,6 +18,9 @@ import type {
   MaterialPatchInput,
   MoveTaskInput,
   OnboardingInput,
+  OnboardingPreview,
+  OnboardingPreviewInput,
+  OnboardingResult,
   Profile,
   Task,
   TodayView,
@@ -27,6 +30,7 @@ import type {
 export const IPC = {
   bootstrap: 'app:bootstrap',
   onboarding: 'profile:onboarding',
+  onboardingPreview: 'profile:onboarding:preview',
   today: 'plan:today',
   completeTask: 'task:complete',
   checkIn: 'log:checkin',
@@ -59,7 +63,8 @@ export interface AppSettings {
 
 export interface AppApi {
   bootstrap(): Promise<Bootstrap>;
-  submitOnboarding(input: OnboardingInput): Promise<Profile>;
+  submitOnboarding(input: OnboardingInput): Promise<OnboardingResult>;
+  getOnboardingPreview(input: OnboardingPreviewInput): Promise<OnboardingPreview>;
   getToday(): Promise<TodayView>;
   completeTask(input: CompleteTaskInput): Promise<CompleteTaskResult>;
   checkIn(input: DailyLogInput): Promise<DailyLog>;

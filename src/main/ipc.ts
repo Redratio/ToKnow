@@ -22,6 +22,9 @@ import type {
   MaterialPatchInput,
   MoveTaskInput,
   OnboardingInput,
+  OnboardingPreview,
+  OnboardingPreviewInput,
+  OnboardingResult,
   Profile,
   Task,
   TodayView,
@@ -51,6 +54,7 @@ import {
 import { completeTask as completeTaskService } from './services/planService';
 import { getTodayView } from './services/todayService';
 import { submitOnboarding as submitOnboardingService } from './services/onboardingService';
+import { previewFirstDay } from './services/onboardingPreviewService';
 import { getTree as getTreeService } from './services/treeService';
 
 export interface HandlerContext {
@@ -73,8 +77,11 @@ export function createHandlers(ctx: HandlerContext) {
       profile: getActiveProfile(ctx.db),
       today: getStudyDate(new Date())
     }),
-    submitOnboarding: (input: OnboardingInput): Profile =>
+    submitOnboarding: (input: OnboardingInput): OnboardingResult =>
       submitOnboardingService(ctx.db, input),
+    getOnboardingPreview: (
+      input: OnboardingPreviewInput
+    ): OnboardingPreview => previewFirstDay(input),
     getToday: (): TodayView =>
       getTodayView(ctx.db, requireProfile().id, getStudyDate(new Date()), Date.now()),
     completeTask: (input: CompleteTaskInput): CompleteTaskResult =>
@@ -125,6 +132,10 @@ export function registerIpc(ipcMain: IpcMain, handlers: AppHandlers): void {
   ipcMain.handle(IPC.bootstrap, () => handlers.bootstrap());
   ipcMain.handle(IPC.onboarding, (_event, input: OnboardingInput) =>
     handlers.submitOnboarding(input)
+  );
+  ipcMain.handle(
+    IPC.onboardingPreview,
+    (_event, input: OnboardingPreviewInput) => handlers.getOnboardingPreview(input)
   );
   ipcMain.handle(IPC.today, () => handlers.getToday());
   ipcMain.handle(IPC.completeTask, (_event, input: CompleteTaskInput) =>

@@ -20,10 +20,13 @@ describe('P0 end-to-end', () => {
 
     expect(handlers.bootstrap().profile).toBeNull();
 
-    const profile = handlers.submitOnboarding({
+    const { profile } = handlers.submitOnboarding({
       name: '端到端',
       examDate: '2099-12-19',
-      dailyCapacityMin: 480,
+      intensity: 'standard',
+      weeklyTargetDays: 6,
+      dailyCapacityMin: 300,
+      materials: [],
       selfRatings: { math: 1, english: 2, politics: 0, '825': 1 }
     });
     expect(handlers.bootstrap().profile?.id).toBe(profile.id);

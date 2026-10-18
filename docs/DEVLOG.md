@@ -851,3 +851,33 @@ P0 在 `src/shared/privacy.ts` 落地访问矩阵并在 `tests/privacy.test.ts` 
 
 ### 下次从这里开始
 - Task 5：引导第 4 步通过 `window.api.runAi({ capability:'onboard.interview', input:{ answers }, locator:{} })` 获取可编辑草案；无 Key 时隐藏该步即可，不会收到异常。
+
+---
+
+## 2026-10-18 · P0.5 Task 5：引导重做（强度档位 / 动态资料库 / AI 追问）
+
+### 做了什么
+- **共享档位**：新增 `src/shared/intensity.ts`，严格按简报落地 `floor`（180 分钟 / 5 天）、`standard`（300 / 6）、`sprint`（420 / 7）三档及 `hint`；`resolveIntensity` 让预设覆盖客户端容量与每周天数（`capacitySource='intensity'`），`custom` 使用用户值（`capacitySource='user'`）。
+- **输入 v2**：`OnboardingInput` 增加 `intensity` / `weeklyTargetDays` / `materials: OnboardingMaterialDraft[]` 与可选 `interview`；`OnboardingResult` 返回 `{ profile, warnings }`，空资料返回 `materials_empty`。IPC 增加 `profile:onboarding:preview`、`getOnboardingPreview` 与 preload 暴露。
+- **服务事务**：`submitOnboarding` 在单个事务内先查重（`PROFILE_EXISTS`，早于校验与写入）→ `validateOnboarding` → 插 profile（`capacityConfidence=0.5`）→ seed 目标树 → 按 `subject.code` 映射写入 materials（`note=null`）→ 更新四科自评 → 有确认的 AI 数据时写 `setting` 键 `profile.traits`。`interview.answers` 不落库。校验覆盖简报全部错误码：真实日历日期（`isCalendarDate`）、预设档位跳过容量/天数校验、自评只允许四科且为 0–5 有限数、资料标题/类型/科目/数量、三问答案与 AI 接受容量。
+- **规则预览**：新增 `src/main/services/onboardingPreviewService.ts`，纯函数，选择自评最低科目（`math/english/politics/825` 固定平局顺序），构造草稿 `AiContext` 后调用 `taskConcretize.fallback`；不联网、不读设置/密钥、不写 DB。
+- **五步引导页**：`OnboardingPage.tsx` 重写为 `01 身份 / 02 强度 / 03 资料 / 04 AI 追问 / 05 确认`。档位卡 + 自定义输入；按科目分组的预设 chips、自由添加、就地编辑/删除；只在首次进入第 4 步检查一次 AI 设置；发送前内联确认（仅展示强度、资料名与三问答案）；AI 草案的容量滑块（-60..60）、风险科目与画像条目均可取消；AI 不可用时显示规则草案并**不**提交 interview；重试保留答案；第 5 步摘要 + 规则预览 + 中文错误映射；Enter 前进/提交（textarea、按钮、链接与 IME 组合输入除外），`focus-visible` 样式。
+- **测试**：重写 `tests/onboarding.test.ts`，新增 `tests/onboardingPreview.test.ts`，并同步 `tests/ipc.test.ts` / `tests/integration.test.ts` 的新输入与返回形状。
+
+### 验证
+- RED（实现前）：`tests/onboardingPreview.test.ts` 失败于 `Cannot find module '../src/main/services/onboardingPreviewService'`；`tests/onboarding.test.ts` 10 个失败，含 `exam_date_invalid` 被旧实现报成 `exam_date_past`、`submitOnboarding` 仍返回 `Profile` 导致 `profile/warnings` 为 `undefined`、缺少档位/资料/interview 支持。
+- `npm test`：**159 passed（22 files）**（基线 144 / 21）
+- `npm run typecheck`：通过
+- `npm run build`：成功（main 104.93 kB / preload 2.28 kB / renderer 728.97 kB，CSS 13.95 kB）
+- **GUI 实测**（隔离 `--user-data-dir` + CDP）：无 Key 路径完整走完五步（4 张档位卡、4 条材料、无 Key 提示、预览卡、完成引导，落库 `intensity=standard`、`capacitySource=intensity`、材料 `note=null`）；AI 路径用 `127.0.0.1` 本地 mock OpenAI 服务（未使用真实 Key/网络），确认面板只含档位、资料名与答案，mock 返回容量 -30 / 风险 825 / 两条画像，落库 `dailyCapacityMin=270`、`capacitySource=ai`、`profile.traits` 含 `acceptedCapacityMin` 与 `source:'ai'`，三个答案哨兵在所有表中均不存在。截图：`task-5-ai-draft.png`、`task-5-preview.png`。
+
+### 决策 / 变化
+- `materials` 的草稿类型命名为 `OnboardingMaterialDraft`（`subjectCode` 而非 `subjectId`），引导期还没有 subject id；服务在 seed 后按 code 映射。
+- 预设档位不校验客户端容量/每周天数，因为会被预设覆盖；非法档位仍按自定义路径校验，避免越界值进入落库逻辑。
+- 预览服务直接返回 `taskConcretize.fallback` 的结果。`ConcretizeOutput` 在结构上是 `OnboardingPreview` 的超集（多 `materialId` / `materialRef` / `suggestedMaterial`），运行时多余字段无害，且便于测试用 `ConcretizeOut.safeParse` 锁定契约。
+- `profile.traits` 只在存在已确认的 traits 或 acceptedCapacityMin 时写入；未确认的 AI 草案与 interview 原文均不落库。
+- 未修改 `src/main/ai/**`，未新增运行时依赖，未做 Task 6/7。
+
+### 下次从这里开始
+- Task 6：任务具体化、计时与复盘；可复用 `onboardingPreviewService` 的规则回退入口和 `profile.traits` 画像。
+- 渲染层尚无 DOM 级自动化测试；五步交互目前依赖手工 CDP 验收，后续可补 Playwright/Testing Library。

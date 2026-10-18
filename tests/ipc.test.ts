@@ -17,13 +17,26 @@ describe('ipc handlers', () => {
 
     expect(handlers.bootstrap().profile).toBeNull();
 
-    const profile = handlers.submitOnboarding({
+    const { profile } = handlers.submitOnboarding({
       name: '小明',
       examDate: '2099-12-19',
-      dailyCapacityMin: 480,
+      intensity: 'standard',
+      weeklyTargetDays: 6,
+      dailyCapacityMin: 300,
+      materials: [],
       selfRatings: { math: 2, english: 3, politics: 0, '825': 1 }
     });
     expect(handlers.bootstrap().profile?.id).toBe(profile.id);
+
+    const preview = handlers.getOnboardingPreview({
+      examDate: '2099-12-19',
+      intensity: 'standard',
+      dailyCapacityMin: 300,
+      weeklyTargetDays: 6,
+      materials: [],
+      selfRatings: { math: 2, english: 3, politics: 0, '825': 1 }
+    });
+    expect(preview.plannedMin).toBeGreaterThan(0);
 
     const today = handlers.getToday();
     expect(today.plan.mainline).not.toBeNull();
@@ -114,6 +127,7 @@ describe('ipc handlers', () => {
     expect(IPC.materialList).toBe('material:list');
     expect(IPC.materialCreate).toBe('material:create');
     expect(IPC.materialUpdate).toBe('material:update');
+    expect(IPC.onboardingPreview).toBe('profile:onboarding:preview');
     expect(IPC.aiSettingsGet).toBe('ai:settings:get');
     expect(IPC.aiSettingsSave).toBe('ai:settings:save');
     expect(IPC.aiTest).toBe('ai:test');
