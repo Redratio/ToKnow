@@ -11,6 +11,7 @@ import type {
   AppendDailyNoteInput,
   ApplyDebriefInput,
   BackupResult,
+  CalibrationSuggestion,
   CalendarDayView,
   CalendarMonthView,
   CompleteTaskInput,
@@ -48,6 +49,10 @@ import { getActiveProfile } from './repositories/profileRepo';
 import { upsertDailyLog } from './repositories/dailyLogRepo';
 import { toggleStep as toggleStepRepo } from './repositories/taskStepRepo';
 import { exportBackup as exportBackupService } from './services/backupService';
+import {
+  applyCalibration as applyCalibrationService,
+  getCalibration as getCalibrationService
+} from './services/calibrationService';
 import {
   createManualTask,
   getDayView as getCalendarDayView,
@@ -105,6 +110,15 @@ export function createHandlers(ctx: HandlerContext) {
       getTodayView(ctx.db, requireProfile().id, getStudyDate(new Date()), Date.now()),
     getStatsOverview: (): StatsOverview =>
       getStatsOverview(ctx.db, requireProfile().id, Date.now()),
+    getCalibration: (): CalibrationSuggestion | null =>
+      getCalibrationService(ctx.db, requireProfile().id, Date.now()),
+    applyCalibration: (accept: boolean): Profile =>
+      applyCalibrationService(
+        ctx.db,
+        requireProfile().id,
+        accept,
+        Date.now()
+      ),
     completeTask: (input: CompleteTaskInput): CompleteTaskResult =>
       completeTaskService(ctx.db, requireProfile().id, input, Date.now()),
     concretizeTask: (taskId: string) =>
@@ -201,6 +215,10 @@ export function registerIpc(ipcMain: IpcMain, handlers: AppHandlers): void {
   );
   ipcMain.handle(IPC.today, () => handlers.getToday());
   ipcMain.handle(IPC.statsOverview, () => handlers.getStatsOverview());
+  ipcMain.handle(IPC.calibrationGet, () => handlers.getCalibration());
+  ipcMain.handle(IPC.calibrationApply, (_event, accept: boolean) =>
+    handlers.applyCalibration(accept)
+  );
   ipcMain.handle(IPC.completeTask, (_event, input: CompleteTaskInput) =>
     handlers.completeTask(input)
   );

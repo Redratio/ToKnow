@@ -7,6 +7,7 @@ import type {
   AppendDailyNoteInput,
   ApplyDebriefInput,
   BackupResult,
+  CalibrationSuggestion,
   CalendarDayView,
   CalendarMonthView,
   CompleteTaskInput,
@@ -42,6 +43,8 @@ export const IPC = {
   onboardingPreview: 'profile:onboarding:preview',
   today: 'plan:today',
   statsOverview: 'stats:overview',
+  calibrationGet: 'calibration:get',
+  calibrationApply: 'calibration:apply',
   completeTask: 'task:complete',
   concretizeTask: 'task:concretize',
   confirmTaskDraft: 'task:confirmDraft',
@@ -84,6 +87,8 @@ export interface AppApi {
   getOnboardingPreview(input: OnboardingPreviewInput): Promise<OnboardingPreview>;
   getToday(): Promise<TodayView>;
   getStatsOverview(): Promise<StatsOverview>;
+  getCalibration(): Promise<CalibrationSuggestion | null>;
+  applyCalibration(accept: boolean): Promise<Profile>;
   completeTask(input: CompleteTaskInput): Promise<CompleteTaskResult>;
   concretizeTask(taskId: string): Promise<AiRunResult<ConcretizeDraft>>;
   confirmTaskDraft(input: ConfirmTaskDraftInput): Promise<Task>;

@@ -8,6 +8,9 @@ const api: AppApi = {
     ipcRenderer.invoke(IPC.onboardingPreview, input),
   getToday: () => ipcRenderer.invoke(IPC.today),
   getStatsOverview: () => ipcRenderer.invoke(IPC.statsOverview),
+  getCalibration: () => ipcRenderer.invoke(IPC.calibrationGet),
+  applyCalibration: (accept) =>
+    ipcRenderer.invoke(IPC.calibrationApply, accept),
   completeTask: (input) => ipcRenderer.invoke(IPC.completeTask, input),
   concretizeTask: (taskId) => ipcRenderer.invoke(IPC.concretizeTask, taskId),
   confirmTaskDraft: (input) =>

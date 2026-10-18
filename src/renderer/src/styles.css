@@ -1987,6 +1987,43 @@ hr.rule::after {
   font-variant-numeric: tabular-nums;
 }
 
+/* 容量校准建议：一条细线之间的克制提示，不弹窗、不成卡片。 */
+.calibration-tip {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3) var(--space-4);
+  flex-wrap: wrap;
+  padding: var(--space-2) 0;
+}
+
+.calibration-reason {
+  flex: 1 1 320px;
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.calibration-actions {
+  display: flex;
+  gap: var(--space-4);
+  white-space: nowrap;
+}
+
+.calibration-error {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.calibration-note {
+  margin: 0 0 var(--space-3);
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+
 .section-row {
   display: flex;
   align-items: baseline;

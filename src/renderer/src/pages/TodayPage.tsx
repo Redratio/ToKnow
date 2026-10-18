@@ -7,6 +7,7 @@ import {
 } from 'react';
 import { hasCheckin } from '../../../shared/dailyLog';
 import type {
+  CalibrationSuggestion,
   ConcretizeDraft,
   DailyLog,
   StatsOverview,
@@ -631,6 +632,12 @@ export default function TodayPage() {
   const [view, setView] = useState<TodayView | null>(null);
   const [stats, setStats] = useState<StatsOverview | null>(null);
   const [statsError, setStatsError] = useState<string | null>(null);
+  const [calibration, setCalibration] = useState<CalibrationSuggestion | null>(
+    null
+  );
+  const [calibrationBusy, setCalibrationBusy] = useState(false);
+  const [calibrationError, setCalibrationError] = useState<string | null>(null);
+  const [calibrationNote, setCalibrationNote] = useState<string | null>(null);
   const [materialNames, setMaterialNames] = useState<Record<string, string>>(
     {}
   );
@@ -693,6 +700,40 @@ export default function TodayPage() {
   }
 
   useEffect(load, []);
+
+  // 校准是本地可选功能：读取失败就静默跳过，绝不阻塞今日页。
+  useEffect(() => {
+    api
+      .getCalibration()
+      .then((next) => setCalibration(next))
+      .catch(() => {
+        // 保持无提示；用户仍可正常使用今日页。
+      });
+  }, []);
+
+  async function resolveCalibration(accept: boolean): Promise<void> {
+    if (!calibration || calibrationBusy) return;
+    setCalibrationBusy(true);
+    setCalibrationError(null);
+    try {
+      await api.applyCalibration(accept);
+      setCalibration(null);
+      if (accept) {
+        setCalibrationNote('已采用新的日容量。');
+        load();
+      }
+    } catch (e) {
+      if (accept && String(e).includes('NO_CALIBRATION')) {
+        // 建议在页面停留期间已失效：不报错，只说明安排变了。
+        setCalibration(null);
+        setCalibrationNote('安排已变化，本次校准已跳过。');
+      } else {
+        setCalibrationError(`校准失败：${reasonOf(e)}`);
+      }
+    } finally {
+      setCalibrationBusy(false);
+    }
+  }
 
   // 材料名只加载一次；用于把任务上的 materialId 显示成可读名称。
   useEffect(() => {
@@ -823,6 +864,43 @@ export default function TodayPage() {
       </header>
 
       <Rule />
+
+      {calibration && (
+        <section className="calibration-tip" aria-label="容量校准建议">
+          <p className="calibration-reason">{calibration.reason}</p>
+          <span className="calibration-actions">
+            <button
+              type="button"
+              className="link-button"
+              disabled={calibrationBusy}
+              onClick={() => void resolveCalibration(true)}
+            >
+              采用
+            </button>
+            <button
+              type="button"
+              className="link-button"
+              disabled={calibrationBusy}
+              onClick={() => void resolveCalibration(false)}
+            >
+              先不用
+            </button>
+          </span>
+          {calibrationError && (
+            <p className="calibration-error" role="alert">
+              {calibrationError}
+            </p>
+          )}
+        </section>
+      )}
+
+      {calibration && <Rule />}
+
+      {!calibration && calibrationNote && (
+        <p className="calibration-note" role="status">
+          {calibrationNote}
+        </p>
+      )}
 
       {empty ? (
         <>

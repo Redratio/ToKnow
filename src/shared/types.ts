@@ -356,6 +356,16 @@ export interface StatsOverview {
   subjects: { code: SubjectCode; name: string; mastery: number }[];
 }
 
+/** 近 7 天完成率给出的容量建议；null 表示样本不足、噪声内或刚拒绝过。 */
+export interface CalibrationSuggestion {
+  currentMin: number;
+  suggestedMin: number;
+  sampleDays: number;
+  /** 0–1+，四舍五入到两位小数。 */
+  actualRatio: number;
+  reason: string;
+}
+
 export interface CompleteTaskResult {
   task: Task;
   mastery: Record<string, number>;
