@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type {
   Material,
   MaterialInput,
+  MaterialKind,
   MaterialListOptions,
   MaterialPatchInput
 } from '../../shared/types';
@@ -13,9 +14,22 @@ import {
   type MaterialPatch
 } from '../repositories/materialRepo';
 
-function trimToNull(value: string | null | undefined): string | null | undefined {
+const MATERIAL_KINDS: ReadonlySet<MaterialKind> = new Set<MaterialKind>([
+  'book',
+  'question_bank',
+  'past_paper',
+  'notes',
+  'other'
+]);
+
+function isMaterialKind(value: unknown): value is MaterialKind {
+  return typeof value === 'string' && MATERIAL_KINDS.has(value as MaterialKind);
+}
+
+function trimToNull(value: unknown): string | null | undefined {
   if (value === undefined) return undefined;
   if (value === null) return null;
+  if (typeof value !== 'string') return null;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
 }
@@ -26,33 +40,49 @@ export function listMaterials(
   profileId: string,
   opts: MaterialListOptions = {}
 ): Material[] {
-  return listMaterialsRepo(db, profileId, opts);
+  // IPC 参数不可信：非对象选项按“无选项”处理，避免原始 TypeError。
+  const safeOpts =
+    opts !== null && typeof opts === 'object' ? opts : ({} as MaterialListOptions);
+  return listMaterialsRepo(db, profileId, safeOpts);
 }
 
 export function createMaterial(
   db: Database.Database,
   profileId: string,
-  input: MaterialInput,
-  now = Date.now()
+  input: MaterialInput
 ): Material {
-  const title = input.title.trim();
-  if (!title) throw new Error('INVALID_MATERIAL:title_required');
+  if (input === null || typeof input !== 'object') {
+    throw new Error('INVALID_MATERIAL:title_required');
+  }
+  const candidate = input as unknown as Record<string, unknown>;
+
+  const title = candidate.title;
+  if (typeof title !== 'string' || title.trim().length === 0) {
+    throw new Error('INVALID_MATERIAL:title_required');
+  }
+
+  if (!isMaterialKind(candidate.kind)) {
+    throw new Error('INVALID_MATERIAL:kind_invalid');
+  }
+
+  const subjectCode = candidate.subjectCode;
+  if (typeof subjectCode !== 'string') throw new Error('SUBJECT_NOT_FOUND');
 
   const subject = db
     .prepare(
       'SELECT id FROM subject WHERE profile_id = ? AND code = ? AND deleted_at IS NULL'
     )
-    .get(profileId, input.subjectCode) as { id: string } | undefined;
+    .get(profileId, subjectCode) as { id: string } | undefined;
   if (!subject) throw new Error('SUBJECT_NOT_FOUND');
 
   return insertMaterial(db, {
     id: randomUUID(),
     profileId,
     subjectId: subject.id,
-    title,
-    kind: input.kind,
-    edition: trimToNull(input.edition) ?? null,
-    note: trimToNull(input.note) ?? null,
+    title: title.trim(),
+    kind: candidate.kind,
+    edition: trimToNull(candidate.edition) ?? null,
+    note: trimToNull(candidate.note) ?? null,
     active: true
   });
 }
@@ -64,22 +94,41 @@ export function updateMaterial(
   patch: MaterialPatchInput,
   now = Date.now()
 ): Material {
+  if (patch === null || typeof patch !== 'object') {
+    throw new Error('INVALID_MATERIAL:title_required');
+  }
+  const candidate = patch as unknown as Record<string, unknown>;
+
   // 只复制允许修改的字段，profileId / subjectId 等归属信息不会被转发。
   const sanitized: MaterialPatch = {};
 
-  if (patch.title !== undefined) {
-    const title = patch.title.trim();
-    if (!title) throw new Error('INVALID_MATERIAL:title_required');
-    sanitized.title = title;
+  if (candidate.title !== undefined) {
+    if (
+      typeof candidate.title !== 'string' ||
+      candidate.title.trim().length === 0
+    ) {
+      throw new Error('INVALID_MATERIAL:title_required');
+    }
+    sanitized.title = candidate.title.trim();
   }
-  if (patch.kind !== undefined) sanitized.kind = patch.kind;
-  if (patch.edition !== undefined) {
-    sanitized.edition = trimToNull(patch.edition) ?? null;
+  if (candidate.kind !== undefined) {
+    if (!isMaterialKind(candidate.kind)) {
+      throw new Error('INVALID_MATERIAL:kind_invalid');
+    }
+    sanitized.kind = candidate.kind;
   }
-  if (patch.note !== undefined) {
-    sanitized.note = trimToNull(patch.note) ?? null;
+  if (candidate.active !== undefined) {
+    if (typeof candidate.active !== 'boolean') {
+      throw new Error('INVALID_MATERIAL:active_invalid');
+    }
+    sanitized.active = candidate.active;
   }
-  if (patch.active !== undefined) sanitized.active = patch.active;
+  if (candidate.edition !== undefined) {
+    sanitized.edition = trimToNull(candidate.edition) ?? null;
+  }
+  if (candidate.note !== undefined) {
+    sanitized.note = trimToNull(candidate.note) ?? null;
+  }
 
   return updateMaterialRepo(db, profileId, id, sanitized, now);
 }

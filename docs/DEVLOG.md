@@ -734,22 +734,23 @@ P0 在 `src/shared/privacy.ts` 落地访问矩阵并在 `tests/privacy.test.ts` 
 ### 做了什么
 - `src/shared/types.ts`：新增 `MaterialInput`（`subjectCode` 限定为 `math | english | politics | 825`，`title`、`kind`，可选 `edition` / `note`）、`MaterialPatchInput`（只含 `title`、`kind`、`edition`、`note`、`active`）与 `MaterialListOptions`（`subjectId`、`includeInactive`）。
 - 新建 `src/main/services/materialService.ts`：
-  - `listMaterials(db, profileId, opts?)`：直接委托 `materialRepo`，返回扁平数组，不做分组；默认排除停用与软删除资料。
-  - `createMaterial(db, profileId, input, now?)`：`title` 与可选文本字段先 `trim`，空标题抛 `INVALID_MATERIAL:title_required`；按 `profile_id + code`（且未软删除）解析科目，找不到抛 `SUBJECT_NOT_FOUND`；随后交给 `insertMaterial`（跨档案科目校验仍由仓库层负责，未重复实现）。
-  - `updateMaterial(db, profileId, id, patch, now?)`：只复制允许修改的字段到仓库补丁，`profileId` / `subjectId` 等多余字段在运行时被丢弃；标题仍为空则抛 `INVALID_MATERIAL:title_required`；归属校验与软删除资料由仓库层抛 `MATERIAL_NOT_FOUND`。
+  - `listMaterials(db, profileId, opts?)`：直接委托 `materialRepo`，返回扁平数组，不做分组；默认排除停用与软删除资料；非对象 options 按“无选项”处理。
+  - `createMaterial(db, profileId, input)`：先校验 payload 形状（非对象 / 非字符串标题一律抛 `INVALID_MATERIAL:title_required`），`title` 与可选文本字段再 `trim`；`kind` 在进入 SQLite 前按白名单校验，非法值抛 `INVALID_MATERIAL:kind_invalid`；按 `profile_id + code`（且未软删除）解析科目，找不到或 code 非字符串抛 `SUBJECT_NOT_FOUND`；随后交给 `insertMaterial`（跨档案科目校验仍由仓库层负责，未重复实现）。
+  - `updateMaterial(db, profileId, id, patch, now?)`：只复制允许修改的字段到仓库补丁，`profileId` / `subjectId` 等多余字段在运行时被丢弃；空 / 非字符串标题抛 `INVALID_MATERIAL:title_required`，非法 `kind` 抛 `INVALID_MATERIAL:kind_invalid`，非布尔 `active` 抛 `INVALID_MATERIAL:active_invalid`；归属校验与软删除资料由仓库层抛 `MATERIAL_NOT_FOUND`。
 - 接通三处 IPC：`src/shared/ipc.ts` 增加 `material:list` / `material:create` / `material:update` 常量与 `AppApi.listMaterials` / `createMaterial` / `updateMaterial`；`src/preload/index.ts` 转发；`src/main/ipc.ts` 增加 handler，三个方法都通过 `requireProfile()` 取当前档案。
-- 测试：新增 `tests/materialService.test.ts`（创建时按 code 解析科目与 trim、空标题、未知/跨档案科目、扁平列表、按科目过滤、停用与软删除默认隐藏、更新白名单字段与归属不可变、跨档案更新不可达）；扩展 `tests/ipc.test.ts`，在引导流程后走一遍资料创建/列表/更新，并锁定三个通道名。
+- 测试：新增 `tests/materialService.test.ts`（创建时按 code 解析科目与 trim、空标题、非法 kind、畸形 payload、未知/跨档案科目、扁平列表、按科目过滤、停用与软删除默认隐藏、非对象 options、更新白名单字段与归属不可变、非法 kind/active、跨档案更新不可达）；扩展 `tests/ipc.test.ts`，在引导流程后走一遍资料创建/列表/更新，并锁定三个通道名。
 
 ### 验证
-- `npx vitest run tests/materialService.test.ts tests/ipc.test.ts`：12 passed（2 files）
-- `npm test`：86 passed（16 files），无回归（Task 1 基线 73 passed / 15 files）
+- `npx vitest run tests/materialService.test.ts tests/ipc.test.ts`：17 passed（2 files）
+- `npm test`：91 passed（16 files），无回归（Task 1 基线 76 passed / 15 files）
 - `npm run typecheck`：通过，无错误
 
 ### 决策 / 变化
 - 服务函数保持“db、profileId 在前”的既有风格，而不是简报里省略上下文的 `listMaterials()` 形态；IPC 层的 `requireProfile()` 负责提供 profileId。
 - `listMaterials` 透传可选的 `subjectId` / `includeInactive`：列表仍是扁平数组，仅把仓库已有的过滤能力暴露给设置页；分组仍留给 UI。
 - `updateMaterial` 采用“只复制白名单字段”而非对多余字段抛错：满足“永不修改 profileId / subjectId”，也与仓库补丁类型保持一致。
-- `createMaterial` 保留简报中的 `now` 参数以对齐服务签名，但 `insertMaterial` 当前自行取 `Date.now()`，故该参数暂未参与写入；未改动 Task 1 的仓库层签名。
+- `createMaterial` 按评审意见移除未使用的 `now` 参数（`insertMaterial` 自行取 `Date.now()`）；`updateMaterial` 仍保留 `now` 以便注入时间。未改动 Task 1 的仓库层写入签名。
+- `MaterialListOptions` 只在 `src/shared/types.ts` 声明，`materialRepo` 改为从 shared 导入，消除重复定义。
 - 未新增依赖；未读取或导入 `dailyLogRepo`。
 
 ### 下次从这里开始

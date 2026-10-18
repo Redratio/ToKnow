@@ -87,7 +87,7 @@ export function createHandlers(ctx: HandlerContext) {
     listMaterials: (opts?: MaterialListOptions): Material[] =>
       listMaterialService(ctx.db, requireProfile().id, opts),
     createMaterial: (input: MaterialInput): Material =>
-      createMaterialService(ctx.db, requireProfile().id, input, Date.now()),
+      createMaterialService(ctx.db, requireProfile().id, input),
     updateMaterial: (id: string, patch: MaterialPatchInput): Material =>
       updateMaterialService(ctx.db, requireProfile().id, id, patch, Date.now())
   };

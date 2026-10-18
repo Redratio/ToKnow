@@ -1,11 +1,10 @@
 import type Database from 'better-sqlite3';
-import type { Material, MaterialKind } from '../../shared/types';
+import type {
+  Material,
+  MaterialKind,
+  MaterialListOptions
+} from '../../shared/types';
 import { mapMaterial, type MaterialRow } from '../db/rows';
-
-export interface MaterialListOptions {
-  subjectId?: string;
-  includeInactive?: boolean;
-}
 
 export interface MaterialPatch {
   title?: string;
