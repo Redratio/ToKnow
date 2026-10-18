@@ -1,7 +1,10 @@
 import type Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
-import { buildContext } from '../src/main/ai/aiContext';
-import { getStudyDate } from '../src/shared/date';
+import {
+  buildContext,
+  normalizeLocator
+} from '../src/main/ai/aiContext';
+import { getStudyDate, isCalendarDate } from '../src/shared/date';
 import type { Material, Task } from '../src/shared/types';
 import { upsertDailyLog } from '../src/main/repositories/dailyLogRepo';
 import { insertMaterial } from '../src/main/repositories/materialRepo';
@@ -140,8 +143,25 @@ describe('AI context whitelist', () => {
       plannedMin: 45,
       actualMin: 40
     });
+    expect(context.recentTaskTitles).toEqual(['极限练习']);
 
     db.close();
+  });
+
+  it('accepts only real calendar dates in locators and shared helpers', () => {
+    expect(isCalendarDate('2026-02-28')).toBe(true);
+    expect(isCalendarDate('2026-02-30')).toBe(false);
+    expect(isCalendarDate('2026-13-40')).toBe(false);
+    expect(isCalendarDate('2026-1-5')).toBe(false);
+    expect(isCalendarDate('')).toBe(false);
+    expect(isCalendarDate(20260228)).toBe(false);
+
+    expect(normalizeLocator({ date: '2026-02-28' })).toEqual({
+      date: '2026-02-28'
+    });
+    expect(normalizeLocator({ date: '2026-13-40' })).toEqual({});
+    expect(normalizeLocator({ date: '2026-02-30' })).toEqual({});
+    expect(normalizeLocator({ taskId: 42 as unknown as string })).toEqual({});
   });
 
   it("never mixes another profile's materials, nodes, or tasks", () => {

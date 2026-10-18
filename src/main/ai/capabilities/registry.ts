@@ -79,6 +79,14 @@ export function register<I, O>(capability: Capability<I, O>): void {
   if (typeof fields.fallback !== 'function') {
     throw new Error('INVALID_CAPABILITY:fallback');
   }
+  // requiresProfile 缺省为 true；只有明确声明 false 时才允许无档案调用，
+  // 此时必须提供独立的上下文构造函数。
+  if (
+    fields.requiresProfile === false &&
+    typeof fields.buildStandaloneContext !== 'function'
+  ) {
+    throw new Error('INVALID_CAPABILITY:buildStandaloneContext');
+  }
 
   const id = fields.id;
   if (CAPABILITIES.has(id)) {

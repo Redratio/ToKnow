@@ -3,19 +3,24 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type {
   AiConfig,
-  AiLocator,
   AiRunRequest,
   AiRunResult,
   AiSettingsSaveInput,
   AiSettingsView,
   AiTestResult
 } from '../../shared/types';
+import { getProfileById } from '../repositories/profileRepo';
 import {
   deleteSetting,
   getSetting,
   setSetting
 } from '../repositories/settingRepo';
-import { buildContext, type AiContext } from './aiContext';
+import {
+  buildContext,
+  EMPTY_CONTEXT,
+  normalizeLocator,
+  type AiContext
+} from './aiContext';
 import { getCapability } from './capabilities/registry';
 import type { Capability } from './capabilities/types';
 import {
@@ -307,24 +312,6 @@ export async function testAiConnection(
   }
 }
 
-const LOCATOR_MAX_LENGTH = 200;
-
-function normalizeRunLocator(value: unknown): AiLocator {
-  if (typeof value !== 'object' || value === null) return {};
-  const raw = value as Record<string, unknown>;
-  const pick = (candidate: unknown): string | undefined =>
-    typeof candidate === 'string' &&
-    candidate.length > 0 &&
-    candidate.length <= LOCATOR_MAX_LENGTH
-      ? candidate
-      : undefined;
-  const date =
-    typeof raw.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.date)
-      ? raw.date
-      : undefined;
-  return { taskId: pick(raw.taskId), nodeId: pick(raw.nodeId), date };
-}
-
 /**
  * Concretize 的后处理：模型给出的 materialId 必须存在于本次上下文材料列表，
  * 否则置 null（保留 suggestedMaterial）。绝不隐式创建材料。
@@ -350,7 +337,10 @@ function finalizeOutput<O>(
   } as unknown as O;
 }
 
-/** 只记录能力、模型、耗时、结果与错误码；永不写入请求/响应正文。 */
+/**
+ * 只记录能力、模型、耗时、结果与错误码；永不写入请求/响应正文。
+ * best-effort：日志写入失败（如表被锁、磁盘问题）绝不影响调用方结果。
+ */
 function writeAiCallLog(
   db: Database.Database,
   capability: string,
@@ -359,32 +349,39 @@ function writeAiCallLog(
   ok: boolean,
   errorCode: string | null
 ): void {
-  db.prepare(
-    `INSERT INTO ai_call_log
-      (id, capability, model, duration_ms, ok, error_code, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    randomUUID(),
-    capability,
-    model,
-    Math.max(0, Math.round(durationMs)),
-    ok ? 1 : 0,
-    errorCode,
-    Date.now()
-  );
+  try {
+    db.prepare(
+      `INSERT INTO ai_call_log
+        (id, capability, model, duration_ms, ok, error_code, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      randomUUID(),
+      capability,
+      model,
+      Math.max(0, Math.round(durationMs)),
+      ok ? 1 : 0,
+      errorCode,
+      Date.now()
+    );
+  } catch {
+    // 日志不是业务数据，失败时静默吞掉。
+  }
 }
 
 /**
  * 唯一 AI 调用入口。渲染层只传 `{ capability, input, locator }`；主进程用
  * `profileId + locator` 重建上下文，绝不信任渲染层传入的上下文。
  *
- * 对 AI 失败（禁用、无 Key、网络、非法 JSON、schema 不匹配）永不抛错，
- * 一律返回 `ok: true` 的规则回退结果。只有未知能力与输入 schema 违规会抛错。
+ * 抛错契约：本函数只会因调用方缺陷抛错——
+ * 1. `UNKNOWN_CAPABILITY`：能力未注册；
+ * 2. `INVALID_CAPABILITY_INPUT:<id>`：输入未通过能力 schema。
+ * 其余情况（无档案、禁用、无 Key、网络、超时、非法 JSON、schema 不匹配、
+ * 配置/日志/回退自身异常）一律 resolve 为 `ok: true` 的回退结果，绝不 reject。
  */
 export async function run<O = unknown>(
   db: Database.Database,
   secrets: SecretStore,
-  profileId: string,
+  profileId: string | null,
   request: AiRunRequest,
   fetchImpl?: FetchLike,
   retryDelayMs = 100
@@ -406,10 +403,10 @@ export async function run<O = unknown>(
   }
   const input = parsedInput.data;
 
-  const locator = normalizeRunLocator(rawRequest.locator);
-  const context = buildContext(db, profileId, locator);
-
-  const fallback = (errorCode: string): AiRunResult<O> => ({
+  const fallbackFor = (
+    context: AiContext,
+    errorCode: string
+  ): AiRunResult<O> => ({
     ok: true,
     output: finalizeOutput(
       capability.id,
@@ -420,8 +417,30 @@ export async function run<O = unknown>(
     errorCode
   });
 
-  const cfg = getAiConfig(db);
-  const apiKey = getAiApiKey(db, secrets);
+  // 上下文来源：
+  // - `requiresProfile === false`（如引导期 onboard.interview）只用已校验输入；
+  // - 其余能力必须能按 profileId 找到档案，否则不建上下文、不联网，直接回退。
+  let context: AiContext;
+  if (capability.requiresProfile === false) {
+    context = capability.buildStandaloneContext!(input);
+  } else if (!profileId || !getProfileById(db, profileId)) {
+    return fallbackFor(EMPTY_CONTEXT, 'PROFILE_NOT_FOUND');
+  } else {
+    context = buildContext(db, profileId, normalizeLocator(rawRequest.locator));
+  }
+
+  const fallback = (errorCode: string): AiRunResult<O> =>
+    fallbackFor(context, errorCode);
+
+  // 配置/密钥读取异常不应把调用方拖进 reject。
+  let cfg: AiConfig;
+  let apiKey: string | null;
+  try {
+    cfg = getAiConfig(db);
+    apiKey = getAiApiKey(db, secrets);
+  } catch {
+    return fallback('AI_UNKNOWN');
+  }
   if (!cfg.enabled || !apiKey) {
     // 禁用 / 无 Key 的短路路径不发起请求，也不写 ai_call_log。
     return fallback('AI_DISABLED');

@@ -11,13 +11,17 @@ import {
 import {
   ConcretizeOut,
   DebriefOut,
+  OnboardInterviewOut,
   QuickCaptureOut,
-  type ConcretizeOutput
+  type ConcretizeOutput,
+  type OnboardInterviewOutput
 } from '../src/main/ai/capabilities/schemas';
 import type { Capability } from '../src/main/ai/capabilities/types';
 import type { FetchLike } from '../src/main/ai/modelAdapter';
+import type { AiLocator } from '../src/shared/types';
 import { getStudyDate } from '../src/shared/date';
 import { insertMaterial } from '../src/main/repositories/materialRepo';
+import { insertProfile } from '../src/main/repositories/profileRepo';
 import { insertTask } from '../src/main/repositories/taskRepo';
 import {
   insertTestNode,
@@ -47,6 +51,47 @@ function fakeFetch(content: unknown) {
     })
   }));
 }
+
+/** 记录发给 fetch 的请求体，便于检查提示词内容。 */
+function recordingFetch(content: unknown) {
+  const bodies: string[] = [];
+  const fetchImpl = vi.fn(async (_url: string, init: { body: string }) => {
+    bodies.push(init.body);
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        model: 'test-model',
+        choices: [
+          {
+            message: {
+              content:
+                typeof content === 'string' ? content : JSON.stringify(content)
+            }
+          }
+        ]
+      })
+    };
+  });
+  return { fetch: handlerOf(fetchImpl), bodies };
+}
+
+function requestMessages(body: string): { role: string; content: string }[] {
+  return (
+    JSON.parse(body) as {
+      messages: { role: string; content: string }[];
+    }
+  ).messages;
+}
+
+const ONBOARD_INPUT = {
+  answers: ['有实验课', '数学最没底', '去年学过'],
+  intensity: 'standard' as const,
+  capacityMin: 480,
+  materials: [
+    { title: '《数学 1000 题》', kind: 'question_bank' as const, subjectCode: 'math' as const }
+  ]
+};
 
 function makeFixture() {
   const db = makeTestDb();
@@ -109,7 +154,7 @@ function callLogRows(db: Database.Database) {
 }
 
 const VALID_INPUTS: Record<string, unknown> = {
-  'onboard.interview': { answers: ['有实验课', '数学最没底', '去年学过'] },
+  'onboard.interview': ONBOARD_INPUT,
   'task.concretize': {},
   'task.debrief': { reflection: '概念不清，定义没记住' },
   'node.ask': { question: '极限的定义是什么？' },
@@ -158,6 +203,26 @@ describe('capability registry', () => {
 
     expect(() => register(incomplete)).toThrow('INVALID_CAPABILITY:fallback');
     expect(() => getCapability('test.incomplete')).toThrow(
+      'UNKNOWN_CAPABILITY'
+    );
+  });
+
+  it('requires buildStandaloneContext when requiresProfile is false', () => {
+    const malformed = {
+      id: 'test.standalone',
+      input: z.object({}),
+      output: z.object({}),
+      systemPrompt: '只输出 json',
+      buildUserMessage: () => '只输出 json',
+      fallback: () => ({}),
+      requiresProfile: false
+      // buildStandaloneContext 缺失
+    } as unknown as Capability<unknown, unknown>;
+
+    expect(() => register(malformed)).toThrow(
+      'INVALID_CAPABILITY:buildStandaloneContext'
+    );
+    expect(() => getCapability('test.standalone')).toThrow(
       'UNKNOWN_CAPABILITY'
     );
   });
@@ -464,6 +529,389 @@ describe('aiService.run fallback and orchestration', () => {
     expect(JSON.stringify(rows)).not.toContain('SECRET_RESPONSE_BODY');
     expect(JSON.stringify(rows)).not.toContain('SECRET_TASK_NOTE');
 
+    db.close();
+  });
+
+  it('resolves PROFILE_NOT_FOUND for a deleted profile instead of rejecting', async () => {
+    const { db } = makeFixture();
+    const secrets = makeTestSecrets();
+    enableAi(db, secrets);
+    const fetchImpl = vi.fn();
+
+    const result = await run(
+      db,
+      secrets,
+      // 不存在 / 已删除的档案 id。
+      'profile-deleted',
+      { capability: 'task.concretize', input: {}, locator: {} },
+      handlerOf(fetchImpl),
+      0
+    );
+
+    expect(result).toMatchObject({
+      ok: true,
+      source: 'fallback',
+      errorCode: 'PROFILE_NOT_FOUND'
+    });
+    expect(ConcretizeOut.safeParse(result.output).success).toBe(true);
+    // 不建上下文、不联网、不写日志。
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(callLogRows(db)).toHaveLength(0);
+
+    db.close();
+  });
+
+  it('maps a thrown network error to AI_NETWORK without rejecting', async () => {
+    const { db, profileId } = makeFixture();
+    const secrets = makeTestSecrets();
+    enableAi(db, secrets);
+    const fetchImpl = vi.fn(async () => {
+      throw new Error('boom');
+    });
+
+    const result = await run(
+      db,
+      secrets,
+      profileId,
+      {
+        capability: 'log.quickCapture',
+        input: { text: '明天复习数学' },
+        locator: {}
+      },
+      handlerOf(fetchImpl),
+      0
+    );
+
+    expect(result.source).toBe('fallback');
+    expect(result.errorCode).toBe('AI_NETWORK');
+    expect(QuickCaptureOut.safeParse(result.output).success).toBe(true);
+
+    db.close();
+  });
+
+  it('maps an AbortError rejection to AI_TIMEOUT', async () => {
+    const { db, profileId } = makeFixture();
+    const secrets = makeTestSecrets();
+    enableAi(db, secrets);
+    const fetchImpl = vi.fn(async () => {
+      throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+    });
+
+    const result = await run(
+      db,
+      secrets,
+      profileId,
+      {
+        capability: 'log.quickCapture',
+        input: { text: '明天复习数学' },
+        locator: {}
+      },
+      handlerOf(fetchImpl),
+      0
+    );
+
+    expect(result.source).toBe('fallback');
+    expect(result.errorCode).toBe('AI_TIMEOUT');
+    expect(callLogRows(db)[0]).toMatchObject({
+      ok: 0,
+      error_code: 'AI_TIMEOUT'
+    });
+
+    db.close();
+  });
+
+  it('never writes user input into ai_call_log', async () => {
+    const { db, profileId, taskId } = makeFixture();
+    const secrets = makeTestSecrets();
+    enableAi(db, secrets);
+
+    const reflection = 'SECRET_INPUT_SENTINEL：概念不清';
+    await run(
+      db,
+      secrets,
+      profileId,
+      {
+        capability: 'task.debrief',
+        input: { reflection },
+        locator: { taskId }
+      },
+      handlerOf(fakeFetch({ blockerType: 'concept', nextAction: '复述定义' })),
+      0
+    );
+
+    const rows = db.prepare('SELECT * FROM ai_call_log').all();
+    expect(rows).toHaveLength(1);
+    expect(JSON.stringify(rows)).not.toContain('SECRET_INPUT_SENTINEL');
+
+    db.close();
+  });
+
+  it('drops extra renderer input and locator fields before calling the model', async () => {
+    const { db, profileId, nodeId } = makeFixture();
+    const secrets = makeTestSecrets();
+    enableAi(db, secrets);
+    const recorded = recordingFetch({
+      title: '极限专项',
+      materialId: 'mat-1',
+      materialRef: '第 1 章',
+      plannedMin: 45,
+      steps: [{ text: '完成 1–10 题', plannedMin: 30 }],
+      doneCriteria: '能复述极限定义',
+      rationale: 'ok',
+      suggestedMaterial: null
+    });
+
+    const result = await run(
+      db,
+      secrets,
+      profileId,
+      {
+        capability: 'task.concretize',
+        input: { hint: 'x', evil: 'SECRET_EXTRA' },
+        locator: { nodeId, evil: 'SECRET_EXTRA' } as unknown as AiLocator
+      },
+      recorded.fetch,
+      0
+    );
+
+    expect(result.source).toBe('ai');
+    expect(recorded.bodies).toHaveLength(1);
+    const messages = requestMessages(recorded.bodies[0]);
+    const payload = messages.map((message) => message.content).join('\n');
+    expect(payload).not.toContain('SECRET_EXTRA');
+    expect(payload).toContain('"hint":"x"');
+    expect(payload).toContain(nodeId);
+
+    db.close();
+  });
+
+  it('rejects a cross-profile materialId even when that profile exists', async () => {
+    const { db, profileId, nodeId } = makeFixture();
+    const secrets = makeTestSecrets();
+    enableAi(db, secrets);
+
+    insertProfile(db, {
+      id: 'profile-b',
+      name: '另一个档案',
+      examDate: '2027-12-19',
+      dailyCapacityMin: 300,
+      timezone: 'Asia/Shanghai',
+      active: false,
+      intensity: 'standard',
+      weeklyTargetDays: 5,
+      capacitySource: 'user',
+      capacityConfidence: 0.5
+    });
+    insertTestNode(db, 'profile-b', '825');
+    insertMaterial(db, {
+      id: 'mat-b',
+      profileId: 'profile-b',
+      subjectId: 'subject-825',
+      title: 'B 档案的资料',
+      kind: 'book',
+      edition: null,
+      note: null,
+      active: true
+    });
+
+    const fetchImpl = fakeFetch({
+      title: '极限专项',
+      materialId: 'mat-b',
+      materialRef: '第 1 章',
+      plannedMin: 45,
+      steps: [{ text: '完成 1–10 题', plannedMin: 30 }],
+      doneCriteria: '能复述极限定义',
+      rationale: '来自别的档案',
+      suggestedMaterial: null
+    });
+
+    const result = await run(
+      db,
+      secrets,
+      profileId,
+      { capability: 'task.concretize', input: {}, locator: { nodeId } },
+      handlerOf(fetchImpl),
+      0
+    );
+
+    expect(result.source).toBe('ai');
+    expect((result.output as ConcretizeOutput).materialId).toBeNull();
+    expect(ConcretizeOut.safeParse(result.output).success).toBe(true);
+
+    db.close();
+  });
+
+  it('rejects out-of-range quick capture output and falls back', async () => {
+    const { db, profileId } = makeFixture();
+    const secrets = makeTestSecrets();
+    enableAi(db, secrets);
+    const fetchImpl = fakeFetch({
+      kind: 'task',
+      title: '',
+      plannedMin: -30,
+      date: '2026-13-40'
+    });
+
+    const result = await run(
+      db,
+      secrets,
+      profileId,
+      {
+        capability: 'log.quickCapture',
+        input: { text: '明天复习数学' },
+        locator: {}
+      },
+      handlerOf(fetchImpl),
+      0
+    );
+
+    expect(result.source).toBe('fallback');
+    expect(result.errorCode).toBe('AI_SCHEMA_MISMATCH');
+    expect(QuickCaptureOut.safeParse(result.output).success).toBe(true);
+
+    db.close();
+  });
+
+  it('rejects an invalid calendar date in quick capture input before fetch', async () => {
+    const { db, profileId } = makeFixture();
+    const secrets = makeTestSecrets();
+    enableAi(db, secrets);
+    const fetchImpl = vi.fn();
+
+    await expect(
+      run(
+        db,
+        secrets,
+        profileId,
+        {
+          capability: 'log.quickCapture',
+          input: { text: '明天复习数学', date: '2026-13-40' },
+          locator: {}
+        },
+        handlerOf(fetchImpl),
+        0
+      )
+    ).rejects.toThrow('INVALID_CAPABILITY_INPUT:log.quickCapture');
+
+    expect(fetchImpl).not.toHaveBeenCalled();
+    db.close();
+  });
+
+  it('runs onboard.interview with no profile and a disabled AI', async () => {
+    const db = makeTestDb();
+    const secrets = makeTestSecrets();
+
+    const result = await run(db, secrets, null, {
+      capability: 'onboard.interview',
+      input: {
+        answers: ['有实验课', '数学最没底', '去年学过'],
+        intensity: 'floor',
+        capacityMin: 180,
+        materials: [
+          { title: '1000 题', kind: 'question_bank', subjectCode: 'math' }
+        ]
+      }
+    });
+
+    expect(result.source).toBe('fallback');
+    expect(result.errorCode).toBe('AI_DISABLED');
+    const output = result.output as OnboardInterviewOutput;
+    expect(output.rationale).toContain('保底');
+    expect(output.rationale).toContain('180');
+    expect(OnboardInterviewOut.safeParse(output).success).toBe(true);
+
+    db.close();
+  });
+
+  it('sends only standalone onboarding context to the model', async () => {
+    const db = makeTestDb();
+    const secrets = makeTestSecrets();
+    enableAi(db, secrets);
+
+    const answers = ['有实验课', '数学最没底', '去年学过'] as [
+      string,
+      string,
+      string
+    ];
+    const recorded = recordingFetch({
+      capacityAdjustMin: 0,
+      riskSubjects: ['math'],
+      traits: [{ key: 'rhythm', text: '先跑一周', confidence: 0.5 }],
+      rationale: '按回答草案'
+    });
+
+    const result = await run(
+      db,
+      secrets,
+      // 即使尚无活动档案，standalone 能力也能调用。
+      null,
+      {
+        capability: 'onboard.interview',
+        input: {
+          answers,
+          intensity: 'floor',
+          capacityMin: 180,
+          materials: [
+            { title: '1000 题', kind: 'question_bank', subjectCode: 'math' }
+          ]
+        },
+        locator: {}
+      },
+      recorded.fetch,
+      0
+    );
+
+    expect(result.source).toBe('ai');
+    const text = requestMessages(recorded.bodies[0])
+      .map((message) => message.content)
+      .join('\n');
+    for (const answer of answers) expect(text).toContain(answer);
+    expect(text).toContain('1000 题');
+    expect(text).toContain('"intensity":"floor"');
+    expect(text).toContain('"capacityMin":180');
+    // standalone 上下文不含任何数据库档案字段。
+    expect(text).not.toContain('测试用户');
+    expect(text).not.toContain('Asia/Shanghai');
+    expect(text).not.toContain('2026-12-19');
+
+    db.close();
+  });
+
+  it('returns AI_UNKNOWN when reading AI config throws', async () => {
+    const db = makeTestDb();
+    const secrets = makeTestSecrets();
+    // 关闭数据库后读取设置会抛错；standalone 能力不依赖档案，仍应回退。
+    db.close();
+
+    const result = await run(db, secrets, null, {
+      capability: 'onboard.interview',
+      input: ONBOARD_INPUT
+    });
+
+    expect(result.source).toBe('fallback');
+    expect(result.errorCode).toBe('AI_UNKNOWN');
+  });
+
+  it('swallows ai_call_log write failures', async () => {
+    const { db, profileId } = makeFixture();
+    const secrets = makeTestSecrets();
+    enableAi(db, secrets);
+    db.exec('DROP TABLE ai_call_log');
+
+    const result = await run(
+      db,
+      secrets,
+      profileId,
+      {
+        capability: 'log.quickCapture',
+        input: { text: '明天复习数学' },
+        locator: {}
+      },
+      handlerOf(fakeFetch({ kind: 'note', title: '复习数学' })),
+      0
+    );
+
+    expect(result.source).toBe('ai');
     db.close();
   });
 });

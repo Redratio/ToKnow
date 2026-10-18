@@ -108,8 +108,14 @@ export function createHandlers(ctx: HandlerContext) {
       saveAiSettings(ctx.db, ctx.secrets, input),
     testAiConnection: (): Promise<AiTestResult> =>
       testAiConnection(ctx.db, ctx.secrets),
+    // AI 路径不要求已有档案：引导期 onboard.interview 必须可用。
     runAi: (request: AiRunRequest): Promise<AiRunResult<unknown>> =>
-      runAiService(ctx.db, ctx.secrets, requireProfile().id, request)
+      runAiService(
+        ctx.db,
+        ctx.secrets,
+        getActiveProfile(ctx.db)?.id ?? null,
+        request
+      )
   };
 }
 

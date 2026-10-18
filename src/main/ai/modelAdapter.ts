@@ -149,7 +149,12 @@ async function requestOnce(
       throw error;
     }
     // Never surface the underlying error: it may contain request details.
-    throw new Error(controller.signal.aborted ? 'AI_TIMEOUT' : 'AI_NETWORK');
+    // 同时识别环境抛出的 AbortError（即使 signal 尚未标记 aborted），
+    // 统一映射为超时；其余网络错误一律映射为 AI_NETWORK。
+    const aborted =
+      controller.signal.aborted ||
+      (error instanceof Error && error.name === 'AbortError');
+    throw new Error(aborted ? 'AI_TIMEOUT' : 'AI_NETWORK');
   } finally {
     clearTimeout(timer);
   }

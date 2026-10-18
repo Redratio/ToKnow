@@ -1,5 +1,9 @@
 import type Database from 'better-sqlite3';
-import { daysBetween, getStudyDate } from '../../shared/date';
+import {
+  daysBetween,
+  getStudyDate,
+  isCalendarDate
+} from '../../shared/date';
 import type {
   AiLocator,
   Intensity,
@@ -27,7 +31,7 @@ import {
  * | task.concretize     | 节点标题与权重、材料库、容量、近 7 天完成聚合     | 日记原文、任务备注原文       |
  * | task.debrief        | 本次任务标题、步骤、实际用时、用户本次复盘输入    | 历史日记原文、其他任务备注   |
  * | node.ask            | 节点、掌握度、证据摘要                            | 日记原文、其他科目未选节点   |
- * | log.quickCapture    | 用户当次输入、当周任务标题                        | 日记原文                     |
+ * | log.quickCapture    | 用户当次输入、近 7 天任务标题                     | 日记原文                     |
  *
  * 这是代码边界：本模块是唯一构建 AI 上下文的入口，绝不 import
  * `dailyLogRepo`，也绝不把仓库行对象整体塞进上下文。所有字段都手工挑选。
@@ -84,23 +88,29 @@ export interface AiContext {
   task?: TaskView;
   recentCompletion?: { days: number; plannedMin: number; actualMin: number };
   /**
-   * `log.quickCapture` 的白名单字段：只保留标题，用于把一句话归到既有任务。
-   * 不包含备注、日记或任何原文。
+   * 近 7 天（含待办）任务标题。`log.quickCapture` 的白名单字段：
+   * 只保留标题，用于把一句话归到既有任务。不包含备注、日记或任何原文。
    */
-  weekTaskTitles?: string[];
+  recentTaskTitles?: string[];
 }
+
+/**
+ * 无档案时的空上下文。仅用于 `requiresProfile !== false` 的能力在
+ * 引导期（profile 尚未创建）返回规则回退，绝不触发数据库读取或联网。
+ */
+export const EMPTY_CONTEXT: AiContext = {
+  profile: {
+    examDate: '',
+    daysLeft: 0,
+    intensity: 'standard',
+    capacityMin: 0
+  },
+  materials: [],
+  recentCompletion: { days: 0, plannedMin: 0, actualMin: 0 },
+  recentTaskTitles: []
+};
 
 const MAX_LOCATOR_LENGTH = 200;
-const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-
-function isCalendarDate(value: unknown): value is string {
-  if (typeof value !== 'string' || !DATE_PATTERN.test(value)) return false;
-  const parsed = new Date(`${value}T00:00:00Z`);
-  return (
-    !Number.isNaN(parsed.getTime()) &&
-    parsed.toISOString().slice(0, 10) === value
-  );
-}
 
 function pickLocatorString(value: unknown): string | undefined {
   return typeof value === 'string' &&
@@ -252,7 +262,7 @@ export function buildContext(
       plannedMin: recent.plannedMin,
       actualMin: recent.actualMin
     },
-    weekTaskTitles: recent.titles
+    recentTaskTitles: recent.titles
   };
 
   const node = pickNode(db, profileId, safe.nodeId);

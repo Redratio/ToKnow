@@ -1,7 +1,10 @@
 import { z } from 'zod';
+import { isCalendarDate } from '../../../shared/date';
 
 const SubjectCode = z.enum(['math', 'english', 'politics', '825']);
-const CalendarDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const CalendarDate = z
+  .string()
+  .refine(isCalendarDate, { message: 'invalid_calendar_date' });
 const MaterialKind = z.enum([
   'book',
   'question_bank',
@@ -20,7 +23,19 @@ export const OnboardInterviewIn = z.object({
     z.string().trim().min(1).max(500),
     z.string().trim().min(1).max(500),
     z.string().trim().min(1).max(500)
-  ])
+  ]),
+  /** 引导期尚无档案，档位/容量/材料由渲染层随当前步骤输入传入。 */
+  intensity: z.enum(['floor', 'standard', 'sprint', 'custom']),
+  capacityMin: z.number().int().min(60).max(900),
+  materials: z
+    .array(
+      z.object({
+        title: z.string().trim().min(1).max(60),
+        kind: MaterialKind,
+        subjectCode: SubjectCode
+      })
+    )
+    .max(40)
 });
 
 export const ConcretizeIn = z.object({
@@ -95,19 +110,19 @@ export const DebriefOut = z.object({
     'state',
     'none'
   ]),
-  nextAction: z.string().nullable()
+  nextAction: z.string().trim().max(120).nullable()
 });
 
 export const NodeAskOut = z.object({
-  answer: z.string(),
-  suggestedNext: z.string().nullable()
+  answer: z.string().trim().min(1).max(2000),
+  suggestedNext: z.string().trim().max(120).nullable()
 });
 
 export const QuickCaptureOut = z.object({
   kind: z.enum(['task', 'timeblock', 'note']),
-  title: z.string(),
+  title: z.string().trim().min(1).max(60),
   date: CalendarDate.optional(),
-  plannedMin: z.number().int().optional(),
+  plannedMin: z.number().int().min(5).max(600).optional(),
   subjectCode: SubjectCode.optional()
 });
 
