@@ -84,6 +84,35 @@ function requestMessages(body: string): { role: string; content: string }[] {
   ).messages;
 }
 
+/** 按顺序返回不同响应，并记录每次请求体。 */
+function sequenceFetch(contents: unknown[]) {
+  const bodies: string[] = [];
+  const fetchImpl = vi.fn(
+    async (_url: string, init: { body: string }) => {
+      bodies.push(init.body);
+      const content = contents.shift();
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          model: 'test-model',
+          choices: [
+            {
+              message: {
+                content:
+                  typeof content === 'string'
+                    ? content
+                    : JSON.stringify(content)
+              }
+            }
+          ]
+        })
+      };
+    }
+  );
+  return { fetch: handlerOf(fetchImpl), bodies, calls: fetchImpl };
+}
+
 const ONBOARD_INPUT = {
   answers: ['有实验课', '数学最没底', '去年学过'],
   intensity: 'standard' as const,
@@ -507,7 +536,8 @@ describe('aiService.run fallback and orchestration', () => {
     );
 
     const rows = callLogRows(db);
-    expect(rows).toHaveLength(3);
+    // node.ask 的 schema 不符会触发一次修复重试，因此共 4 行。
+    expect(rows).toHaveLength(4);
     expect(rows[0]).toMatchObject({
       capability: 'log.quickCapture',
       model: 'test-model',
@@ -521,6 +551,11 @@ describe('aiService.run fallback and orchestration', () => {
       error_code: 'AI_INVALID_JSON'
     });
     expect(rows[2]).toMatchObject({
+      capability: 'node.ask',
+      ok: 0,
+      error_code: 'AI_SCHEMA_MISMATCH'
+    });
+    expect(rows[3]).toMatchObject({
       capability: 'node.ask',
       ok: 0,
       error_code: 'AI_SCHEMA_MISMATCH'
@@ -913,6 +948,127 @@ describe('aiService.run fallback and orchestration', () => {
     );
 
     expect(result.source).toBe('ai');
+    db.close();
+  });
+});
+
+describe('aiService schema-mismatch repair retry', () => {
+  it('retries exactly once with a json repair message and logs both attempts', async () => {
+    const { db, profileId } = makeFixture();
+    const secrets = makeTestSecrets();
+    enableAi(db, secrets);
+    const sequence = sequenceFetch([
+      { kind: 'not-a-kind', title: '记录' },
+      { kind: 'note', title: '记录' }
+    ]);
+
+    const result = await run(
+      db,
+      secrets,
+      profileId,
+      {
+        capability: 'log.quickCapture',
+        input: { text: '记录' },
+        locator: {}
+      },
+      sequence.fetch,
+      0
+    );
+
+    expect(result.source).toBe('ai');
+    expect(result.errorCode).toBeUndefined();
+    expect(sequence.calls).toHaveBeenCalledTimes(2);
+
+    const rows = callLogRows(db);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      capability: 'log.quickCapture',
+      ok: 0,
+      error_code: 'AI_SCHEMA_MISMATCH'
+    });
+    expect(rows[1]).toMatchObject({
+      capability: 'log.quickCapture',
+      ok: 1,
+      error_code: null
+    });
+
+    const first = requestMessages(sequence.bodies[0]);
+    const second = requestMessages(sequence.bodies[1]);
+    expect(second).toHaveLength(first.length + 1);
+    expect(second.slice(0, first.length)).toEqual(first);
+    const repair = second[second.length - 1];
+    expect(repair.role).toBe('user');
+    expect(repair.content).toContain('json');
+    db.close();
+  });
+
+  it('falls back after two schema mismatches and reports the final code', async () => {
+    const { db, profileId } = makeFixture();
+    const secrets = makeTestSecrets();
+    enableAi(db, secrets);
+    const sequence = sequenceFetch([
+      { kind: 'not-a-kind', title: '第一次' },
+      { kind: 'still-not-a-kind', title: '第二次' }
+    ]);
+
+    const result = await run(
+      db,
+      secrets,
+      profileId,
+      {
+        capability: 'log.quickCapture',
+        input: { text: '记录' },
+        locator: {}
+      },
+      sequence.fetch,
+      0
+    );
+
+    expect(result.source).toBe('fallback');
+    expect(result.errorCode).toBe('AI_SCHEMA_MISMATCH');
+    expect(sequence.calls).toHaveBeenCalledTimes(2);
+
+    const rows = callLogRows(db);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      ok: 0,
+      error_code: 'AI_SCHEMA_MISMATCH'
+    });
+    expect(rows[1]).toMatchObject({
+      ok: 0,
+      error_code: 'AI_SCHEMA_MISMATCH'
+    });
+    db.close();
+  });
+
+  it('does not retry non-schema transport failures', async () => {
+    const { db, profileId } = makeFixture();
+    const secrets = makeTestSecrets();
+    enableAi(db, secrets);
+    const fetchImpl = vi.fn(async () => {
+      throw new Error('boom');
+    });
+
+    const result = await run(
+      db,
+      secrets,
+      profileId,
+      {
+        capability: 'log.quickCapture',
+        input: { text: '记录' },
+        locator: {}
+      },
+      handlerOf(fetchImpl),
+      0
+    );
+
+    expect(result.source).toBe('fallback');
+    expect(result.errorCode).toBe('AI_NETWORK');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+    const rows = callLogRows(db);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ ok: 0, error_code: 'AI_NETWORK' });
     db.close();
   });
 });

@@ -446,57 +446,72 @@ export async function run<O = unknown>(
     return fallback('AI_DISABLED');
   }
 
-  const startedAt = Date.now();
-  const meta: ChatJsonMeta = {};
-  let attempted = false;
-  let output: O;
+  const messages: ChatMessage[] = [
+    { role: 'system', content: capability.systemPrompt },
+    {
+      role: 'user',
+      content: capability.buildUserMessage(context, input)
+    }
+  ];
+  // 仅在结构不符时追加一次修复消息；消息中出现字面量 "json" 也是 JSON
+  // 模式的要求。其余失败（非法 JSON、网络、超时、HTTP）不做修复重试。
+  const repairMessages: ChatMessage[] = [
+    ...messages,
+    {
+      role: 'user',
+      content:
+        '上一次回复不符合约定的 JSON 结构。请只输出 json，字段与类型严格符合系统提示中的要求，不要任何解释。'
+    }
+  ];
 
-  try {
-    const messages: ChatMessage[] = [
-      { role: 'system', content: capability.systemPrompt },
-      {
-        role: 'user',
-        content: capability.buildUserMessage(context, input)
-      }
-    ];
-    attempted = true;
-    output = await chatJson<O>(
-      cfg,
-      apiKey,
-      messages,
-      capability.output,
-      fetchImpl,
-      retryDelayMs,
-      { meta }
-    );
-  } catch (error) {
-    const errorCode = bareErrorCode(error);
-    if (attempted) {
+  let finalErrorCode: string | null = null;
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const attemptStartedAt = Date.now();
+    const meta: ChatJsonMeta = {};
+
+    try {
+      // 每次真实尝试恰好一行日志，各自记录本次耗时；不记录正文。
+      const output = await chatJson<O>(
+        cfg,
+        apiKey,
+        attempt === 0 ? messages : repairMessages,
+        capability.output,
+        fetchImpl,
+        retryDelayMs,
+        { meta }
+      );
       writeAiCallLog(
         db,
         capability.id,
         meta.model ?? cfg.model,
-        Date.now() - startedAt,
+        Date.now() - attemptStartedAt,
+        true,
+        null
+      );
+      return {
+        ok: true,
+        output: finalizeOutput(capability.id, context, output),
+        source: 'ai'
+      };
+    } catch (error) {
+      const errorCode = bareErrorCode(error);
+      writeAiCallLog(
+        db,
+        capability.id,
+        meta.model ?? cfg.model,
+        Date.now() - attemptStartedAt,
         false,
         errorCode
       );
+      finalErrorCode = errorCode;
+      if (attempt === 0 && errorCode === 'AI_SCHEMA_MISMATCH') {
+        continue;
+      }
+      return fallback(errorCode);
     }
-    return fallback(errorCode);
   }
 
-  // 每次真实尝试恰好一行日志；不记录请求与响应正文。
-  writeAiCallLog(
-    db,
-    capability.id,
-    meta.model ?? cfg.model,
-    Date.now() - startedAt,
-    true,
-    null
-  );
-
-  return {
-    ok: true,
-    output: finalizeOutput(capability.id, context, output),
-    source: 'ai'
-  };
+  // 理论上不可达：第二次尝试必然成功返回或在上面的 catch 中回退。
+  return fallback(finalErrorCode ?? 'AI_UNKNOWN');
 }
