@@ -5,6 +5,8 @@ import { buildRuleDraft } from '../src/main/ai/capabilities/concretizeRule';
 import { ConcretizeOut } from '../src/main/ai/capabilities/schemas';
 import { saveAiSettings } from '../src/main/ai/aiService';
 import type { FetchLike } from '../src/main/ai/modelAdapter';
+import { createHandlers } from '../src/main/ipc';
+import { getStudyDate } from '../src/shared/date';
 import { insertMaterial } from '../src/main/repositories/materialRepo';
 import { insertProfile } from '../src/main/repositories/profileRepo';
 import {
@@ -174,12 +176,19 @@ describe('concretizeTask', () => {
         steps: [{ text: '做题', plannedMin: 50 }],
         doneCriteria: '能讲清思路',
         rationale: '测试',
-        suggestedMaterial: null
+        suggestedMaterial: {
+          title: '补充练习册',
+          kind: 'question_bank'
+        }
       })
     );
 
     expect(result.source).toBe('ai');
     expect(result.output.materialId).toBeNull();
+    expect(result.output.suggestedMaterial).toEqual({
+      title: '补充练习册',
+      kind: 'question_bank'
+    });
     expect(ConcretizeOut.safeParse(result.output).success).toBe(true);
     expect(getTaskById(db, task.id, 'profile-test')).toEqual(before);
     expect(listSteps(db, task.id, 'profile-test')).toHaveLength(0);
@@ -402,6 +411,42 @@ describe('appendDailyLogNote', () => {
     expect(result.energy).toBeNull();
     expect(result.mood).toBeNull();
     expect(result.focusSelf).toBeNull();
+    db.close();
+  });
+});
+
+describe('appendNote IPC contract', () => {
+  it('returns the appended note with check-in metrics intact', () => {
+    const db = makeTestDb();
+    insertTestProfile(db);
+    const today = getStudyDate(new Date());
+    upsertDailyLog(
+      db,
+      'profile-test',
+      {
+        date: today,
+        sleepHours: 7,
+        energy: 4,
+        mood: 3,
+        focusSelf: 5,
+        note: '旧笔记'
+      },
+      NOW
+    );
+    const handlers = createHandlers({
+      db,
+      dbPath: ':memory:',
+      backupDir: 'C:/tmp/toknow-test',
+      version: '0.1.0',
+      secrets: makeTestSecrets()
+    });
+
+    const log = handlers.appendNote({ text: '复盘原文' });
+    expect(log.note).toBe('旧笔记\n复盘原文');
+    expect(log.sleepHours).toBe(7);
+    expect(log.energy).toBe(4);
+    expect(log.mood).toBe(3);
+    expect(log.focusSelf).toBe(5);
     db.close();
   });
 });

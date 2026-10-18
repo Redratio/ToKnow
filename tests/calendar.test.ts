@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { hasCheckin } from '../src/shared/dailyLog';
 import { upsertDailyLog } from '../src/main/repositories/dailyLogRepo';
 import { linkTaskNode } from '../src/main/repositories/taskRepo';
 import {
@@ -8,6 +9,7 @@ import {
   rescheduleTask
 } from '../src/main/services/calendarService';
 import { generateDailyPlan } from '../src/main/services/planService';
+import { appendDailyLogNote } from '../src/main/services/todayService';
 import { seedTargetTree } from '../src/main/seed/targetTree';
 import {
   insertTestNode,
@@ -48,6 +50,79 @@ describe('getMonthView', () => {
 
     expect(month.days.find((d) => d.date === '2026-10-19')?.taskCount).toBe(0);
     db.close();
+  });
+
+  it('does not treat a note-only log as a check-in', () => {
+    const db = seededDb();
+    // 复盘 fallback 只追加 note，四项打卡指标全为 null。
+    appendDailyLogNote(db, 'profile-test', '复盘原文', now);
+
+    const month = getMonthView(db, 'profile-test', 2026, 10);
+    const day = month.days.find((d) => d.date === '2026-10-18')!;
+    expect(day.hasCheckIn).toBe(false);
+    expect(getDayView(db, 'profile-test', '2026-10-18').dailyLog?.note).toBe(
+      '复盘原文'
+    );
+    db.close();
+  });
+
+  it('keeps a real check-in when a note is appended later', () => {
+    const db = seededDb();
+    upsertDailyLog(
+      db,
+      'profile-test',
+      {
+        date: '2026-10-18',
+        sleepHours: 7,
+        energy: 4,
+        mood: 3,
+        focusSelf: 5,
+        note: null
+      },
+      now
+    );
+    appendDailyLogNote(db, 'profile-test', '复盘原文', now + 1_000);
+
+    const month = getMonthView(db, 'profile-test', 2026, 10);
+    expect(
+      month.days.find((d) => d.date === '2026-10-18')?.hasCheckIn
+    ).toBe(true);
+    const log = getDayView(db, 'profile-test', '2026-10-18').dailyLog;
+    expect(log).toMatchObject({
+      sleepHours: 7,
+      energy: 4,
+      mood: 3,
+      focusSelf: 5,
+      note: '复盘原文'
+    });
+    db.close();
+  });
+});
+
+describe('hasCheckin', () => {
+  const base = {
+    id: 'log-1',
+    profileId: 'profile-test',
+    date: '2026-10-18',
+    sleepHours: null,
+    energy: null,
+    mood: null,
+    focusSelf: null,
+    note: '只有笔记',
+    checkinAt: now
+  };
+
+  it('is false for null and note-only logs', () => {
+    expect(hasCheckin(null)).toBe(false);
+    expect(hasCheckin(undefined)).toBe(false);
+    expect(hasCheckin(base)).toBe(false);
+  });
+
+  it('is true when any check-in metric is present', () => {
+    expect(hasCheckin({ ...base, sleepHours: 6 })).toBe(true);
+    expect(hasCheckin({ ...base, energy: 3 })).toBe(true);
+    expect(hasCheckin({ ...base, mood: 3 })).toBe(true);
+    expect(hasCheckin({ ...base, focusSelf: 3 })).toBe(true);
   });
 });
 

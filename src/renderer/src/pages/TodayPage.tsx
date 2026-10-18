@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
+import { hasCheckin } from '../../../shared/dailyLog';
 import type {
   ConcretizeDraft,
+  DailyLog,
   Task,
   TaskDraft,
   TodayView
@@ -201,12 +203,14 @@ function TaskCard({
   task,
   mainline,
   materialNames,
-  onChanged
+  onChanged,
+  onNoteAppended
 }: {
   task: Task;
   mainline: boolean;
   materialNames: Record<string, string>;
   onChanged: () => void;
+  onNoteAppended: (log: DailyLog) => void;
 }) {
   const [minutes, setMinutes] = useState(task.plannedMin);
   const [performance, setPerformance] = useState(3);
@@ -345,6 +349,7 @@ function TaskCard({
             taskId={task.id}
             actualMin={minutes}
             performance={performance}
+            onNoteAppended={onNoteAppended}
             onCompleted={() => {
               setJustCompleted(true);
               onChanged();
@@ -454,6 +459,7 @@ export default function TodayPage() {
           mainline
           materialNames={materialNames}
           onChanged={load}
+          onNoteAppended={(log) => setNote(log.note ?? '')}
         />
       ) : view.plan.supporting.length === 0 ? (
         <div className="empty">今天的计划已清空。休息，或做一次自由复习。</div>
@@ -469,6 +475,7 @@ export default function TodayPage() {
               mainline={false}
               materialNames={materialNames}
               onChanged={load}
+              onNoteAppended={(log) => setNote(log.note ?? '')}
             />
           ))}
         </div>
@@ -532,7 +539,11 @@ export default function TodayPage() {
           disabled={checkinBusy}
           onClick={() => void checkIn()}
         >
-          {checkinBusy ? '保存中…' : view.dailyLog ? '更新打卡' : '保存打卡'}
+          {checkinBusy
+            ? '保存中…'
+            : hasCheckin(view.dailyLog)
+              ? '更新打卡'
+              : '保存打卡'}
         </button>
       </section>
     </section>

@@ -6,6 +6,7 @@ import {
   type FormEvent
 } from 'react';
 import { Link } from 'react-router-dom';
+import { hasCheckin } from '../../../shared/dailyLog';
 import { getStudyDate } from '../../../shared/date';
 import type {
   CalendarDayView,
@@ -220,7 +221,9 @@ export default function CalendarPage() {
         <aside className="calendar-day">
           <div className="calendar-day-head">
             <h2>{selectedDate}</h2>
-            <span className="muted">{day?.dailyLog ? '已打卡' : '未打卡'}</span>
+            <span className="muted">
+              {hasCheckin(day?.dailyLog) ? '已打卡' : '未打卡'}
+            </span>
           </div>
 
           {day && day.tasks.length === 0 && (

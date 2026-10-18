@@ -1,5 +1,9 @@
 import { useState } from 'react';
-import type { BlockerType, DebriefDraft } from '../../../shared/types';
+import type {
+  BlockerType,
+  DailyLog,
+  DebriefDraft
+} from '../../../shared/types';
 import { api } from '../api';
 
 const BLOCKER_LABELS: Record<BlockerType, string> = {
@@ -30,7 +34,8 @@ export default function TaskDebrief({
   actualMin,
   performance,
   onCompleted,
-  onFinished
+  onFinished,
+  onNoteAppended
 }: {
   taskId: string;
   actualMin: number;
@@ -39,6 +44,8 @@ export default function TaskDebrief({
   onCompleted: () => void;
   /** 复盘流程结束，父组件恢复普通展示。 */
   onFinished: () => void;
+  /** fallback 原文追加成功后，立即把最新的 daily log 回传父组件。 */
+  onNoteAppended?: (log: DailyLog) => void;
 }) {
   const [text, setText] = useState('');
   const [phase, setPhase] = useState<Phase>('idle');
@@ -68,7 +75,10 @@ export default function TaskDebrief({
     }
 
     try {
-      await api.appendNote({ text: trimmed });
+      const log = await api.appendNote({ text: trimmed });
+      // 在用户点「知道了」之前就让打卡表单拿到最新 note，
+      // 避免随后保存打卡时用旧值覆盖刚追加的复盘原文。
+      onNoteAppended?.(log);
       setPhase('noted');
     } catch (e) {
       setError(`原文保存失败：${reasonOf(e)}`);

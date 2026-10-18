@@ -8,6 +8,7 @@ import type {
   MoveTaskInput,
   Task
 } from '../../shared/types';
+import { hasCheckin } from '../../shared/dailyLog';
 import {
   getDailyLog,
   listDailyLogsBetween
@@ -67,7 +68,9 @@ export function getMonthView(
   const { start, end } = monthBounds(year, month);
   const tasks = listTasksForMonth(db, profileId, start, end);
   const logs = listDailyLogsBetween(db, profileId, start, end);
-  const checkinDates = new Set(logs.map((log) => log.date));
+  // 同一天最多一行 daily_log；只有含打卡指标的行才算“已打卡”，
+  // 仅追加复盘笔记的行不能点亮日历圆点。
+  const logsByDate = new Map(logs.map((log) => [log.date, log]));
 
   const byDate = new Map<string, Task[]>();
   for (const task of tasks) {
@@ -86,7 +89,7 @@ export function getMonthView(
       taskCount: dayTasks.length,
       doneCount: dayTasks.filter((task) => task.status === 'done').length,
       plannedMin: dayTasks.reduce((sum, task) => sum + task.plannedMin, 0),
-      hasCheckIn: checkinDates.has(date)
+      hasCheckIn: hasCheckin(logsByDate.get(date))
     });
   }
 
