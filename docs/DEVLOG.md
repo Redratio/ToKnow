@@ -974,7 +974,7 @@ P0 在 `src/shared/privacy.ts` 落地访问矩阵并在 `tests/privacy.test.ts` 
   - 状态条：`本周 X.Xh`、7 日柱（高度与 `aria-label`/`title` 同时表达分钟，不只靠颜色）、`连续 N 天`、四科掌握度（名称 + 一位小数 + 细条）。统计读取失败只替换状态条为行内「统计暂时读不到。重试」，不影响主线和打卡。
   - 空态使用刊头文案「今天没有排任务。」+「加一条」；展开为行内表单（`api.createTask`，标题必填，计划分钟 5–600 整数），Enter 提交、Escape 取消、打开后聚焦标题、保存中禁用、失败保留输入。不跳转日历。
   - 加载态按报头/主线/步骤/计时/状态条的真实块形状输出骨架；主数据错误使用行内条 + 重试。
-  - 删除旧 `draft-panel/draft-*` 自定义草稿实现与仅其使用的 CSS，改用 `AiAction` 的确认、运行、草稿、保存状态；`sends` 与主进程 `taskConcretize.buildUserMessage` 白名单同步为五项：「当前任务的标题、计划分钟、材料 ID 与材料引用（自由文本） / 所属知识节点的标题、科目代码与权重 / 材料库每条的 id、名称、类型、科目代码与版本 / 当前强度档位与每日容量分钟 / 最近 7 天完成时长聚合」。
+  - 删除旧 `draft-panel/draft-*` 自定义草稿实现与仅其使用的 CSS，改用 `AiAction` 的确认、运行、草稿、保存状态；`sends` 与主进程 `taskConcretize.buildUserMessage` 白名单同步为五项：「当前任务的标题、计划分钟、材料 ID 与材料引用（自由文本） / 所属知识节点的 ID、标题、科目代码与权重 / 材料库每条的 id、名称、类型、科目代码与版本 / 当前强度档位与每日容量分钟 / 最近 7 天完成时长聚合」；`hint` 当前恒为 null，注释中注明将来启用需同步。
   - 草稿字段仍可编辑；提交前把标题截 60、完成标准截 80、步骤截 6 条且每步 1–120 分钟、总计划 10–180 分钟，全部 `Math.round` 为整数，避免服务端 `INVALID_TASK_DRAFT` 直接抛给用户；确认后以新的 `plannedMin` 重置计时区的分钟初值。
 
 ### Task 6 能力保留
@@ -1001,10 +1001,16 @@ P0 在 `src/shared/privacy.ts` 落地访问矩阵并在 `tests/privacy.test.ts` 
 - 未新增运行时依赖；所有数据库读写按 `profile_id` 隔离；`planService` 未新增 `dailyLogRepo` 依赖。
 
 ### 修复轮 1（评审）
-- **发送确认白名单**：`CONCRETIZE_SENDS` 从四项补齐为五项，逐项对应 `taskConcretize.buildUserMessage` 的 `profile.intensity/capacityMin`、`materials[].id/title/kind/subjectCode/edition`、`node.title/subjectCode/examWeight`、`task.title/plannedMin/materialId/materialRef` 与 `recentCompletion`；数组上方注明必须与主进程白名单同步。
+- **发送确认白名单**：`CONCRETIZE_SENDS` 从四项补齐为五项，覆盖 `taskConcretize.buildUserMessage` 的 `profile.intensity/capacityMin`、`materials[].id/title/kind/subjectCode/edition`、`node.id/title/subjectCode/examWeight`、`task.title/plannedMin/materialId/materialRef` 与 `recentCompletion`；数组上方注明必须与主进程白名单同步，且 `hint` 当前恒为 null、启用时需补充。
 - **连续天数口径**：`doneDates` 增加 `actual_min IS NOT NULL`，与 `weekByDay` 对齐，避免 `done` 但无实际分钟的历史数据虚增连续天数。
 - **测试补强**：新增「done + 空 actual_min 夹在连续天中」与「todo / 已删除任务夹在连续天中」两例；科目均值用例给 politics 增加第二个无状态节点，使 `INNER JOIN` 退化会得到 4.0 而非期望的 2.0。
 - **回归**：`npm run typecheck` 通过；`npm test` **207 passed / 27 files**；`npm run build` 成功（main 120.13 kB / preload 3.10 kB / renderer 784.16 kB，CSS 33.10 kB）。
+
+### 修复轮 2（复审）
+- 节点条目补上实际随 `context_json` 发送的 `node.id`：`CONCRETIZE_SENDS` 现为「所属知识节点的 ID、标题、科目代码与权重」。
+- 常量注释显式写明 `hint` 当前恒为 null；当前调用链不传 hint，将来启用时必须同步列表。
+- 文档不再声称“逐项一致”，改为按实际字段列举；`hint` 作为当前固定为 null 的例外单独说明。
+- **回归**：`npm run typecheck` 通过；`npm test` **207 passed / 27 files**；`npm run build` 成功。
 
 ### 下次从这里开始
 - Task 9：在今日页之外继续接入 `AiAction` 与编辑风组件；保持状态条只读、统计失败隔离和 Task 6 的步骤/计时/复盘契约。
