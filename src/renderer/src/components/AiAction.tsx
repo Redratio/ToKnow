@@ -32,8 +32,12 @@ export function AiAction<T>({
   const [source, setSource] = useState<'ai' | 'fallback' | null>(null);
   const [runFailed, setRunFailed] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
+  const [focusRequest, setFocusRequest] = useState(0);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const saveRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const previousPhaseRef = useRef<Phase>('idle');
+  const focusTargetRef = useRef<'trigger' | 'save' | null>(null);
   const requestRef = useRef(0);
   const aliveRef = useRef(true);
 
@@ -46,10 +50,31 @@ export function AiAction<T>({
   }, []);
 
   useEffect(() => {
-    if (phase === 'confirming' || phase === 'draft') {
+    const previous = previousPhaseRef.current;
+    previousPhaseRef.current = phase;
+    // 只为新出现的确认/草稿面板接管焦点；保存失败回到草稿时保留在保存按钮上。
+    if (phase === 'confirming' || (phase === 'draft' && previous === 'running')) {
       panelRef.current?.focus();
     }
   }, [phase]);
+
+  // 失败/取消后，等 React 提交完成再归还焦点（原生 disabled 会先把焦点丢到 body）。
+  useEffect(() => {
+    if (focusRequest === 0) return;
+    const target = focusTargetRef.current;
+    if (target === 'trigger' && phase === 'idle') {
+      focusTargetRef.current = null;
+      if (aliveRef.current) triggerRef.current?.focus();
+    } else if (target === 'save' && phase === 'draft') {
+      focusTargetRef.current = null;
+      if (aliveRef.current) saveRef.current?.focus();
+    }
+  }, [focusRequest, phase]);
+
+  function requestFocus(target: 'trigger' | 'save'): void {
+    focusTargetRef.current = target;
+    setFocusRequest((value) => value + 1);
+  }
 
   useEffect(() => {
     if (phase !== 'confirming') return;
@@ -57,7 +82,7 @@ export function AiAction<T>({
       if (event.key !== 'Escape') return;
       event.preventDefault();
       setPhase('idle');
-      requestAnimationFrame(() => triggerRef.current?.focus());
+      requestFocus('trigger');
     }
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
@@ -68,7 +93,7 @@ export function AiAction<T>({
     setSource(null);
     setSaveFailed(false);
     setPhase('idle');
-    requestAnimationFrame(() => triggerRef.current?.focus());
+    requestFocus('trigger');
   }
 
   async function execute(): Promise<void> {
@@ -86,6 +111,7 @@ export function AiAction<T>({
       if (!aliveRef.current || requestId !== requestRef.current) return;
       setRunFailed(true);
       setPhase('idle');
+      requestFocus('trigger');
     }
   }
 
@@ -119,16 +145,24 @@ export function AiAction<T>({
     setSaveFailed(false);
     try {
       await onConfirm(draft);
-      if (!aliveRef.current) return;
-      setDraft(null);
-      setSource(null);
-      setPhase('idle');
-      requestAnimationFrame(() => triggerRef.current?.focus());
-      onDone?.();
     } catch {
       if (!aliveRef.current) return;
       setSaveFailed(true);
       setPhase('draft');
+      requestFocus('save');
+      return;
+    }
+
+    // 保存成功后再回到 idle，onDone 的异常与保存失败完全隔离。
+    if (!aliveRef.current) return;
+    setDraft(null);
+    setSource(null);
+    setPhase('idle');
+    requestFocus('trigger');
+    try {
+      onDone?.();
+    } catch (error) {
+      console.error('AiAction onDone failed', error);
     }
   }
 
@@ -218,6 +252,7 @@ export function AiAction<T>({
               取消
             </Button>
             <Button
+              ref={saveRef}
               variant="primary"
               busy={phase === 'saving'}
               busyLabel="正在保存…"
