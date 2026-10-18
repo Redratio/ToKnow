@@ -148,6 +148,12 @@ describe('validateOnboarding', () => {
     );
     expect(errors).toContain('exam_date_past');
   });
+
+  it('returns input_invalid for null instead of throwing', () => {
+    expect(
+      validateOnboarding(null as unknown as OnboardingInput, TODAY)
+    ).toEqual(['input_invalid']);
+  });
 });
 
 describe('submitOnboarding', () => {
@@ -308,7 +314,8 @@ describe('submitOnboarding', () => {
           acceptedTraits: [
             { key: 'rhythm', text: '晚上效率更高' },
             { key: 'risk', text: '电路暂态最没底' }
-          ]
+          ],
+          acceptedRiskSubjects: ['825', 'math', '825']
         }
       }),
       TODAY
@@ -320,11 +327,13 @@ describe('submitOnboarding', () => {
 
     const traits = getSetting<{
       traits: { key: string; text: string }[];
+      riskSubjects: string[];
       acceptedCapacityMin: number | null;
       source: string;
       updatedAt: number;
     }>(db, 'profile.traits', {
       traits: [],
+      riskSubjects: [],
       acceptedCapacityMin: null,
       source: '',
       updatedAt: 0
@@ -334,6 +343,7 @@ describe('submitOnboarding', () => {
         { key: 'rhythm', text: '晚上效率更高' },
         { key: 'risk', text: '电路暂态最没底' }
       ],
+      riskSubjects: ['math', '825'],
       acceptedCapacityMin: 240,
       source: 'ai'
     });
@@ -397,6 +407,18 @@ describe('submitOnboarding', () => {
         TODAY
       )
     ).toThrow('INVALID_ONBOARDING:capacity_range');
+    expect(countTables(db)).toEqual(before);
+
+    db.close();
+  });
+
+  it('wraps null input as INVALID_ONBOARDING:input_invalid before any write', () => {
+    const db = makeTestDb();
+    const before = countTables(db);
+
+    expect(() =>
+      submitOnboarding(db, null as unknown as OnboardingInput, TODAY)
+    ).toThrow('INVALID_ONBOARDING:input_invalid');
     expect(countTables(db)).toEqual(before);
 
     db.close();

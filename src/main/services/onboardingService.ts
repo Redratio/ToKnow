@@ -46,7 +46,7 @@ const MAX_MATERIALS = 40;
 const MAX_MATERIAL_TITLE = 60;
 const MAX_ANSWER_LENGTH = 500;
 
-export const PROFILE_TRAITS_SETTING_KEY = 'profile.traits';
+const PROFILE_TRAITS_SETTING_KEY = 'profile.traits';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -77,10 +77,12 @@ export function validateOnboarding(
   input: OnboardingInput,
   today = getStudyDate(new Date())
 ): string[] {
+  if (!isRecord(input) || Array.isArray(input)) {
+    return ['input_invalid'];
+  }
+
   const errors: string[] = [];
-  const candidate = isRecord(input)
-    ? (input as unknown as Record<string, unknown>)
-    : {};
+  const candidate = input as unknown as Record<string, unknown>;
 
   if (typeof candidate.name !== 'string' || candidate.name.trim().length === 0) {
     errors.push('name_required');
@@ -219,6 +221,20 @@ function sanitizeTraits(
   return traits;
 }
 
+/** 风险科目只接受四个合法 code，去重并保持固定顺序。 */
+function sanitizeRiskSubjects(value: unknown): SubjectCode[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  for (const code of value) {
+    if (typeof code === 'string' && SUBJECT_CODES.has(code)) {
+      seen.add(code);
+    }
+  }
+  return (['math', 'english', 'politics', '825'] as SubjectCode[]).filter(
+    (code) => seen.has(code)
+  );
+}
+
 /**
  * 引导落库的唯一入口。重复档案检查、校验、profile、目标树、资料、自评与
  * 画像设置全部在同一个事务内完成；任何一步失败都不会留下半套数据。
@@ -320,13 +336,15 @@ export function submitOnboarding(
     if (
       interview !== undefined &&
       (interview.acceptedTraits !== undefined ||
-        interview.acceptedCapacityMin !== undefined)
+        interview.acceptedCapacityMin !== undefined ||
+        interview.acceptedRiskSubjects !== undefined)
     ) {
       setSetting(
         db,
         PROFILE_TRAITS_SETTING_KEY,
         {
           traits: sanitizeTraits(interview.acceptedTraits),
+          riskSubjects: sanitizeRiskSubjects(interview.acceptedRiskSubjects),
           acceptedCapacityMin: interview.acceptedCapacityMin ?? null,
           source: 'ai',
           updatedAt: Date.now()

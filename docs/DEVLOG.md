@@ -861,22 +861,30 @@ P0 在 `src/shared/privacy.ts` 落地访问矩阵并在 `tests/privacy.test.ts` 
 - **输入 v2**：`OnboardingInput` 增加 `intensity` / `weeklyTargetDays` / `materials: OnboardingMaterialDraft[]` 与可选 `interview`；`OnboardingResult` 返回 `{ profile, warnings }`，空资料返回 `materials_empty`。IPC 增加 `profile:onboarding:preview`、`getOnboardingPreview` 与 preload 暴露。
 - **服务事务**：`submitOnboarding` 在单个事务内先查重（`PROFILE_EXISTS`，早于校验与写入）→ `validateOnboarding` → 插 profile（`capacityConfidence=0.5`）→ seed 目标树 → 按 `subject.code` 映射写入 materials（`note=null`）→ 更新四科自评 → 有确认的 AI 数据时写 `setting` 键 `profile.traits`。`interview.answers` 不落库。校验覆盖简报全部错误码：真实日历日期（`isCalendarDate`）、预设档位跳过容量/天数校验、自评只允许四科且为 0–5 有限数、资料标题/类型/科目/数量、三问答案与 AI 接受容量。
 - **规则预览**：新增 `src/main/services/onboardingPreviewService.ts`，纯函数，选择自评最低科目（`math/english/politics/825` 固定平局顺序），构造草稿 `AiContext` 后调用 `taskConcretize.fallback`；不联网、不读设置/密钥、不写 DB。
-- **五步引导页**：`OnboardingPage.tsx` 重写为 `01 身份 / 02 强度 / 03 资料 / 04 AI 追问 / 05 确认`。档位卡 + 自定义输入；按科目分组的预设 chips、自由添加、就地编辑/删除；只在首次进入第 4 步检查一次 AI 设置；发送前内联确认（仅展示强度、资料名与三问答案）；AI 草案的容量滑块（-60..60）、风险科目与画像条目均可取消；AI 不可用时显示规则草案并**不**提交 interview；重试保留答案；第 5 步摘要 + 规则预览 + 中文错误映射；Enter 前进/提交（textarea、按钮、链接与 IME 组合输入除外），`focus-visible` 样式。
+- **五步引导页**：`OnboardingPage.tsx` 重写为 `01 身份 / 02 强度 / 03 资料 / 04 AI 追问 / 05 确认`。档位卡 + 自定义输入；按科目分组的预设 chips、自由添加、就地编辑/删除；只在首次进入第 4 步检查一次 AI 设置；发送前内联确认（逐条展示资料的名称、类型与科目以及三问答案）；AI 草案的容量滑块（-60..60）、风险科目与画像条目均可取消；AI 不可用时显示规则草案并**不**提交 interview；重试保留答案；第 5 步摘要 + 规则预览 + 中文错误映射；Enter 前进/提交（textarea、按钮、链接、select 与 IME 组合输入除外），`focus-visible` 样式。
 - **测试**：重写 `tests/onboarding.test.ts`，新增 `tests/onboardingPreview.test.ts`，并同步 `tests/ipc.test.ts` / `tests/integration.test.ts` 的新输入与返回形状。
 
 ### 验证
 - RED（实现前）：`tests/onboardingPreview.test.ts` 失败于 `Cannot find module '../src/main/services/onboardingPreviewService'`；`tests/onboarding.test.ts` 10 个失败，含 `exam_date_invalid` 被旧实现报成 `exam_date_past`、`submitOnboarding` 仍返回 `Profile` 导致 `profile/warnings` 为 `undefined`、缺少档位/资料/interview 支持。
-- `npm test`：**159 passed（22 files）**（基线 144 / 21）
+- `npm test`：**169 passed（23 files）**（基线 144 / 21）
 - `npm run typecheck`：通过
-- `npm run build`：成功（main 104.93 kB / preload 2.28 kB / renderer 728.97 kB，CSS 13.95 kB）
-- **GUI 实测**（隔离 `--user-data-dir` + CDP）：无 Key 路径完整走完五步（4 张档位卡、4 条材料、无 Key 提示、预览卡、完成引导，落库 `intensity=standard`、`capacitySource=intensity`、材料 `note=null`）；AI 路径用 `127.0.0.1` 本地 mock OpenAI 服务（未使用真实 Key/网络），确认面板只含档位、资料名与答案，mock 返回容量 -30 / 风险 825 / 两条画像，落库 `dailyCapacityMin=270`、`capacitySource=ai`、`profile.traits` 含 `acceptedCapacityMin` 与 `source:'ai'`，三个答案哨兵在所有表中均不存在。截图：`task-5-ai-draft.png`、`task-5-preview.png`。
+- `npm run build`：成功（main 104.93 kB / preload 2.28 kB / renderer 737.08 kB，CSS 14.05 kB）
+- **GUI 实测**（隔离 `--user-data-dir` + CDP）：无 Key 路径完整走完五步（4 张档位卡、4 条材料、无 Key 提示、预览卡、完成引导，落库 `intensity=standard`、`capacitySource=intensity`、材料 `note=null`）；AI 路径用 `127.0.0.1` 本地 mock OpenAI 服务（未使用真实 Key/网络），确认面板逐条显示 `标题（中文类型）· 科目`，mock 返回容量 -30 / 风险 825 / 两条画像，落库 `dailyCapacityMin=270`、`capacitySource=ai`、`profile.traits` 含 `riskSubjects`、`acceptedCapacityMin` 与 `source:'ai'`，三个答案哨兵在所有表中均不存在。截图：`task-5-ai-draft.png`、`task-5-preview.png`。
 
 ### 决策 / 变化
 - `materials` 的草稿类型命名为 `OnboardingMaterialDraft`（`subjectCode` 而非 `subjectId`），引导期还没有 subject id；服务在 seed 后按 code 映射。
 - 预设档位不校验客户端容量/每周天数，因为会被预设覆盖；非法档位仍按自定义路径校验，避免越界值进入落库逻辑。
-- 预览服务直接返回 `taskConcretize.fallback` 的结果。`ConcretizeOutput` 在结构上是 `OnboardingPreview` 的超集（多 `materialId` / `materialRef` / `suggestedMaterial`），运行时多余字段无害，且便于测试用 `ConcretizeOut.safeParse` 锁定契约。
-- `profile.traits` 只在存在已确认的 traits 或 acceptedCapacityMin 时写入；未确认的 AI 草案与 interview 原文均不落库。
+- 预览服务只返回 `OnboardingPreview` 声明的五个字段（显式 pick），不再暴露 `taskConcretize.fallback` 的 `materialId` / `materialRef` / `suggestedMaterial`。
+- `profile.traits` 在存在已确认的 traits、风险科目或 acceptedCapacityMin 时写入；未确认的 AI 草案与 interview 原文均不落库。
 - 未修改 `src/main/ai/**`，未新增运行时依赖，未做 Task 6/7。
+
+### 修复轮 1（评审）
+- **发送门控与竞态**：新增纯模块 `src/renderer/src/lib/onboardingInterview.ts`（reducer + selectors）。首次发送、重试 AI、错误重试都只能先 dispatch `confirm`，确认面板的「发送」是唯一触发 `api.runAi` 的入口。每次请求分配递增 `requestId` 和上游签名；跳过、重试、上游变化或旧 requestId 的响应一律丢弃。发送中隐藏/禁用跳过与“下一步”，只有 `phase='draft'`、`source='ai'` 且草案签名与当前强度/容量/资料/回答一致时 `selectAcceptedInterview` 才返回数据。
+- **确认面板**：逐条列出 `标题（中文类型）· 科目`，并明确发送不含备注、版本或日记。
+- **上游失效**：修改档位、容量、资料或三问回答会让旧草案显示失效提示，旧容量与画像不会落库。
+- **风险科目**：`OnboardingInterviewInput` 增加 `acceptedRiskSubjects`；服务去重、按固定科目顺序写入 `profile.traits.riskSubjects`；第 5 步摘要显示；取消 chip 后不再提交。
+- **其他**：`localToday` 改用 `getStudyDate`；trait 按 key 去重且渲染使用 `key-index`；预览显式 pick 五个字段；`validateOnboarding(null)` 返回 `['input_invalid']`，提交抛 `INVALID_ONBOARDING:input_invalid`；Enter 排除 `SELECT`，第 3 步自由输入 Enter 添加资料，删除资料清除资料错误并补 `aria-label`，第 5 步提交中禁止重复点击；删除未使用的导出与多余类型断言。
+- 新增 `tests/onboardingInterview.test.ts`（7 个用例）及服务/预览补充用例；新增预览在 DB 已启用 AI 时仍不调用 fetch 的测试。RED：模块不存在导致 3 个测试文件失败，另有 `input_invalid`、`riskSubjects`、预览 `Object.keys` 断言失败。
 
 ### 下次从这里开始
 - Task 6：任务具体化、计时与复盘；可复用 `onboardingPreviewService` 的规则回退入口和 `profile.traits` 画像。

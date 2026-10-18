@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { ConcretizeOut } from '../src/main/ai/capabilities/schemas';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { setSetting } from '../src/main/repositories/settingRepo';
 import { previewFirstDay } from '../src/main/services/onboardingPreviewService';
 import type { OnboardingPreviewInput } from '../src/shared/types';
 import { makeTestDb } from './helpers/db';
@@ -17,6 +17,10 @@ const previewInput: OnboardingPreviewInput = {
   ],
   selfRatings: { math: 3, english: 1, politics: 2, '825': 4 }
 };
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe('previewFirstDay', () => {
   it('is deterministic for the same input', () => {
@@ -46,11 +50,16 @@ describe('previewFirstDay', () => {
     expect(preview.title).toBe('函数、极限与连续');
   });
 
-  it('produces output accepted by ConcretizeOut', () => {
-    const parsed = ConcretizeOut.safeParse(
-      previewFirstDay(previewInput, TODAY)
+  it('exposes exactly the OnboardingPreview fields', () => {
+    const preview = previewFirstDay(previewInput, TODAY);
+    expect(Object.keys(preview).sort()).toEqual(
+      ['doneCriteria', 'plannedMin', 'rationale', 'steps', 'title'].sort()
     );
-    expect(parsed.success).toBe(true);
+    for (const step of preview.steps) {
+      expect(Object.keys(step).sort()).toEqual(
+        ['plannedMin', 'text'].sort()
+      );
+    }
   });
 
   it('never exceeds the resolved capacity and clamps custom capacity', () => {
@@ -98,6 +107,29 @@ describe('previewFirstDay', () => {
       .get();
     expect(after).toEqual(before);
 
+    db.close();
+  });
+
+  it('never fetches even when AI is enabled in the database', () => {
+    const db = makeTestDb();
+    setSetting(
+      db,
+      'ai.config',
+      {
+        enabled: true,
+        baseUrl: 'https://api.deepseek.com/v1',
+        model: 'deepseek-chat',
+        confirmBeforeSend: true,
+        timeoutMs: 20000
+      },
+      Date.now()
+    );
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+
+    previewFirstDay(previewInput, TODAY);
+
+    expect(fetchSpy).not.toHaveBeenCalled();
     db.close();
   });
 });

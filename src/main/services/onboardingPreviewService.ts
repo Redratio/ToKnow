@@ -1,7 +1,6 @@
 import { daysBetween, getStudyDate, isCalendarDate } from '../../shared/date';
 import { resolveIntensity } from '../../shared/intensity';
 import type {
-  Intensity,
   OnboardingPreview,
   OnboardingPreviewInput,
   SubjectCode
@@ -56,7 +55,7 @@ export function previewFirstDay(
   today: string = getStudyDate(new Date())
 ): OnboardingPreview {
   const resolved = resolveIntensity(
-    input.intensity as Intensity,
+    input.intensity,
     input.dailyCapacityMin,
     input.weeklyTargetDays
   );
@@ -102,7 +101,17 @@ export function previewFirstDay(
     recentTaskTitles: []
   };
 
-  // ConcretizeOutput 在结构上是 OnboardingPreview 的超集；多出的
-  // materialId/materialRef/suggestedMaterial 让结果仍可通过 ConcretizeOut。
-  return taskConcretize.fallback(context, {});
+  // 只暴露 OnboardingPreview 声明的五个字段；ConcretizeOutput 的
+  // materialId/materialRef/suggestedMaterial 属于任务具体化，不进入预览契约。
+  const output = taskConcretize.fallback(context, {});
+  return {
+    title: output.title,
+    plannedMin: output.plannedMin,
+    steps: output.steps.map((item) => ({
+      text: item.text,
+      plannedMin: item.plannedMin
+    })),
+    doneCriteria: output.doneCriteria,
+    rationale: output.rationale
+  };
 }

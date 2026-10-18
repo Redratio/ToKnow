@@ -186,6 +186,7 @@ select:focus-visible, a:focus-visible {
 }
 .confirm-panel h3 { margin: 0; }
 .confirm-answers { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.confirm-materials { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 .onboarding-summary { grid-template-columns: 110px 1fr; }
 .preview-head { display: flex; align-items: baseline; gap: 10px; }
 .preview-head h3 { margin: 0; }

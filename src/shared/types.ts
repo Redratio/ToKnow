@@ -172,6 +172,7 @@ export interface OnboardingInterviewInput {
   answers: [string, string, string];
   acceptedCapacityMin?: number;
   acceptedTraits?: { key: string; text: string }[];
+  acceptedRiskSubjects?: SubjectCode[];
 }
 
 export interface OnboardingInput {

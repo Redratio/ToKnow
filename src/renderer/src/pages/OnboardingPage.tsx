@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { isCalendarDate } from '../../../shared/date';
+import { useEffect, useReducer, useRef, useState } from 'react';
+import { getStudyDate, isCalendarDate } from '../../../shared/date';
 import {
   INTENSITY_PRESETS,
   isPresetIntensity
@@ -15,6 +15,13 @@ import type {
   SubjectCode
 } from '../../../shared/types';
 import { api } from '../api';
+import {
+  initialInterviewState,
+  interviewReducer,
+  interviewSignature,
+  selectAcceptedInterview,
+  type InterviewOutput
+} from '../lib/onboardingInterview';
 
 const SUBJECTS: { code: SubjectCode; label: string }[] = [
   { code: 'math', label: '数学一' },
@@ -85,22 +92,16 @@ interface DraftMaterial extends OnboardingMaterialDraft {
   id: string;
 }
 
-interface InterviewOutput {
-  capacityAdjustMin: number;
-  riskSubjects: SubjectCode[];
-  traits: { key: string; text: string; confidence: number }[];
-  rationale: string;
-}
-
 function subjectLabel(code: SubjectCode): string {
   return SUBJECTS.find((subject) => subject.code === code)?.label ?? code;
 }
 
+function kindLabel(kind: MaterialKind): string {
+  return KIND_OPTIONS.find((option) => option.value === kind)?.label ?? kind;
+}
+
 function localToday(): string {
-  const now = new Date();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${now.getFullYear()}-${month}-${day}`;
+  return getStudyDate(new Date());
 }
 
 function intensityName(intensity: Intensity): string {
@@ -155,18 +156,11 @@ export default function OnboardingPage({
     '',
     ''
   ]);
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [aiBusy, setAiBusy] = useState(false);
-  const [aiError, setAiError] = useState<string | null>(null);
-  const [aiDraft, setAiDraft] = useState<InterviewOutput | null>(null);
-  const [aiSource, setAiSource] = useState<'ai' | 'fallback' | null>(null);
-  const [interviewDismissed, setInterviewDismissed] = useState(false);
-  const [aiBaseCapacity, setAiBaseCapacity] = useState(300);
-  const [capacityAdjust, setCapacityAdjust] = useState(0);
-  const [riskSubjects, setRiskSubjects] = useState<SubjectCode[]>([]);
-  const [keptTraits, setKeptTraits] = useState<{ key: string; text: string }[]>(
-    []
+  const [interview, dispatchInterview] = useReducer(
+    interviewReducer,
+    initialInterviewState
   );
+  const interviewInFlight = useRef(false);
 
   const [preview, setPreview] = useState<OnboardingPreview | null>(null);
   const [previewError, setPreviewError] = useState(false);
@@ -187,13 +181,27 @@ export default function OnboardingPage({
     : Number.isFinite(customWeekly)
       ? Math.round(customWeekly)
       : 0;
-  const acceptedCapacity = Math.min(
+  const materialPayload = materials.map(({ subjectCode, title, kind }) => ({
+    subjectCode,
+    title: title.trim(),
+    kind
+  }));
+  const interviewPayload = {
+    intensity,
+    capacityMin: effectiveCapacity,
+    materials: materialPayload,
+    answers
+  };
+  const currentSignature = interviewSignature(interviewPayload);
+  const acceptedInterview = selectAcceptedInterview(interview, interviewPayload);
+  const draftStale =
+    interview.draft !== null && interview.draftSignature !== currentSignature;
+  const finalCapacity =
+    acceptedInterview?.acceptedCapacityMin ?? effectiveCapacity;
+  const draftCapacity = Math.min(
     900,
-    Math.max(60, Math.round(aiBaseCapacity + capacityAdjust))
+    Math.max(60, Math.round(effectiveCapacity + interview.capacityAdjust))
   );
-  const aiAccepted =
-    aiSource === 'ai' && !interviewDismissed && aiDraft !== null;
-  const finalCapacity = aiAccepted ? acceptedCapacity : effectiveCapacity;
 
   useEffect(() => {
     if (step !== 4 || aiRequested.current) return;
@@ -317,7 +325,7 @@ export default function OnboardingPage({
 
   function previousStep(): void {
     setErrors([]);
-    setConfirmOpen(false);
+    dispatchInterview({ type: 'cancelConfirm' });
     setStep((current) => Math.max(1, current - 1));
   }
 
@@ -372,6 +380,7 @@ export default function OnboardingPage({
 
   function removeMaterial(id: string): void {
     setMaterials((current) => current.filter((material) => material.id !== id));
+    setErrors((current) => current.filter((error) => !error.includes('资料')));
   }
 
   function updateAnswer(index: number, value: string): void {
@@ -382,16 +391,28 @@ export default function OnboardingPage({
     });
   }
 
-  async function sendInterview(): Promise<void> {
+  function requestInterviewConfirm(): void {
     if (answers.some((answer) => answer.trim().length === 0)) {
-      setAiError('三个回答都需要填写后再发送。');
+      dispatchInterview({
+        type: 'error',
+        message: '三个回答都需要填写后再发送。'
+      });
       return;
     }
-    setAiBusy(true);
-    setAiError(null);
-    const baseCapacity = effectiveCapacity;
-    try {
-      const result = await api.runAi({
+    dispatchInterview({ type: 'confirm' });
+  }
+
+  /** 只由确认面板的「发送」调用；首次、重试、错误重试都走同一入口。 */
+  function sendConfirmedInterview(): void {
+    if (interviewInFlight.current) return;
+    const requestId = interview.nextRequestId + 1;
+    const signature = currentSignature;
+    const materialInput = materialPayload.map((material) => ({ ...material }));
+
+    interviewInFlight.current = true;
+    dispatchInterview({ type: 'send', requestId, signature });
+    api
+      .runAi({
         capability: 'onboard.interview',
         input: {
           answers: [
@@ -400,37 +421,32 @@ export default function OnboardingPage({
             answers[2].trim()
           ] as [string, string, string],
           intensity,
-          capacityMin: baseCapacity,
-          materials: materials.map(({ title, kind, subjectCode }) => ({
-            title,
-            kind,
-            subjectCode
-          }))
+          capacityMin: effectiveCapacity,
+          materials: materialInput
         }
+      })
+      .then((result) =>
+        dispatchInterview({
+          type: 'result',
+          requestId,
+          signature,
+          source: result.source,
+          output: result.output as InterviewOutput
+        })
+      )
+      .catch(() =>
+        // runAi 对网络/超时永不 reject；走到这里说明输入或能力调用异常。
+        dispatchInterview({ type: 'fail', requestId, signature })
+      )
+      .finally(() => {
+        interviewInFlight.current = false;
       });
-      const output = result.output as InterviewOutput;
-      setAiBaseCapacity(baseCapacity);
-      setCapacityAdjust(output.capacityAdjustMin);
-      setRiskSubjects([...new Set(output.riskSubjects)]);
-      setKeptTraits(
-        output.traits.map((trait) => ({ key: trait.key, text: trait.text }))
-      );
-      setAiDraft(output);
-      setAiSource(result.source);
-      setInterviewDismissed(false);
-      setConfirmOpen(false);
-    } catch {
-      // runAi 对网络/超时永不 reject；走到这里说明输入或能力调用异常。
-      setAiError('生成草案失败。已填写的三问都还在，可以重试。');
-    } finally {
-      setAiBusy(false);
-    }
   }
 
   async function submit(): Promise<void> {
+    if (saving) return;
     setSaving(true);
     setErrors([]);
-    const useInterview = aiAccepted;
     const input: OnboardingInput = {
       name: name.trim(),
       examDate,
@@ -444,17 +460,7 @@ export default function OnboardingPage({
         edition: edition?.trim() || undefined
       })),
       selfRatings: ratings,
-      interview: useInterview
-        ? {
-            answers: [
-              answers[0].trim(),
-              answers[1].trim(),
-              answers[2].trim()
-            ] as [string, string, string],
-            acceptedCapacityMin: acceptedCapacity,
-            acceptedTraits: keptTraits
-          }
-        : undefined
+      interview: selectAcceptedInterview(interview, interviewPayload)
     };
 
     try {
@@ -482,17 +488,42 @@ export default function OnboardingPage({
   function handleKeyDown(event: React.KeyboardEvent<HTMLDivElement>): void {
     if (event.key !== 'Enter' || event.shiftKey) return;
     if (event.nativeEvent.isComposing) return;
-    const tag = (event.target as HTMLElement).tagName;
-    if (tag === 'TEXTAREA' || tag === 'BUTTON' || tag === 'A') return;
+    const target = event.target as HTMLElement;
+    const tag = target.tagName;
+    if (
+      tag === 'TEXTAREA' ||
+      tag === 'BUTTON' ||
+      tag === 'A' ||
+      tag === 'SELECT'
+    ) {
+      return;
+    }
+    if (interview.phase === 'sending') return;
+
+    // 第 3 步自由输入框里按 Enter 是「添加资料」，不是「下一步」。
+    const materialSubject = target.dataset.materialSubject as
+      | SubjectCode
+      | undefined;
+    if (step === 3 && materialSubject) {
+      event.preventDefault();
+      addFree(materialSubject);
+      return;
+    }
+
     event.preventDefault();
     if (step === 5) {
       if (!saving) void submit();
-    } else if (!confirmOpen) {
+    } else if (interview.phase !== 'confirming') {
       nextStep();
     }
   }
 
   const aiReady = aiSettings?.enabled === true && aiSettings?.hasKey === true;
+  const aiBusy = interview.phase === 'sending';
+  const aiDraft = interview.draft;
+  const aiSource = interview.source;
+  const interviewDismissed = interview.phase === 'dismissed';
+  const confirmOpen = interview.phase === 'confirming';
 
   return (
     <div className="onboarding" onKeyDown={handleKeyDown}>
@@ -703,6 +734,9 @@ export default function OnboardingPage({
                           />
                           <button
                             type="button"
+                            aria-label={`删除资料 ${
+                              material.title.trim() || subject.label
+                            }`}
                             onClick={() => removeMaterial(material.id)}
                           >
                             删除
@@ -714,6 +748,7 @@ export default function OnboardingPage({
                   <div className="material-add">
                     <input
                       aria-label={`${subject.label}新资料名称`}
+                      data-material-subject={subject.code}
                       placeholder="自由输入资料名称"
                       value={freeTitles[subject.code]}
                       onChange={(event) =>
@@ -785,30 +820,70 @@ export default function OnboardingPage({
                   </label>
                 ))}
 
-                {!aiDraft && !interviewDismissed && (
-                  <button
-                    type="button"
-                    className="primary"
-                    onClick={() => setConfirmOpen(true)}
-                  >
-                    生成追问草案
-                  </button>
-                )}
-
-                {interviewDismissed && (
-                  <div className="onboarding-note">
-                    已跳过 AI 追问，将按档位与资料生成。
-                    <button
-                      type="button"
-                      className="link-button"
-                      onClick={() => setInterviewDismissed(false)}
-                    >
-                      恢复 AI 追问
-                    </button>
+                {confirmOpen && (
+                  <div className="confirm-panel">
+                    <h3>发送前确认</h3>
+                    <p className="muted">
+                      将发送：强度档位、每日容量、每条资料的名称、类型与所属科目，以及三问回答。不含资料备注、版本或日记。
+                    </p>
+                    <dl className="kv">
+                      <dt>强度档位</dt>
+                      <dd>{intensityName(intensity)}</dd>
+                      <dt>每日容量</dt>
+                      <dd>{effectiveCapacity} 分钟</dd>
+                      <dt>资料（名称、类型、科目）</dt>
+                      <dd>
+                        {materialPayload.length > 0 ? (
+                          <ul className="confirm-materials">
+                            {materialPayload.map((material, index) => (
+                              <li key={`${material.subjectCode}-${index}`}>
+                                {material.title}（{kindLabel(material.kind)}）·{' '}
+                                {subjectLabel(material.subjectCode)}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          '（未添加）'
+                        )}
+                      </dd>
+                      <dt>三问回答</dt>
+                      <dd>
+                        <ol className="confirm-answers">
+                          {answers.map((answer, index) => (
+                            <li key={index}>{answer.trim() || '（空）'}</li>
+                          ))}
+                        </ol>
+                      </dd>
+                    </dl>
+                    <div className="onboarding-actions">
+                      <button
+                        type="button"
+                        onClick={() => dispatchInterview({ type: 'cancelConfirm' })}
+                        disabled={aiBusy}
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        className="primary"
+                        onClick={sendConfirmedInterview}
+                        disabled={aiBusy}
+                      >
+                        {aiBusy ? '正在请求…' : '发送'}
+                      </button>
+                    </div>
                   </div>
                 )}
 
-                {aiDraft && !interviewDismissed && (
+                {aiBusy && <p className="muted">正在请求 AI 草案…</p>}
+
+                {draftStale && (
+                  <div className="onboarding-note">
+                    强度、容量、资料或三问回答已变化，旧草案已失效。请重新生成后再决定是否采用。
+                  </div>
+                )}
+
+                {aiDraft && !draftStale && !interviewDismissed && !confirmOpen && (
                   <div className="ai-draft">
                     {aiSource === 'fallback' && (
                       <div className="onboarding-note">
@@ -817,35 +892,36 @@ export default function OnboardingPage({
                     )}
                     <h3>可编辑草案</h3>
                     <label>
-                      容量修正（{capacityAdjust >= 0 ? '+' : ''}
-                      {capacityAdjust} 分钟，最终 {acceptedCapacity} 分钟）
+                      容量修正（{interview.capacityAdjust >= 0 ? '+' : ''}
+                      {interview.capacityAdjust} 分钟，最终 {draftCapacity} 分钟）
                       <input
                         type="range"
                         min={-60}
                         max={60}
                         step={5}
-                        value={capacityAdjust}
+                        value={interview.capacityAdjust}
                         onChange={(event) =>
-                          setCapacityAdjust(Number(event.target.value))
+                          dispatchInterview({
+                            type: 'setCapacityAdjust',
+                            value: Number(event.target.value)
+                          })
                         }
                       />
                     </label>
                     <div className="draft-block">
                       <span className="draft-label">风险科目</span>
-                      {riskSubjects.length === 0 ? (
+                      {interview.riskSubjects.length === 0 ? (
                         <span className="muted">未提出风险科目</span>
                       ) : (
                         <div className="chip-row">
-                          {riskSubjects.map((code) => (
+                          {interview.riskSubjects.map((code) => (
                             <button
                               key={code}
                               type="button"
                               className="chip"
                               title="点击取消这一项"
                               onClick={() =>
-                                setRiskSubjects((current) =>
-                                  current.filter((item) => item !== code)
-                                )
+                                dispatchInterview({ type: 'removeRisk', code })
                               }
                             >
                               {subjectLabel(code)} ×
@@ -856,22 +932,21 @@ export default function OnboardingPage({
                     </div>
                     <div className="draft-block">
                       <span className="draft-label">画像条目</span>
-                      {keptTraits.length === 0 ? (
+                      {interview.traits.length === 0 ? (
                         <span className="muted">没有保留的条目</span>
                       ) : (
                         <ul className="draft-list">
-                          {keptTraits.map((trait) => (
-                            <li key={trait.key}>
+                          {interview.traits.map((trait, index) => (
+                            <li key={`${trait.key}-${index}`}>
                               <span>{trait.text}</span>
                               <button
                                 type="button"
                                 className="link-button"
                                 onClick={() =>
-                                  setKeptTraits((current) =>
-                                    current.filter(
-                                      (item) => item.key !== trait.key
-                                    )
-                                  )
+                                  dispatchInterview({
+                                    type: 'removeTrait',
+                                    key: trait.key
+                                  })
                                 }
                               >
                                 取消
@@ -887,14 +962,15 @@ export default function OnboardingPage({
                     <div className="onboarding-actions">
                       <button
                         type="button"
-                        onClick={() => void sendInterview()}
+                        onClick={requestInterviewConfirm}
                         disabled={aiBusy}
                       >
-                        {aiBusy ? '正在重试…' : '重试 AI'}
+                        重试 AI
                       </button>
                       <button
                         type="button"
-                        onClick={() => setInterviewDismissed(true)}
+                        onClick={() => dispatchInterview({ type: 'skip' })}
+                        disabled={aiBusy}
                       >
                         跳过这一步
                       </button>
@@ -902,13 +978,13 @@ export default function OnboardingPage({
                   </div>
                 )}
 
-                {aiError && (
+                {interview.error && (
                   <div className="form-error">
-                    {aiError}
+                    {interview.error}
                     <button
                       type="button"
                       className="link-button"
-                      onClick={() => void sendInterview()}
+                      onClick={requestInterviewConfirm}
                       disabled={aiBusy}
                     >
                       重试
@@ -916,51 +992,36 @@ export default function OnboardingPage({
                   </div>
                 )}
 
-                {confirmOpen && (
-                  <div className="confirm-panel">
-                    <h3>发送前确认</h3>
-                    <p className="muted">
-                      只会发送以下字段。资料只发送名称，不含备注。
-                    </p>
-                    <dl className="kv">
-                      <dt>强度档位</dt>
-                      <dd>{intensityName(intensity)}</dd>
-                      <dt>每日容量</dt>
-                      <dd>{effectiveCapacity} 分钟</dd>
-                      <dt>资料名称</dt>
-                      <dd>
-                        {materials.length > 0
-                          ? materials.map((m) => m.title.trim()).filter(Boolean).join('、')
-                          : '（未添加）'}
-                      </dd>
-                      <dt>三问回答</dt>
-                      <dd>
-                        <ol className="confirm-answers">
-                          {answers.map((answer, index) => (
-                            <li key={index}>{answer.trim() || '（空）'}</li>
-                          ))}
-                        </ol>
-                      </dd>
-                    </dl>
-                    <div className="onboarding-actions">
-                      <button
-                        type="button"
-                        onClick={() => setConfirmOpen(false)}
-                        disabled={aiBusy}
-                      >
-                        取消
-                      </button>
-                      <button
-                        type="button"
-                        className="primary"
-                        onClick={() => void sendInterview()}
-                        disabled={aiBusy}
-                      >
-                        {aiBusy ? '正在请求…' : '发送'}
-                      </button>
-                    </div>
+                {interviewDismissed && (
+                  <div className="onboarding-note">
+                    已跳过 AI 追问，将按档位与资料生成。
+                    <button
+                      type="button"
+                      className="link-button"
+                      onClick={() =>
+                        dispatchInterview({
+                          type: 'restore',
+                          signature: currentSignature
+                        })
+                      }
+                    >
+                      恢复 AI 追问
+                    </button>
                   </div>
                 )}
+
+                {!confirmOpen &&
+                  !aiBusy &&
+                  !interviewDismissed &&
+                  (!aiDraft || draftStale) && (
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={requestInterviewConfirm}
+                    >
+                      生成追问草案
+                    </button>
+                  )}
               </>
             )}
           </section>
@@ -996,10 +1057,24 @@ export default function OnboardingPage({
               </dd>
               <dt>接受的画像</dt>
               <dd>
-                {aiAccepted
-                  ? keptTraits.length > 0
-                    ? keptTraits.map((trait) => trait.text).join('；')
+                {acceptedInterview
+                  ? acceptedInterview.acceptedTraits &&
+                    acceptedInterview.acceptedTraits.length > 0
+                    ? acceptedInterview.acceptedTraits
+                        .map((trait) => trait.text)
+                        .join('；')
                     : '（保留容量修正，未保留画像条目）'
+                  : '未采用 AI 追问结果'}
+              </dd>
+              <dt>风险科目</dt>
+              <dd>
+                {acceptedInterview
+                  ? acceptedInterview.acceptedRiskSubjects &&
+                    acceptedInterview.acceptedRiskSubjects.length > 0
+                    ? acceptedInterview.acceptedRiskSubjects
+                        .map(subjectLabel)
+                        .join('、')
+                    : '无'
                   : '未采用 AI 追问结果'}
               </dd>
             </dl>
@@ -1055,7 +1130,11 @@ export default function OnboardingPage({
 
         <div className="onboarding-actions">
           {step > 1 && (
-            <button type="button" onClick={previousStep} disabled={saving}>
+            <button
+              type="button"
+              onClick={previousStep}
+              disabled={saving || aiBusy}
+            >
               上一步
             </button>
           )}
@@ -1064,7 +1143,7 @@ export default function OnboardingPage({
               type="button"
               className="primary"
               onClick={nextStep}
-              disabled={saving}
+              disabled={saving || aiBusy || confirmOpen}
             >
               下一步
             </button>
@@ -1075,6 +1154,7 @@ export default function OnboardingPage({
               className="primary"
               onClick={() => void submit()}
               disabled={saving}
+              aria-busy={saving}
             >
               {saving ? '正在建立目标树…' : '完成引导'}
             </button>
