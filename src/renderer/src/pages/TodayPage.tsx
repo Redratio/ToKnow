@@ -28,10 +28,12 @@ import { SectionLabel } from '../components/ui/SectionLabel';
 import { Skeleton } from '../components/ui/Skeleton';
 import { formatChineseDate } from '../lib/format';
 
+// 必须与 src/main/ai/capabilities/taskConcretize.ts 的 buildUserMessage 白名单同步。
 const CONCRETIZE_SENDS = [
-  '当前任务标题与计划分钟',
-  '所属知识节点的标题与权重',
-  '材料库的名称、类型与科目',
+  '当前任务的标题、计划分钟、材料 ID 与材料引用（自由文本）',
+  '所属知识节点的标题、科目代码与权重',
+  '材料库每条的 id、名称、类型、科目代码与版本',
+  '当前强度档位与每日容量分钟',
   '最近 7 天完成时长聚合'
 ];
 

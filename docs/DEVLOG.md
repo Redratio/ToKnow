@@ -974,7 +974,7 @@ P0 在 `src/shared/privacy.ts` 落地访问矩阵并在 `tests/privacy.test.ts` 
   - 状态条：`本周 X.Xh`、7 日柱（高度与 `aria-label`/`title` 同时表达分钟，不只靠颜色）、`连续 N 天`、四科掌握度（名称 + 一位小数 + 细条）。统计读取失败只替换状态条为行内「统计暂时读不到。重试」，不影响主线和打卡。
   - 空态使用刊头文案「今天没有排任务。」+「加一条」；展开为行内表单（`api.createTask`，标题必填，计划分钟 5–600 整数），Enter 提交、Escape 取消、打开后聚焦标题、保存中禁用、失败保留输入。不跳转日历。
   - 加载态按报头/主线/步骤/计时/状态条的真实块形状输出骨架；主数据错误使用行内条 + 重试。
-  - 删除旧 `draft-panel/draft-*` 自定义草稿实现与仅其使用的 CSS，改用 `AiAction` 的确认、运行、草稿、保存状态；`sends` 严格为「当前任务标题与计划分钟 / 所属知识节点的标题与权重 / 材料库的名称、类型与科目 / 最近 7 天完成时长聚合」四项。
+  - 删除旧 `draft-panel/draft-*` 自定义草稿实现与仅其使用的 CSS，改用 `AiAction` 的确认、运行、草稿、保存状态；`sends` 与主进程 `taskConcretize.buildUserMessage` 白名单同步为五项：「当前任务的标题、计划分钟、材料 ID 与材料引用（自由文本） / 所属知识节点的标题、科目代码与权重 / 材料库每条的 id、名称、类型、科目代码与版本 / 当前强度档位与每日容量分钟 / 最近 7 天完成时长聚合」。
   - 草稿字段仍可编辑；提交前把标题截 60、完成标准截 80、步骤截 6 条且每步 1–120 分钟、总计划 10–180 分钟，全部 `Math.round` 为整数，避免服务端 `INVALID_TASK_DRAFT` 直接抛给用户；确认后以新的 `plannedMin` 重置计时区的分钟初值。
 
 ### Task 6 能力保留
@@ -985,10 +985,10 @@ P0 在 `src/shared/privacy.ts` 落地访问矩阵并在 `tests/privacy.test.ts` 
 ### 验证
 - RED：先写 `tests/stats.test.ts`、`tests/format.test.ts`，实现前分别因模块不存在失败。
 - `npm run typecheck`：通过。
-- `npm test`：**205 passed / 27 files**（基线 189 / 25；新增 `stats` 7 例与 `format` 9 例——8 组日期参数 + 1 组非法日期；既有 IPC 通道唯一性检查自动覆盖新通道）。
-- `npm run build`：成功（main 120.08 kB / preload 3.09 kB / renderer 784.02 kB，CSS 33.09 kB）。
+- `npm test`：**207 passed / 27 files**（基线 189 / 25；新增 `stats` 9 例与 `format` 9 例——8 组日期参数 + 1 组非法日期；既有 IPC 通道唯一性检查自动覆盖新通道）。
+- `npm run build`：成功（main 120.13 kB / preload 3.10 kB / renderer 784.16 kB，CSS 33.10 kB）。
 - **隔离 Electron + CDP 实测**（独立 `--user-data-dir`，未触碰真实数据；验证后进程与临时目录已清理）：
-  - 1024×700 真实点击「细化这条」→ 确认面板逐条列出四项发送内容 → 显示「当前是规则结果」→ 草稿出现；把计划分钟改为 `47.6` 后保存，任务变为 `plannedMin: 48`、`specificity: 'concrete'`，步骤落库并刷新。
+  - 1024×700 真实点击「细化这条」→ 确认面板逐条列出五项发送内容 → 显示「当前是规则结果」→ 草稿出现；把计划分钟改为 `47.6` 后保存，任务变为 `plannedMin: 48`、`specificity: 'concrete'`，步骤落库并刷新。
   - 勾选第一步 → `done=true`；计时约 1 秒后结束 → 实际分钟 `1`；填写复盘「验收复盘：公式会背，计算还是慢」并标记完成 → 任务 `status=done`、`actualMin=1`，`daily_log.note` 与打卡表单同步为该原文，按钮变为「更新打卡」。
   - 空态：清空当日任务后显示「今天没有排任务。」与「加一条」；打开表单焦点在标题，Escape 关闭；输入「验收行内任务」/30 分钟后按 Enter，创建成功并成为主线。
   - 1024×700 与 683×467（约 150% 缩放等价）下 `scrollWidth === clientWidth`，无横向滚动；两次运行控制台 error 均为空。
@@ -999,6 +999,12 @@ P0 在 `src/shared/privacy.ts` 落地访问矩阵并在 `tests/privacy.test.ts` 
 - 掌握度服务返回原始均值，渲染层统一显示一位小数；四科按 `order_index` 顺序展示，名称过长时截断并保留可读前缀。
 - 旧草稿面板样式已删除；引导页的 `draft-block/label/list` 与 `.debrief-panel` 仍被其他页面使用，未改动。
 - 未新增运行时依赖；所有数据库读写按 `profile_id` 隔离；`planService` 未新增 `dailyLogRepo` 依赖。
+
+### 修复轮 1（评审）
+- **发送确认白名单**：`CONCRETIZE_SENDS` 从四项补齐为五项，逐项对应 `taskConcretize.buildUserMessage` 的 `profile.intensity/capacityMin`、`materials[].id/title/kind/subjectCode/edition`、`node.title/subjectCode/examWeight`、`task.title/plannedMin/materialId/materialRef` 与 `recentCompletion`；数组上方注明必须与主进程白名单同步。
+- **连续天数口径**：`doneDates` 增加 `actual_min IS NOT NULL`，与 `weekByDay` 对齐，避免 `done` 但无实际分钟的历史数据虚增连续天数。
+- **测试补强**：新增「done + 空 actual_min 夹在连续天中」与「todo / 已删除任务夹在连续天中」两例；科目均值用例给 politics 增加第二个无状态节点，使 `INNER JOIN` 退化会得到 4.0 而非期望的 2.0。
+- **回归**：`npm run typecheck` 通过；`npm test` **207 passed / 27 files**；`npm run build` 成功（main 120.13 kB / preload 3.10 kB / renderer 784.16 kB，CSS 33.10 kB）。
 
 ### 下次从这里开始
 - Task 9：在今日页之外继续接入 `AiAction` 与编辑风组件；保持状态条只读、统计失败隔离和 Task 6 的步骤/计时/复盘契约。

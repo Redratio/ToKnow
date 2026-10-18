@@ -64,7 +64,9 @@ export function getStatsOverview(
     .prepare(
       `SELECT DISTINCT scheduled_date AS date
        FROM task
-       WHERE profile_id = ? AND status = 'done' AND deleted_at IS NULL`
+       WHERE profile_id = ? AND status = 'done'
+         AND actual_min IS NOT NULL
+         AND deleted_at IS NULL`
     )
     .all(profileId) as { date: string }[];
   const doneSet = new Set(doneDates.map((row) => row.date));

@@ -161,6 +161,42 @@ describe('getStatsOverview streak', () => {
     expect(stats.streakDays).toBe(1);
     db.close();
   });
+
+  it('does not continue through a done task without actual minutes', () => {
+    const db = makeTestDb();
+    insertTestProfile(db);
+    addTask(db, 'd-16', '2026-10-16', done({ actualMin: 5 }));
+    addTask(db, 'no-actual', '2026-10-17', done({ actualMin: null }));
+    addTask(db, 'today', '2026-10-18', done({ actualMin: 5 }));
+
+    const stats = getStatsOverview(
+      db,
+      'profile-test',
+      new Date(2026, 9, 18, 12, 0, 0).getTime()
+    );
+    expect(stats.streakDays).toBe(1);
+    // 与柱状同口径：done + 空 actual_min 不计入 10-17。
+    expect(stats.weekByDay[5]).toBe(0);
+    db.close();
+  });
+
+  it('ignores todo and deleted tasks when walking the streak', () => {
+    const db = makeTestDb();
+    insertTestProfile(db);
+    addTask(db, 'd-16', '2026-10-16', done({ actualMin: 5 }));
+    addTask(db, 'todo', '2026-10-17', { actualMin: 5 });
+    addTask(db, 'deleted', '2026-10-17', done({ actualMin: 5 }));
+    db.prepare('UPDATE task SET deleted_at = ? WHERE id = ?').run(123, 'deleted');
+    addTask(db, 'today', '2026-10-18', done({ actualMin: 5 }));
+
+    const stats = getStatsOverview(
+      db,
+      'profile-test',
+      new Date(2026, 9, 18, 12, 0, 0).getTime()
+    );
+    expect(stats.streakDays).toBe(1);
+    db.close();
+  });
 });
 
 describe('getStatsOverview subject mastery', () => {
@@ -188,6 +224,16 @@ describe('getStatsOverview subject mastery', () => {
                1, 3, 4, 1, '2026', NULL, ?, ?, NULL, 'test-device')`
     ).run(insertedAt, insertedAt);
 
+    // politics 有两个节点，但只给其中一个写入状态；均值应为有值节点的一半。
+    db.prepare(
+      `INSERT INTO knowledge_node
+        (id, module_id, parent_id, title, kind, exam_weight, difficulty,
+         target_mastery, order_index, syllabus_version, description,
+         created_at, updated_at, deleted_at, device_id)
+       VALUES ('node-politics-2', 'module-politics', NULL, '节点 politics 2',
+               'chapter', 1, 3, 4, 1, '2026', NULL, ?, ?, NULL, 'test-device')`
+    ).run(insertedAt, insertedAt);
+
     const state = db.prepare(
       `INSERT INTO user_node_state
         (profile_id, node_id, self_rating, mastery, confidence,
@@ -197,6 +243,7 @@ describe('getStatsOverview subject mastery', () => {
     state.run('profile-test', mathOne, 4.1, insertedAt);
     state.run('profile-test', 'node-math-2', 2.2, insertedAt);
     state.run('profile-test', english, 1.5, insertedAt);
+    state.run('profile-test', politics, 4, insertedAt);
     state.run('profile-test', n825, 5, insertedAt);
 
     // 825 的节点与状态全部删除，用来验证“科目无节点 → 0”。
@@ -223,8 +270,8 @@ describe('getStatsOverview subject mastery', () => {
     ]);
     expect(stats.subjects[0].mastery).toBeCloseTo(3.15, 10);
     expect(stats.subjects[1].mastery).toBeCloseTo(1.5, 10);
-    // politics 有节点但没有 user_node_state。
-    expect(stats.subjects[2].mastery).toBe(0);
+    // politics 两个节点中只有一个有 mastery=4，另一个缺失状态按 0。
+    expect(stats.subjects[2].mastery).toBeCloseTo(2, 10);
     expect(stats.subjects[3].mastery).toBe(0);
     db.close();
   });
