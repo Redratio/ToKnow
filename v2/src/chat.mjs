@@ -65,6 +65,7 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
       }
       const capture=archive && !privateMode ? adapter.event(msg,current.saved) : null
       if (msg.method==='item/completed') {
+        if(p.item.type==='webSearch') current.tools.push('webSearch')
         if (p.item.type==='agentMessage') current.reply=p.item.text
         if (p.item.type==='mcpToolCall') {
           current.tools.push(p.item.tool)
@@ -248,7 +249,7 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
       const result=await new Promise((ok,fail)=>{
         current={ok:value=>ok(once?{...value,once:true}:value),fail,tools:[],approved:new Set(),saved:new Set(),
           facts,input:facts?text:undefined}
-        timer=setTimeout(()=>fail(Error('对话超时，请先核对进度再重试。')),120000)
+        timer=setTimeout(()=>fail(Error('对话超时，请先核对进度再重试。')),research && !privateMode?240000:120000)
         client.request('turn/start',{threadId,...(available?contentTurn(text,available):{}),input:[{type:'text',text}]}).catch(fail)
       })
       clearTimeout(timer)

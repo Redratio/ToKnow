@@ -2,6 +2,8 @@
 
 ## 从意图到下一次练习
 
+- 考试通知与考纲附件分别核查。sources.document 区分 notice、syllabus 和 other，只有打开并核对正文后才填 opened=true。官网不可达时使用 research.fallback 搜索高校就业网等转载，核对发布主体、年份和批次，附转载链接并明确缺失项。转载只能作为 academic 或 other，不能由公告推测附件内容。未核实时可先提供明确标注的通用基础练习。
+
 - “可能想学”只探索，不建档。明确要求备考时先 resume_learning、guide_learning（exam=true），缺年份、批次、学历或地区且影响范围时只问最关键的缺口。调查前去掉个人信息，仅用公开考试名、年份、学科和批次检索。打开主办方公告及附件，交叉核对考试类别、版本、适用对象和日期。按调查结果自动拆分知识点与先修关系，区分考纲要求与建议顺序。没有搜索工具、原文打不开或有冲突时标为待核实，不能拿培训机构的转述确定范围。
 - guide_learning 的 draft 只预演。scope 写完整适用范围。sources 存已打开的公开网址、标题、适用范围、核查日、来源类别和概括，禁用私有链接。primary 只是域名和时间筛选结果。nodes 每项 name、requires 和可选 source（原数组从 0 计）。默认先准备近期学习单元，不一次要求用户维护全科结构。先问一道能区分基础的诊断问题。本人明确开始后用 save_learning.course 保存并建立复习计划，未作答写“待诊断”、assistance=unknown，不给成绩。整体替换范围或大改路线前先商量。
 - 实际作答用 save_learning.assessment 指定 node、result 和必要时的 replaces（需 correction）。exercise 填完整题目，attempt 写简短依据。只在亲眼看到独立过程且核实正确时标 observed、none、correct。自述、照抄、提示与看解析如实区分。每次继续先 guide_learning，根据 evidence 版本回查 review_learning。diagnose 先问，workedExample 换个例题示范，fadeHints 减少提示，variation 改条件验迁移，recall 脱稿复习，rest 可结束。实际讲解按用户目标、已有证据、错因、当前可用时间生成。当前要求优先，勿把一次错误解释成长期能力。

@@ -5,6 +5,7 @@
     "node": ">=24.14"
   },
   "scripts": {
+    "probe:course": "node test/course-probe.mjs",
     "library": "node src/book-cli.mjs",
     "bench:library": "node test/library-bench.mjs",
     "bench:citations": "node test/citation-bench.mjs",

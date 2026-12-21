@@ -27,6 +27,13 @@ test('public research, graph ordering, cold start and no implicit writes',t=>{
   const g=api.guide({topic,exam:true,draft:course})
   assert.deepEqual(g.route,['参考方向','支路'])
   assert.deepEqual(g.sources.map(x=>x.tier),['primary','lead','recheck'])
+  assert.deepEqual(g.research.missing,['notice','syllabus'])
+  const notice={...course.sources[1],document:'notice',opened:true}
+  const syllabus={...notice,url:'https://example.sgcc.com.cn/syllabus.pdf',document:'syllabus'}
+  const evidence=sources=>api.guide({topic,exam:true,draft:{...course,sources}}).research
+  assert.deepEqual(evidence([notice,{...syllabus,opened:false}]).missing,['syllabus'])
+  assert.deepEqual(evidence([notice,{...syllabus,kind:'academic'}]).missing,['syllabus'])
+  assert.equal(evidence([notice,syllabus]),undefined)
   assert.equal(api.resume({topic}).version,0)
   for(const requires of [['支路'],['缺课']])
     assert.throws(()=>guideInput.parse({topic,draft:{...course,nodes:[{name:'支路',requires}]}}))

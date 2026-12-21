@@ -28,7 +28,7 @@ export async function connect(home,onEvent=()=>{},{subscription=false,options=[]
   function send(message) {
     if (!stopped && proc.stdin.writable) proc.stdin.write(JSON.stringify(message)+'\n')
   }
-  function request(method,params) {
+  function request(method,params,retry=true) {
     return new Promise((ok,fail)=>{
       if(stopped || closing) return fail(Error('Codex unavailable'))
       const token = ++id
@@ -38,6 +38,10 @@ export async function connect(home,onEvent=()=>{},{subscription=false,options=[]
       },20000)
       pending.set(token, msg=>{
         clearTimeout(timeout)
+        if(subscription && method==='account/read' && msg.error?.message==='workspace routing discovery timed out') {
+          if(retry) return ok(request(method,params,false))
+          return fail(Error('Codex 工作区路由发现超时，未发出模型请求。'))
+        }
         if (msg.error) fail(Error(method+': '+(subscription?'request failed':msg.error.message)))
         else ok(msg.result)
       })
@@ -64,15 +68,28 @@ export async function connect(home,onEvent=()=>{},{subscription=false,options=[]
     pending.get(msg.id)?.(msg)
     pending.delete(msg.id)
   })
-  const exited = new Promise(done=>proc.on('close',code=>{
-    disconnect('Exited '+code)
-    done()
-  }))
+  const exited = new Promise(done=>{
+    proc.once('close',code=>{disconnect('Exited '+code);done()})
+    // Descendants on Windows may keep a pipe open after app-server exits.
+    proc.once('exit',code=>{
+      if(closing) {
+        proc.stdout.destroy()
+        proc.stderr.destroy()
+        disconnect('Exited '+code)
+        done()
+      }
+    })
+  })
   async function close() {
     if(closing) return exited
     closing=true
     proc.stdin.end()
-    const stop = setTimeout(()=>proc.kill(),2000)
+    const stop = setTimeout(()=>{
+      proc.kill()
+      proc.stdin.destroy()
+      proc.stdout.destroy()
+      proc.stderr.destroy()
+    },2000)
     await exited
     clearTimeout(stop)
   }

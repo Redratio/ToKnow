@@ -10,7 +10,8 @@ const source=z.object({title:line,url:z.string().url().max(600).refine(s=>{
       /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(u.hostname) && !u.hostname.endsWith('.local') &&
       !/[?&](token|key|password|auth|signature)=/i.test(s) && recordingIntent(s)==='normal' && !likelySensitive(s)
   } catch {return false}
-}),kind:z.enum(['official','academic','other']),scope:line,checked:z.string().date(),finding:line}).strict()
+}),kind:z.enum(['official','academic','other']),scope:line,checked:z.string().date(),finding:line,
+  document:z.enum(['notice','syllabus','other']).optional(),opened:z.boolean().optional()}).strict()
 const node=z.object({name,requires:z.array(name).max(12).default([]),source:z.number().int().min(0).optional()}).strict()
 export function ordered(nodes) {
   const byName=new Map(nodes.map(n=>[n.name,n]))
@@ -90,8 +91,12 @@ export function guidance(sql,q,allowed,services,now=Date.now()) {
   const c=q.draft??(current && JSON.parse(current.data))
   const scope=c?.scope??q.topic
   const sources=(c?.sources??[]).map((s,index)=>({...rank(s,scope,now),index}))
-  const research=q.exam && (!sources.some(s=>s.tier==='primary') || !/20\d\d/.test(scope))?
-    {queries:[scope+' 招聘公告 官网',scope+' 考试大纲 官方 附件'],requirements:'unverified'}:undefined
+  const required=/国家电网|国网/.test(scope)?['notice','syllabus']:['syllabus']
+  const missing=required.filter(doc=>!sources.some(s=>s.tier==='primary' && s.opened && s.document===doc &&
+    new URL(s.url).pathname!=='/'))
+  const research=q.exam && (missing.length || !/20\d\d/.test(scope))?
+    {queries:[scope+' 招聘公告 官网',scope+' 考试大纲 官方 附件'],missing,
+      fallback:scope+' site:edu.cn 公告 原文 来源',requirements:'unverified'}:undefined
   if(!c) return {research,action:'prepare',courseVersion:0}
   const history=sql("SELECT version,payload,created_at FROM revisions WHERE topic=? AND json_type(payload,'$.assessment')='object' AND json_extract(payload,'$.assessment.node')=? ORDER BY version DESC LIMIT 12")
   const nodes=ordered(c.nodes).map(n=>({...n,...mastery(history.all(q.topic,n.name).filter(r=>allowed(r.version)),now)}))
