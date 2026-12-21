@@ -19,6 +19,7 @@ const actions=new Map([
   ['edit_daily',(s,q)=>s.daily.edit(q)],
   ['resume_learning',(s,q)=>s.conversation().resume(q)],
   ['review_learning',(s,q)=>s.conversation().review(q)],
+  ['guide_learning',(s,q)=>s.conversation().guide(q)],
   ['resolve_citations',(s,q)=>s.conversation().resolveReview(q)],
   ['revise_exercise',(s,q)=>s.conversation().reviseExercise(q)],
   ['save_learning',(s,q)=>{

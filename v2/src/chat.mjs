@@ -25,7 +25,7 @@ export async function approveUpdate(p,confirm) {
 }
 
 // One thread per chat. After an opt-out, start a fresh isolated thread without memory tools.
-export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSensitive,transport=connect,topic,context,infer,onReply,onUsage}={}) {
+export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSensitive,transport=connect,topic,context,infer,onReply,onUsage,research=false}={}) {
   const budget=semanticBudget()
   const resolvePreference=infer && preferenceResolver(infer,onUsage,budget)
   const choice=chooseTopic({...context,explicit:query.parse({topic}).topic??context?.explicit})
@@ -95,7 +95,7 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
     const topicUid=!privateMode && selected?(store.objects.locate('learning',selected)?.uid??'none'):undefined
     const options=learningOptions(dataDir,topicUid,true)
     if (privateMode) options.push('-c','mcp_servers.toknow.enabled=false')
-    const next=await transport(dir,msg=>{if(run===generation) observe(msg)},{subscription:true,options,
+    const next=await transport(dir,msg=>{if(run===generation) observe(msg)},{subscription:true,options,research:research && !privateMode,
       onDisconnect() {
         if(run!==generation) return
         disconnected=true

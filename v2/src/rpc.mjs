@@ -7,12 +7,12 @@ export function probeEnv(home) {
     if(process.env[name]) env[name]=process.env[name]
   return env
 }
-export async function connect(home,onEvent=()=>{},{subscription=false,options=[],onForm,onDisconnect}={}) {
+export async function connect(home,onEvent=()=>{},{subscription=false,options=[],onForm,onDisconnect,research=false}={}) {
   const env = probeEnv(subscription ? process.env.CODEX_HOME : home)
   const args = ['app-server','--listen','stdio://']
   if (subscription) args.push('-c','model_provider="openai"','-c','project_doc_max_bytes=0',
     '-c','features.multi_agent=false','-c','features.hooks=false','-c','features.apps=false',
-    '-c','web_search="disabled"','-c','model_reasoning_effort="low"')
+    '-c',research?'web_search="live"':'web_search="disabled"','-c','model_reasoning_effort="low"')
   const proc = spawn('codex',[...args,...options],{cwd:home,env,windowsHide:true})
   const pending = new Map()
   let id = 0,stopped=false,closing=false

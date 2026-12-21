@@ -1,0 +1,76 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtempSync,rmSync} from 'node:fs'
+import {join} from 'node:path'
+import {tmpdir} from 'node:os'
+import {openStore} from '../src/store.mjs'
+import {operation} from '../src/modules/approval.mjs'
+import {guideInput} from '../src/modules/course.mjs'
+
+const topic='国家电网二批电工类考试'
+const scope='2099 年'+topic
+const source={scope,title:'合成公告',kind:'official',checked:new Date().toISOString().slice(0,10),finding:'仅作测试'}
+const course={scope,sources:[{...source,url:'https://sgcc.com.cn.example.org/demo'},
+  {...source,url:'https://example.sgcc.com.cn/demo'},{...source,url:'https://example.sgcc.com.cn/old',scope:'其他批次'}],
+  nodes:[{name:'支路',requires:['参考方向'],source:1},{name:'参考方向'}]}
+function setup(t) {
+  const root=mkdtempSync(join(tmpdir(),'tk-course-'))
+  const s=openStore(root,'demo'),api=s.conversation()
+  t.after(()=>{s.close();rmSync(root,{recursive:true,force:true})})
+  const save=(expectedVersion,more={})=>api.save(operation({topic,expectedVersion,attempt:'测试记录',basis:'observed',
+    assistance:'none',nextExercise:'下一题',...more}))
+  return {s,api,save}
+}
+test('public research, graph ordering, cold start and no implicit writes',t=>{
+  const {api}=setup(t)
+  assert.equal(api.guide({topic,exam:true}).research.queries.length,2)
+  const g=api.guide({topic,exam:true,draft:course})
+  assert.deepEqual(g.route,['参考方向','支路'])
+  assert.deepEqual(g.sources.map(x=>x.tier),['primary','lead','recheck'])
+  assert.equal(api.resume({topic}).version,0)
+  for(const requires of [['支路'],['缺课']])
+    assert.throws(()=>guideInput.parse({topic,draft:{...course,nodes:[{name:'支路',requires}]}}))
+})
+test('only a daily request uses an active time window and the current statement wins',t=>{
+  const {s,api,save}=setup(t)
+  save(0,{course})
+  const user='我现在只有10分钟。'
+  const sourceId='codex:session:1'
+  s.archive({policy:'record',conversationId:'session',sourceId,user,assistant:'好的'})
+  s.profile.fromTurn(sourceId,user)
+  assert.equal(api.guide({topic}).minutes,25)
+  assert.equal(api.guide({topic,today:true}).minutes,10)
+  assert.equal(api.guide({topic,today:true,minutes:18}).minutes,18)
+  const scoped=s.conversation({topicUid:s.objects.locate('learning',topic).uid})
+  assert.equal(scoped.guide({topic,today:true}).minutes,25)
+})
+test('attempts adapt, correction re-locks dependent skill, agenda is aggregated and scope enforced',t=>{
+  const {s,api,save}=setup(t)
+  assert.equal(save(0,{course,assistance:'unknown',basis:'self_report'}).status,'saved')
+  assert.deepEqual(api.resume({topic}).schedule.plan.route,['参考方向','支路'])
+  const assessment={node:'参考方向',result:'correct'}
+  assert.equal(save(1,{assessment,exercise:'题甲',assistance:'solution'}).status,'saved')
+  assert.equal(api.guide({topic}).action,'workedExample')
+  save(2,{assessment,exercise:'题乙'})
+  assert.equal(api.guide({topic}).action,'variation')
+  save(3,{assessment,exercise:'题乙'})
+  assert.equal(api.guide({topic}).next,'参考方向')
+  save(4,{assessment,exercise:'变式丙'})
+  assert.equal(api.guide({topic}).next,'支路')
+  assert.equal(api.resume({topic}).schedule.pending?.intervalDays,4)
+  assert.equal(save(5,{basis:'correction',assessment:{...assessment,result:'incorrect',replaces:5}}).status,'saved')
+  assert.equal(api.guide({topic}).next,'参考方向')
+  assert.equal(save(6,{assessment:{...assessment,node:'无关'}}).status,'verify_course')
+  assert.equal(api.resume({topic}).schedule.pending,null)
+  assert.equal(api.resume({topic}).schedule.plan.intervalDays,1)
+  const due=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10)
+  for(let i=0;i<3;i++) s.daily.create({category:'task',title:'不返回标题'+i,due})
+  const result=api.guide({topic,today:true})
+  assert.equal(result.minutes,12)
+  assert.equal(result.dueTasks,3)
+  assert.ok(!JSON.stringify(result).includes('不返回标题'))
+  assert.equal(api.guide({topic,energy:'low',minutes:5}).minutes,5)
+  assert.equal(s.conversation({topicUid:'none'}).guide({topic}).status,'skipped')
+  s.access.pause(true)
+  assert.equal(api.guide({topic}).status,'skipped')
+})

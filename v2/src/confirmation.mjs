@@ -48,6 +48,13 @@ export function describeUpdate(q) {
   if(q.action==='date_learning') return title+'补记 '+quote(q.description)+'\n'+
     (q.basis==='estimated'?'估计范围  ':'发生时间  ')+q.happened+(q.ends?' 至 '+q.ends+'（不含）':'')
   const lines=[title+'保存进度（'+basis[q.basis]+'，'+help[q.assistance]+'）']
+  if(q.course) {
+    lines.push('学习范围  '+quote(q.course.scope))
+    for(const s of q.course.sources) lines.push(quote(s.title)+' '+quote(s.url)+' '+quote(s.finding))
+    for(const n of q.course.nodes) lines.push(quote(n.name)+(n.requires.length?'  先学 '+n.requires.map(quote).join('、'):''))
+  }
+  if(q.assessment) lines.push('本次判断  '+quote(q.assessment.node)+' '+({correct:'正确',partial:'部分正确',incorrect:'错误',uncertain:'待核实'})[q.assessment.result]+
+    (q.assessment.replaces?'，更正记录 '+q.assessment.replaces:''))
   if(q.exercise) lines.push('本次练习  '+quote(q.exercise))
   lines.push(quote(q.attempt),'下一题  '+quote(q.nextExercise))
   for(const ref of q.citations??[]) lines.push(({exercise:'本题',nextExercise:'下一题',concept:'知识点'})[ref.role]+

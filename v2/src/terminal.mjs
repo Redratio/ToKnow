@@ -21,6 +21,7 @@ if (mode==='codex') {
   process.exitCode=code??1
 } else if (mode==='toknow') {
   const {values}=parseArgs({args:process.argv.slice(3),options:{
+    research:{type:'boolean'},
     'progress-only':{type:'boolean'},'no-semantic':{type:'boolean'},'show-usage':{type:'boolean'},topic:{type:'string'}
   }})
   if(values.topic!==undefined && (!values.topic.trim() || values.topic.trim().length>120))
@@ -28,7 +29,7 @@ if (mode==='codex') {
   const rl=createInterface({input:process.stdin,output:process.stdout})
   const archive=!values['progress-only']
   let displayed=false
-  const session=await chat({archive,topic:values.topic,
+  const session=await chat({archive,topic:values.topic,research:values.research,
     infer:values['no-semantic']?undefined:inferPreference,
     onUsage:values['show-usage']?({attempt,limit,elapsedMs,reason})=>{
       const reasons={busy:'已有判断进行中',cooldown:'暂时冷却',quota:'额度紧张',limit:'达到本地上限',reserved:'留给上轮档案的补充'}

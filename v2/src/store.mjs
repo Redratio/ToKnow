@@ -49,16 +49,18 @@ export function services(db) {
   const excerpts=passages(db,registry,dates)
   const context=contextService(db,registry,policy,claims,excerpts)
   const time=eventTime(db,registry,policy.guard)
+  const agenda=daily(db,registry,policy)
+  const persona=profile(db,registry,policy,ledger,messages)
   return {
     ...progress.public,...messages.public,access:policy.public,
-    daily:daily(db,registry,policy),
+    daily:agenda,
     attention:attention(db,policy,progress),
-    conversation:scope=>conversation(db,registry,policy,progress,schedule.public,time,context,scope),
+    conversation:scope=>conversation(db,registry,policy,progress,schedule.public,time,context,scope,{daily:agenda,profile:persona}),
     objects:registry.public,relations:relations(db,registry,policy),
     resources:resources(db,registry,policy),documents:documents(db,registry),...queries(db),
     library:library(db,registry,policy,progress),
     memory:claims,context,
-    profile:profile(db,registry,policy,ledger,messages),
+    profile:persona,
     retention:retention(db,registry,policy.guard),time,
     provenance:provenance(db,registry),
     audit:audit(db,policy.public),

@@ -36,6 +36,24 @@ function fixture(t) {
   return {root,owner,connect}
 }
 
+test('exam opening, grouped assessment and transfer recommendation work across tools',async t=>{
+  const {connect}=fixture(t)
+  const a=await connect({mode:'assistant'}),b=await connect({mode:'assistant',host:'archive'})
+  const topic='国家电网二批电工类考试'
+  const init=await a.call('guide_learning',{topic,exam:true})
+  assert.equal(init.action,'prepare')
+  const course={scope:topic,sources:[],nodes:[{name:'练习',requires:['基础']},{name:'基础'}]}
+  const snapshot={topic,course,basis:'self_report',expectedVersion:0,attempt:'待诊断',assistance:'unknown',nextExercise:'题一'}
+  assert.equal((await a.call('save_learning',snapshot)).status,'saved')
+  assert.equal((await b.call('guide_learning',{topic})).next,'基础')
+  const {course:omit,...progress}=snapshot
+  assert.equal((await a.call('save_learning',{...progress,expectedVersion:1,basis:'observed',assistance:'none',
+    exercise:'题一',attempt:'独立完成',nextExercise:'题二',assessment:{node:'基础',result:'correct'}})).status,'saved')
+  const next=await b.call('guide_learning',{topic,energy:'low',today:true})
+  assert.equal(next.action,'variation')
+  assert.equal(next.minutes,8)
+  assert.deepEqual(next.nodes[0].evidence,[2])
+})
 test('hosted chat reads native excerpts but cannot bypass verified archive capture',async t=>{
   const {connect}=fixture(t)
   const a=await connect({mode:'assistant'})
@@ -80,7 +98,7 @@ test('two assistant clients share tasks without changing the learning context',a
   assert.equal((await a.call('resume_learning')).version,1)
   const scoped=await connect({mode:'assistant',topicUid:owner.objects.locate('learning','Rust').uid})
   assert.deepEqual((await scoped.client.listTools()).tools.map(t=>t.name).sort(),
-    ['date_learning','decide_learning_plan','find_material','plan_learning','read_figure','read_material','resolve_citations','resume_learning','review_learning','revise_exercise','save_learning'])
+    ['date_learning','decide_learning_plan','find_material','guide_learning','plan_learning','read_figure','read_material','resolve_citations','resume_learning','review_learning','revise_exercise','save_learning'])
 })
 
 test('assistant can locate a shared exam passage and recheck its version but cannot read another topic',async t=>{
@@ -162,7 +180,7 @@ test('conversation MCP hands dates and routes to fresh ToKnow and applies progre
   const {root,owner,connect}=fixture(t)
   const {client,call}=await connect()
   assert.deepEqual((await client.listTools()).tools.map(x=>x.name).sort(),
-    ['date_learning','decide_learning_plan','plan_learning','resolve_citations','resume_learning','review_learning','revise_exercise','save_learning'])
+    ['date_learning','decide_learning_plan','guide_learning','plan_learning','resolve_citations','resume_learning','review_learning','revise_exercise','save_learning'])
   const {policy,requestId,sourceId,...one}=first
   const {policy:p,requestId:r,sourceId:s,...two}=corrected
   assert.equal((await call('save_learning',one)).status,'saved')

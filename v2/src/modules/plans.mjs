@@ -94,9 +94,25 @@ export function plans({sql,transaction,view},catalog,policy) {
   }
   // Evidence of needing help shortens the next interval. No automatic mastery
   // judgement from reading time or an unverified inference.
-  function onProgress(item) {
+  function onProgress(item,adaptive) {
     const obj=catalog.find('learning',item.topic)
     const old=row(obj.id)
+    // An unconfirmed interval derived from an older answer cannot survive a correction.
+    if(adaptive?.route && old?.pending && item.basis==='correction') {
+      const p=JSON.parse(old.pending)
+      if(p.reasons.length===1 && p.reasons[0]==='frequency' && JSON.stringify(p.plan.route)===old.route &&
+        JSON.stringify(p.plan.resources)===old.resources) {
+        sql('UPDATE study_plans SET pending=NULL WHERE topic=?').run(obj.id)
+        old.pending=null
+      }
+    }
+    if(adaptive?.route && !old?.pending) {
+      const prior=old?unpack(old):null
+      const resources=prior?.resources.filter(uid=>usable(obj,uid))??[]
+      return applyProposal({topic:obj.uid,expectedVersion:old?.revision??0,sourceVersion:obj.version,
+        plan:{route:item.course || !prior?adaptive.route:prior.route,resources,intervalDays:adaptive.intervalDays}})
+    }
+    if(item.assessment || item.course) return
     if(!old || old.pending || item.basis==='inference') return
     const p=unpack(old)
     p.resources=p.resources.filter(x=>usable(obj,x))

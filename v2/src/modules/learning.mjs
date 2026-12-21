@@ -1,4 +1,5 @@
 import { change,query } from './contracts.mjs'
+import {acceptable,guidance} from './course.mjs'
 import { containsSecret,likelySensitive,recordingIntent } from '../core/privacy.mjs'
 import { hash } from './chapters.mjs'
 import { prepareRefs,storeRefs,studySources } from './citations.mjs'
@@ -59,6 +60,7 @@ export function learning({sql,transaction,view},catalog,canDerive,policy,onProgr
       const {version} = resume({topic:item.topic})
       if (version !== item.expectedVersion) return {status:'conflict',version}
       if (!version && item.basis === 'correction') return {status:'missing_original'}
+      if(!acceptable(sql,item,v=>accessible(item.topic,channel??'local',agent,v))) return {status:'verify_course'}
       const inherit=!version || !channel || accessible(item.topic,channel,agent,version)
       const refs=prepareRefs(sql,catalog,policy,inherit?item:{...item,expectedVersion:0},channel==='external')
       if(!refs) return {status:'verify_material'}
@@ -66,7 +68,9 @@ export function learning({sql,transaction,view},catalog,canDerive,policy,onProgr
         .run(item.topic,version+1,item.requestId,item.sourceId,payload)
       publishLearning(catalog,item,version+1)
       storeRefs(sql,item.topic,version+1,refs)
-      onProgress(item)
+      const adaptive=(item.course || item.assessment) && guidance(sql,{topic:item.topic},
+        v=>accessible(item.topic,channel??'local',agent,v))
+      onProgress(item,adaptive)
       return {status:'saved',version:version+1}
     })
   }

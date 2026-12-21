@@ -1,4 +1,5 @@
 import {z} from 'zod'
+import {guideInput,guidance} from './course.mjs'
 import {query} from './contracts.mjs'
 import {pendingSQL,studySources,reviewSelection,editExercise} from './citations.mjs'
 import {recordingIntent,likelySensitive} from '../core/privacy.mjs'
@@ -33,9 +34,17 @@ const clean=p=>p && [p.topic,p.attempt,p.nextExercise].every(safe)
 
 // All calls resolve a topic through the same scoped assistant. No object identifiers,
 // attachment bytes, paths, raw turns, consent management or SQL cross the bridge.
-export function conversation({sql,view,transaction},catalog,policy,progress,plans,time,context,{topicUid}={}) {
+export function conversation({sql,view,transaction},catalog,policy,progress,plans,time,context,{topicUid}={},services) {
   const assistant=progress.public.forAssistant('external',{topicUid})
   const allowed=(name,v)=>progress.accessible(name,'external',undefined,v)
+  function guide(input) {
+    const q=guideInput.parse(input)
+    return view(()=>{
+      if(policy.guard.paused() || !allowed(q.topic) ||
+        (topicUid!==undefined && (!state(q) || catalog.find('learning',q.topic)?.uid!==topicUid))) return blocked
+      return guidance(sql,q,v=>allowed(q.topic,v),topicUid===undefined?services:undefined)
+    })
+  }
   function state(q) {
     const current=assistant.resume(query.parse({topic:q.topic}))
     if(!current.version || !clean(current)) return
@@ -54,7 +63,7 @@ export function conversation({sql,view,transaction},catalog,policy,progress,plan
     return {...t,happened:iso(t.happened),ends:iso(t.ends)}
   }
   function project(p) {
-    if(!p || p.route.length>16 || !p.route.every(safe)) return
+    if(!p || p.route.length>64 || !p.route.every(safe)) return
     return {route:p.route,intervalDays:p.intervalDays}
   }
   function schedule(obj) {
@@ -111,6 +120,7 @@ export function conversation({sql,view,transaction},catalog,policy,progress,plan
         const evidence=studySources(sql,policy,q.topic,row.version,true,true,q.material,matches)
         if((q.material && !evidence.sources) || (q.needsCheck && !evidence.needsCheck)) continue
         entries.push({version:row.version,historical:row.version!==obj.version,
+          ...(item.assessment?{assessment:item.assessment}:{}),
           ...(item.exercise?{exercise:item.exercise}:{}),...(evidence.sources?{nextExercise:item.nextExercise,...evidence}:{}),
           recordedAt:row.created_at,event:event(obj,row.version),basis:item.basis,
           assistance:item.assistance,attempt:item.attempt.slice(0,500)})
@@ -173,7 +183,7 @@ export function conversation({sql,view,transaction},catalog,policy,progress,plan
       return editExercise(sql,catalog,policy,q,allowed,save)
     })
   }
-  return Object.freeze({resume,review,propose,annotate,decide,save:assistant.save,
+  return Object.freeze({resume,review,guide,propose,annotate,decide,save:assistant.save,
     previewExercise:q=>edit(q,false),reviseExercise:q=>edit(q,true),
     previewReview:q=>resolve(q,false),resolveReview:q=>resolve(q,true)})
 }
