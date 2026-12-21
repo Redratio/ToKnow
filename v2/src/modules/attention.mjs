@@ -1,0 +1,95 @@
+import {randomUUID} from 'node:crypto'
+import {z} from 'zod'
+import {likelySensitive,recordingIntent} from '../core/privacy.mjs'
+
+const minute=60000
+const day=1440*minute
+const quiet=ms=>new Date(ms).getHours()<8 || new Date(ms).getHours()>=22
+const safe=s=>recordingIntent(s)==='normal' && !likelySensitive(s)
+export const opening=z.object({moment:z.enum(['planning','break','focused'])}).strict()
+export const setting=z.object({minutes:z.number().int().min(0).max(525600)}).strict()
+
+// Explicit reminders and optional suggestions never spend each other's budgets.
+export function attention({sql,transaction,view},policy,progress) {
+  const next=()=>sql('SELECT wake FROM reminders WHERE wake IS NOT NULL ORDER BY wake LIMIT 1').get()?.wake
+  const permitted=id=>{
+    const item=sql(`SELECT o.origin FROM available o JOIN daily_entries d ON d.object_id=o.id
+      JOIN reminders r ON r.object_id=o.id WHERE o.id=? AND d.current=1 AND d.done=0
+      AND d.version=o.version AND d.remindAt IS NOT NULL`).get(id)
+    return !!item && policy.canUse('daily',item.origin,'local')
+  }
+  function take(now) {
+    const wake=next()
+    if(wake===undefined || wake>now) return
+    return transaction(()=>{
+      const due=sql(`SELECT object_id FROM reminders WHERE wake<=? ORDER BY wake LIMIT 64`).all(now)
+      const ticket=randomUUID()
+      let count=0
+      for(const row of due) {
+        const ok=permitted(row.object_id)
+        sql('UPDATE reminders SET ticket=?,wake=? WHERE object_id=?')
+          .run(ok?ticket:null,now+(ok?minute:5*minute),row.object_id)
+        if(ok) count++
+      }
+      if(count) return ticket
+    })
+  }
+  function ready(ticket,now) {
+    return view(()=>sql('SELECT object_id FROM reminders WHERE ticket=? AND wake>? AND at_ms<=?')
+      .all(ticket,now,now).filter(r=>permitted(r.object_id)).map(r=>r.object_id))
+  }
+  function finish(ticket,ids,ok,now) {
+    transaction(()=>{
+      for(const id of ids) {
+        if(ok) sql('UPDATE reminders SET sent=?,wake=NULL,ticket=NULL WHERE object_id=? AND ticket=?')
+          .run(now,id,ticket)
+        else sql(`UPDATE reminders SET failures=failures+1,ticket=NULL,wake=?+min(60,1<<min(6,failures))*60000
+          WHERE object_id=? AND ticket=?`).run(now,id,ticket)
+      }
+    })
+  }
+  function silence(input,now=Date.now()) {
+    const {minutes}=setting.parse(input)
+    return transaction(()=>{
+      if(policy.guard.paused()) return {status:'skipped'}
+      const until=minutes?now+minutes*minute:0
+      sql('UPDATE attention_settings SET quiet_until=? WHERE id=1').run(until)
+      return {status:'saved',until}
+    })
+  }
+  function offer(input,now=Date.now()) {
+    const {moment}=opening.parse(input)
+    if(moment==='focused' || quiet(now)) return {}
+    return transaction(()=>{
+      if(policy.guard.paused()) return {}
+      const {quiet_until,last_offer}=sql('SELECT * FROM attention_settings WHERE id=1').get()
+      if(quiet_until>now || last_offer>now-day) return {}
+      const date=new Date(now)
+      const today=new Date(now-date.getTimezoneOffset()*minute).toISOString().slice(0,10)
+      const tasks=sql(`SELECT d.object_id AS id,d.version,d.title,d.due,o.origin FROM daily_entries d
+        CROSS JOIN available o ON o.id=d.object_id WHERE d.current=1 AND d.done=0 AND d.remindAt IS NULL
+        AND d.due>=? AND d.due<? ORDER BY d.due LIMIT 24`).all(today,today+'T~')
+      const reviews=sql(`SELECT o.id,o.version,o.origin FROM study_plans p CROSS JOIN available o ON o.id=p.topic
+        WHERE p.due<=? AND p.source_version=o.version AND p.pending IS NULL ORDER BY p.due LIMIT 12`).all(now)
+      for(const item of [...tasks,...reviews]) {
+        const level=policy.guard.level(item.id)
+        if(level && level!=='ordinary') continue
+        const seen=sql('SELECT version,shown FROM attention WHERE object_id=?').get(item.id)
+        if(seen && (seen.version===item.version || seen.shown>now-3*day)) continue
+        let suggestion
+        if(item.due) {
+          if(!safe(item.title) || !policy.canUse('daily',item.origin,'external')) continue
+          suggestion={kind:'task',title:item.title,due:item.due,reason:'今天到期且尚未标记完成，可核对进展'}
+        } else {
+          if(!safe(item.origin) || !progress.accessible(item.origin,'external',undefined,item.version)) continue
+          suggestion={kind:'review',topic:item.origin,reason:'到了原定复习时间，可以做一道短练习'}
+        }
+        sql('INSERT OR REPLACE INTO attention VALUES(?,?,?)').run(item.id,item.version,now)
+        sql('UPDATE attention_settings SET last_offer=? WHERE id=1').run(now)
+        return {suggestion}
+      }
+      return {}
+    })
+  }
+  return {next,take,ready,finish,offer,silence}
+}

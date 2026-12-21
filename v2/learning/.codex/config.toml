@@ -1,0 +1,4 @@
+# Open v2/learning as the project root. Only this project's Codex sessions use the bridge.
+[mcp_servers.toknow]
+command = "node"
+args = ["./memory.mjs"]

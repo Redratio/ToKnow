@@ -1,0 +1,35 @@
+{
+  "name": "toknow-core",
+  "version": "0.1.0",
+  "engines": {
+    "node": ">=24.14"
+  },
+  "scripts": {
+    "library": "node src/book-cli.mjs",
+    "bench:library": "node test/library-bench.mjs",
+    "bench:citations": "node test/citation-bench.mjs",
+    "probe:pdf": "node test/pdf-probe.mjs",
+    "probe:library": "node test/library-probe.mjs",
+    "reminders": "node src/worker.mjs",
+    "reminders:recover": "node src/login.mjs",
+    "startup": "powershell.exe -NoProfile -NonInteractive -File scripts/startup.ps1",
+    "codex": "node src/terminal.mjs codex",
+    "chat": "node src/terminal.mjs toknow",
+    "test": "node --test \"test/*.test.mjs\"",
+    "data": "node src/maintenance/cli.mjs",
+    "bench": "node test/scale.mjs",
+    "bench:mixed": "node test/workload.mjs",
+    "probe": "node test/codex.mjs",
+    "probe:form": "node test/desktop-form.mjs",
+    "probe:quota": "node test/quota-probe.mjs",
+    "dialogue": "node test/dialogue.mjs",
+    "start": "node src/server.mjs"
+  },
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "pngjs": "^7.0.0",
+    "zod": "^3.25.76"
+  },
+  "private": true
+}

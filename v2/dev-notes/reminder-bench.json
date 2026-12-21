@@ -1,0 +1,10 @@
+{
+  "platform": "win32",
+  "node": "v24.20.0",
+  "pending": 5000,
+  "samples": 1000,
+  "probeP95ms": 0.0045,
+  "query": [
+    "SEARCH reminders USING COVERING INDEX reminders_next (wake>?)"
+  ]
+}

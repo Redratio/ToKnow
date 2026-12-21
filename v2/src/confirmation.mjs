@@ -1,0 +1,57 @@
+// Quote user/model text so it cannot add prompts or terminal controls.
+const quote=value=>JSON.stringify(value).replace(/[\u007f-\u009f\u2028-\u202e\u2066-\u2069]/gu,
+  c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'))
+const plan=p=>p.route.map(quote).join(' → ')+'，每 '+p.intervalDays+' 天复习'
+const basis={correction:'纠正',self_report:'自述',observed:'观察',inference:'推测'}
+const help={none:'独立完成',hint:'用过提示',solution:'看过解析',unknown:'帮助程度未知'}
+
+export function describeUpdate(q) {
+  if(q.action==='profile_proposal') {
+    const operation={report:'新增偏好',past:'标为过去状态',reject:'标为记错',narrow:'限定适用范围'}
+    return [operation[q.operation],quote(q.scope),quote(q.facet),quote(q.layer),
+      q.previous && '原记录 '+quote(q.previous),q.subject && '仅限 '+quote(q.subject),
+      '本次原话 '+quote(q.text)].filter(Boolean).join(' · ')
+  }
+  if(q.action==='quiet_suggestions') return q.minutes?'普通建议暂停 '+q.minutes+' 分钟，约定提醒照常。':'恢复普通建议'
+  if(q.action==='add_daily'||q.action==='edit_daily') {
+    const show=item=>[quote(item.title),item.detail&&quote(item.detail),
+      item.category==='task' && (item.done?'已完成':'待办')+' · '+(item.due??'未定日期'),
+      item.category==='task' && (!item.done && item.remindAt?'提醒 '+item.remindAt:'无提醒')].filter(Boolean).join('  ')
+    if(q.previous) {
+      const next={...q.previous,...q}
+      if(q.previous.remindAt && q.previous.remindAt===q.previous.due && !('remindAt' in q)) next.remindAt=next.due
+      return '原记录  '+show(q.previous)+'\n改为  '+show(next)
+    }
+    return '新增'+(q.category==='task'?'待办':'笔记')+'  '+show(q)
+  }
+  if(q.action==='decide_learning_plan') {
+    const d=q.details
+    return [quote(d.topic)+(d.decision==='accept'?' 采纳新方案':' 拒绝新方案'),
+      '当前  '+plan(d.current),'拟议  '+plan(d.next)].join('\n')
+  }
+  const title=quote(q.topic)+'  '
+  if(q.action==='revise_exercise') {
+    const p=q.preview
+    return [title+'采用修订题，变化的原依据标为不再适用',
+      '原题  '+quote(p.questions[0].text),...p.parts.map(x=>quote(x.title)+' 原依据  版本 '+x.edition+' 第 '+x.section+' 段  '+quote(x.quote)),
+      '新题  '+quote(q.exercise),...p.parts.map(x=>quote(x.title)+(x.affected?' 新依据':' 沿用')+'  版本 '+x.checked+' 第 '+x.sectionNew+' 段  '+quote(x.newQuote)),
+      '原因  '+quote(q.reason),'保留原作答，不计为新练习'].join('\n')
+  }
+  if(q.action==='resolve_citations') {
+    const p=q.preview
+    const roles={exercise:'本题',nextExercise:'下一题',concept:'知识点'}
+    return [title+quote(p.title)+' 版本 '+p.edition+' 第 '+p.section+' 段 → 版本 '+p.checked,
+      '原文  '+quote(p.quote),...p.questions.map(x=>'进度 '+x.progress+' · '+roles[x.role]+'  '+quote(x.text)),
+      ({valid:'仍适用',superseded:'已不适用',reopen:'重新核对'})[q.decision]+' · '+q.targets.length+' 处引用'].join('\n')
+  }
+  if(q.action==='plan_learning') return title+'提交路线\n'+plan(q)
+  if(q.action==='date_learning') return title+'补记 '+quote(q.description)+'\n'+
+    (q.basis==='estimated'?'估计范围  ':'发生时间  ')+q.happened+(q.ends?' 至 '+q.ends+'（不含）':'')
+  const lines=[title+'保存进度（'+basis[q.basis]+'，'+help[q.assistance]+'）']
+  if(q.exercise) lines.push('本次练习  '+quote(q.exercise))
+  lines.push(quote(q.attempt),'下一题  '+quote(q.nextExercise))
+  for(const ref of q.citations??[]) lines.push(({exercise:'本题',nextExercise:'下一题',concept:'知识点'})[ref.role]+
+    ' · '+({original:'教材原题',adapted:'改编',reference:'参考'})[ref.kind]+
+    ' · 版本 '+ref.version+' 第 '+ref.section+' 段  '+quote(ref.quote))
+  return lines.join('\n')
+}

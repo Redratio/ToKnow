@@ -1,0 +1,92 @@
+import { change,query } from './contracts.mjs'
+import { containsSecret,likelySensitive,recordingIntent } from '../core/privacy.mjs'
+import { hash } from './chapters.mjs'
+import { prepareRefs,storeRefs,studySources } from './citations.mjs'
+
+export const learningText=({topic,attempt,nextExercise,exercise})=>[topic,attempt,nextExercise,exercise].filter(Boolean).join('\n')
+export function publishLearning(catalog,item,version,at) {
+  const {topic,sourceId,basis}=item
+  catalog.publish({kind:'learning',origin:topic,alias:topic,version,source:sourceId,
+    action:'learning.'+basis,at,text:learningText(item)})
+}
+export function learning({sql,transaction,view},catalog,canDerive,policy,onProgress) {
+  function resume(input,external=false) {
+    const {topic} = query.parse(input)
+    const row = topic
+      ? sql('SELECT * FROM revisions WHERE topic=? ORDER BY version DESC LIMIT 1').get(topic)
+      : sql('SELECT * FROM revisions ORDER BY seq DESC LIMIT 1').get()
+    if (!row || !policy.guard.visible(catalog.find('learning',row.topic)?.id)) return {version:0}
+    const {basis,attempt,assistance,nextExercise,exercise} = JSON.parse(row.payload)
+    return {topic:row.topic, version:row.version, basis, attempt, assistance, nextExercise, updated:row.created_at,
+      ...(exercise?{exercise}:{}),...studySources(sql,policy,row.topic,row.version,external)}
+  }
+
+  function accessible(topic,channel,agent,version) {
+    const row=version!==undefined
+      ?sql('SELECT seq,topic,source_id FROM revisions WHERE topic=? AND version=?').get(topic,version)
+      :topic
+      ?sql('SELECT seq,topic,source_id FROM revisions WHERE topic=? ORDER BY version DESC LIMIT 1').get(topic)
+      :sql('SELECT seq,topic,source_id FROM revisions ORDER BY seq DESC LIMIT 1').get()
+    if (version!==undefined && !row) return false
+    if (!policy.canUse('learning',row?.topic??topic??'',channel,agent)) return false
+    if(row) {
+      const receipt=sql(`SELECT o.id,o.uid FROM learning_receipts b JOIN objects o ON o.kind='turn'
+        AND o.origin=b.source_id WHERE b.revision=?`).get(row.seq)
+      if(receipt && !policy.guard.permitted(receipt.id,agent,'learning')) return false
+      if(receipt && !policy.receiptAllowed(receipt.uid,channel)) return false
+    }
+    if (!row?.source_id.startsWith('codex:')) return true
+    // Pausing future recording does not revoke a completed earlier turn.
+    return !!catalog.find('turn',row.source_id) && policy.canUse('turn',row.source_id,channel,agent)
+  }
+  function write(input,channel,agent) {
+    if (input?.policy === 'skip') return {status:'skipped'}
+    const item = change.parse(input)
+    if([item.topic,item.attempt,item.nextExercise].some(containsSecret)) return {status:'skipped'}
+    if(item.exercise && (recordingIntent(item.exercise)!=='normal' || likelySensitive(item.exercise))) return {status:'skipped'}
+    const {citations,...progress}=item
+    // Idempotent retries include the citations, but never duplicate the quoted source in the snapshot.
+    const payload = JSON.stringify(citations?{...progress,citationDigest:hash(JSON.stringify(citations))}:progress)
+    return transaction(() => {
+      if (policy.guard.paused() || !policy.canStore('learning',item.topic) || (channel && !accessible(item.topic,channel,agent)))
+        return {status:'skipped'}
+      if (item.sourceId.startsWith('codex:') && !canDerive(item.sourceId)) return {status:'skipped'}
+      if (channel && item.sourceId.startsWith('codex:') && !policy.canUse('turn',item.sourceId,channel,agent))
+        return {status:'skipped'}
+      const prior = sql('SELECT version,payload FROM revisions WHERE request_id=?').get(item.requestId)
+      if (prior) return prior.payload === payload
+        ? {status:'duplicate',version:prior.version} : {status:'key_conflict'}
+      const {version} = resume({topic:item.topic})
+      if (version !== item.expectedVersion) return {status:'conflict',version}
+      if (!version && item.basis === 'correction') return {status:'missing_original'}
+      const inherit=!version || !channel || accessible(item.topic,channel,agent,version)
+      const refs=prepareRefs(sql,catalog,policy,inherit?item:{...item,expectedVersion:0},channel==='external')
+      if(!refs) return {status:'verify_material'}
+      sql('INSERT INTO revisions(topic,version,request_id,source_id,payload) VALUES(?,?,?,?,?)')
+        .run(item.topic,version+1,item.requestId,item.sourceId,payload)
+      publishLearning(catalog,item,version+1)
+      storeRefs(sql,item.topic,version+1,refs)
+      onProgress(item)
+      return {status:'saved',version:version+1}
+    })
+  }
+
+  function forAssistant(channel,{topicUid,agent}={}) {
+    if (!['local','external'].includes(channel)) throw Error('UNKNOWN_CHANNEL')
+    // Scope is fixed by the host. Unknown IDs and non-learning objects must never
+    // fall back to the most recent topic or grant a right to create a new one.
+    const bound=topicUid!==undefined
+    const subject=bound && topicUid!=='none'?catalog.byId(topicUid):undefined
+    const selected=subject?.kind==='learning'?subject.origin:undefined
+    return Object.freeze({
+      resume:input=>view(()=>{
+        const requested=query.parse(input).topic
+        if(bound && (!selected || (requested && requested!==selected))) return {version:0}
+        const topic=bound?selected:requested
+        return accessible(topic,channel,agent)?resume({topic},channel==='external'):{version:0}
+      }),
+      save:input=>bound && (!selected || input?.topic!==selected)?{status:'skipped'}:write(input,channel,agent)
+    })
+  }
+  return {accessible,public:{save:input=>write(input),resume,forAssistant}}
+}

@@ -1,0 +1,4 @@
+# Study only. The database opens on the first ToKnow request.
+[mcp_servers.toknow]
+command = "node"
+args = ["./v2/learning/memory.mjs"]

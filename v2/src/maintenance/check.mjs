@@ -1,0 +1,201 @@
+import { DatabaseSync } from 'node:sqlite'
+import { lstatSync } from 'node:fs'
+import { applicationId,schemaVersion,wrapDatabase } from '../db/database.mjs'
+import { fingerprint } from '../images.mjs'
+import { decodeMessages } from '../modules/message-codec.mjs'
+import { checkSchema } from './schema.mjs'
+import { sourceText } from '../modules/passages.mjs'
+import { hash } from '../modules/chapters.mjs'
+import { contextHash } from '../modules/citations.mjs'
+
+// No migrations, repair actions or personal content in reports.
+export function readDatabase(file,{allowOlder=false}={}) {
+  if (!lstatSync(file).isFile()) throw Error('NOT_A_REGULAR_FILE')
+  const db=new DatabaseSync(file,{readOnly:true})
+  try {
+    db.exec('PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=5000')
+    const v=db.prepare('PRAGMA user_version').get().user_version
+    if (db.prepare('PRAGMA application_id').get().application_id!==applicationId ||
+        v>schemaVersion || v<(allowOlder?1:schemaVersion))
+      throw Error('UNSUPPORTED_DATABASE')
+    return db
+  } catch (error) { db.close();throw error }
+}
+
+export function checkDatabase(file) {
+  const db=readDatabase(file)
+  try {
+    // All checks see the same snapshot, including when a writer is active.
+    db.exec('BEGIN')
+    return checkConnection(db)
+  } finally {db.close()}
+}
+
+// The caller owns the read snapshot and may stream data after validation.
+export function checkConnection(db) {
+  checkSchema(db)
+  if(db.prepare(`SELECT 1 FROM citation_reviews d JOIN study_refs r USING(topic,progress,position)
+    LEFT JOIN books b ON b.object_id=r.book AND b.version=d.checked
+    WHERE b.object_id IS NULL OR d.checked<=r.edition OR d.checked>r.checked LIMIT 1`).get())
+    throw Error('INVALID_CITATION_REVIEW')
+  const get=sql=>db.prepare(sql).get()
+  if (get('PRAGMA integrity_check').integrity_check!=='ok') throw Error('SQLITE_INTEGRITY')
+  if (get('PRAGMA foreign_key_check')) throw Error('BROKEN_REFERENCE')
+  for(const p of db.prepare('SELECT digest,bytes FROM page_images').iterate())
+    if(hash(p.bytes)!==p.digest) throw Error('INVALID_PAGE_DIGEST')
+  if(get('SELECT 1 FROM page_images i WHERE NOT EXISTS(SELECT 1 FROM book_pages p WHERE p.image=i.digest) LIMIT 1'))
+    throw Error('ORPHAN_PAGE')
+  if(get(`SELECT 1 FROM book_sections s JOIN objects o ON s.object_id=o.id
+    LEFT JOIN book_fts f ON f.rowid=s.id WHERE o.version=s.version AND f.rowid IS NULL LIMIT 1`) ||
+    get(`SELECT 1 FROM book_fts f LEFT JOIN book_sections s ON s.id=f.rowid LEFT JOIN objects o ON s.object_id=o.id
+    WHERE s.id IS NULL OR s.version<>o.version LIMIT 1`)) throw Error('BOOK_INDEX_MISMATCH')
+  for(const b of db.prepare('SELECT b.*,r.body FROM books b JOIN resources r USING(object_id,version)').iterate()) {
+    if(hash(b.body)!==b.digest) throw Error('BOOK_DIGEST_MISMATCH')
+    const meta=JSON.parse(b.metadata)
+    const pages=db.prepare('SELECT page,digest,image FROM book_pages WHERE book=? AND edition=? ORDER BY page').all(b.object_id,b.version)
+    if(pages.length!==(meta.pageCount??0) || pages.some((p,i)=>p.page!==i+1 || !!p.image!==!!meta.sharePages) ||
+       (pages.length && hash(pages.map(p=>p.digest).join(''))!==meta.pageDigest)) throw Error('INVALID_BOOK_PAGES')
+    for(const e of db.prepare(`SELECT e.*,s.start AS base,s.stop,s.heading,r.book AS originalBook,r.role,d.checked,d.decision
+      FROM exercise_edits e JOIN study_refs r USING(topic,progress,position)
+      JOIN citation_reviews d ON d.topic=e.topic AND d.progress=e.progress AND d.position=e.position AND d.revision=e.revision
+      JOIN book_sections s ON s.object_id=e.book AND s.version=e.edition AND s.ordinal=e.section
+      WHERE e.book=? AND e.edition=?`).iterate(b.object_id,b.version)) {
+      if(e.originalBook!==e.book || e.role==='concept' || e.checked!==e.edition || e.decision!=='superseded' ||
+         e.start<e.base || e.start+e.length>e.stop || hash(b.body.slice(e.start,e.start+e.length))!==e.quote_hash ||
+         contextHash(e.heading,b.body.slice(e.base,e.stop))!==e.context_hash) throw Error('INVALID_EXERCISE_EDIT')
+      if(e.bundle || e.dependencies) {
+        const pins=JSON.parse(e.dependencies)
+        if(!Array.isArray(pins) || pins.length<2 || pins.length>4 || hash(JSON.stringify([e.topic,e.progress,pins]))!==e.bundle ||
+          !pins.some(p=>p.position===e.position && p.revision===e.revision && p.quote_hash===e.quote_hash) ||
+          pins.some(p=>!db.prepare('SELECT 1 FROM study_refs WHERE topic=? AND progress=? AND position=? AND role=? AND book=?')
+            .get(e.topic,e.progress,p.position,e.role,p.book))) throw Error('INVALID_JOINT_EDIT')
+      }
+    }
+    let count=0,stop=0,bytes=0
+    for(const s of db.prepare('SELECT * FROM book_sections WHERE object_id=? AND version=? ORDER BY ordinal').iterate(b.object_id,b.version)) {
+      const gap=b.body.slice(stop,s.start)
+      bytes+=Buffer.byteLength(gap)
+      if(s.ordinal!==++count || s.start<stop || s.stop>b.body.length || gap.trim() || s.byte_start!==bytes ||
+        Buffer.byteLength(b.body.slice(s.start,s.stop))!==s.bytes) throw Error('BOOK_SECTION_MISMATCH')
+      bytes+=s.bytes
+      stop=s.stop
+    }
+    if(!count || b.body.slice(stop).trim()) throw Error('BOOK_SECTION_MISMATCH')
+    for(const r of db.prepare(`SELECT r.*,s.heading,s.start AS base,s.stop,o.version AS latest
+      FROM study_refs r JOIN book_sections s ON s.object_id=r.book AND s.version=r.edition AND s.ordinal=r.section
+      JOIN objects o ON o.id=r.book WHERE r.book=? AND r.edition=?`).iterate(b.object_id,b.version)) {
+      if(r.start<r.base || r.start+r.length>r.stop || r.checked!==r.latest ||
+        hash(b.body.slice(r.start,r.start+r.length))!==r.quote_hash ||
+        contextHash(r.heading,b.body.slice(r.base,r.stop))!==r.context_hash) throw Error('INVALID_STUDY_SOURCE')
+    }
+    for(const r of db.prepare(`SELECT r.*,s.start AS base,s.stop,s.heading FROM study_refs r
+      LEFT JOIN book_sections s ON s.object_id=r.book AND s.version=r.checked AND s.ordinal=r.candidate
+      WHERE r.book=? AND r.checked=?`).iterate(b.object_id,b.version)) {
+      if(r.candidate!==null && r.base===null) throw Error('INVALID_STUDY_TARGET')
+      const matched=['current','moved','unchanged'].includes(r.outcome)
+      if(matched!==(r.candidate_start!==null) || (matched && (r.candidate===null || r.candidate_start<r.base ||
+        r.candidate_start+r.length>r.stop || contextHash(r.heading,b.body.slice(r.base,r.stop))!==r.context_hash ||
+        hash(b.body.slice(r.candidate_start,r.candidate_start+r.length))!==r.quote_hash))) throw Error('INVALID_STUDY_MATCH')
+    }
+  }
+  if(get(`SELECT 1 FROM daily_entries d LEFT JOIN reminders r ON d.object_id=r.object_id
+      WHERE d.current=1 AND ((d.remindAt IS NULL)<>(r.object_id IS NULL)
+      OR (r.object_id IS NOT NULL AND (d.done OR d.category<>'task'
+      OR (r.sent IS NULL)=(r.wake IS NULL)))) LIMIT 1`) ||
+    get(`SELECT 1 FROM reminders r WHERE NOT EXISTS(SELECT 1 FROM daily_entries d
+      WHERE d.object_id=r.object_id AND d.current=1) LIMIT 1`)) throw Error('BROKEN_REMINDER')
+  if(get(`SELECT 1 FROM chronology x JOIN objects o ON o.id=x.object_id
+      LEFT JOIN event_times t ON t.object_id=x.object_id AND t.version=o.version AND t.current=1
+      WHERE x.head<>o.head OR x.domain<>o.kind OR t.happened IS NULL OR t.happened<>x.stamp LIMIT 1`) ||
+     get(`SELECT 1 FROM event_times t JOIN objects o ON o.id=t.object_id AND o.version=t.version
+       LEFT JOIN chronology x ON x.object_id=o.id WHERE t.current=1 AND x.head IS NULL LIMIT 1`))
+    throw Error('BROKEN_CHRONOLOGY')
+  if(get(`SELECT 1 FROM withdrawals w WHERE NOT EXISTS
+      (SELECT 1 FROM hidden h WHERE h.object_id=w.object_id AND h.root=w.object_id) LIMIT 1`))
+    throw Error('BROKEN_WITHDRAWAL')
+  if (get(`SELECT 1 FROM objects o LEFT JOIN changes c ON c.seq=o.head
+     WHERE c.seq IS NULL OR o.id<>c.object_id OR o.version<>c.version LIMIT 1`))
+    throw Error('BROKEN_HEAD')
+  // The current version alone cannot tell us whether an older, cited revision disappeared.
+  if (get(`SELECT 1 FROM changes c JOIN objects o ON o.id=c.object_id
+     WHERE c.version>o.version OR c.version<1 OR c.domain<>o.kind OR c.instant IS NULL OR
+     (c.version>1 AND NOT EXISTS (SELECT 1 FROM changes prev
+      WHERE prev.object_id=c.object_id AND prev.version=c.version-1 AND prev.seq<c.seq)) LIMIT 1`))
+    throw Error('BROKEN_HISTORY')
+  if (get(`SELECT 1 FROM links l JOIN objects o ON l.object_id=o.id
+     WHERE (l.version=o.version)<>l.current LIMIT 1`)) throw Error('BROKEN_LINK')
+  if (get(`SELECT 1 FROM claims q JOIN objects o ON q.object_id=o.id
+     WHERE (q.version=o.version)<>q.current OR NOT EXISTS (
+      SELECT 1 FROM claim_evidence p WHERE p.claim_id=q.object_id
+        AND p.claim_version=q.version AND p.stance='supports'
+     ) LIMIT 1`)) throw Error('BROKEN_CLAIM')
+  const {sql}=wrapDatabase(db)
+  // Offsets use UTF-16 code units, not SQLite length() or byte counts.
+  for (const e of db.prepare(`SELECT o.id,o.kind,o.origin,p.source_version AS version,
+      p.part,p.start_offset AS start,p.end_offset AS end FROM claim_evidence p
+      JOIN objects o ON o.id=p.source_id`).iterate()) {
+    const text=sourceText(sql,e,e.version,e.part)
+    if(text===undefined || e.end>text.length || !text.slice(e.start,e.end).trim() ||
+        !text.slice(e.start,e.end).isWellFormed()) throw Error('BROKEN_QUOTE')
+  }
+  if (get(`SELECT 1 FROM learning_receipts b JOIN revisions r ON r.seq=b.revision
+      WHERE r.request_id<>r.source_id OR r.request_id NOT GLOB 'update:*' LIMIT 1`))
+    throw Error('BROKEN_RECEIPT')
+  if (get(`SELECT 1 FROM objects o WHERE
+     (o.kind='learning' AND NOT EXISTS (SELECT 1 FROM revisions r WHERE r.topic=o.origin AND r.version=o.version)) OR
+     (o.kind='turn' AND NOT EXISTS (SELECT 1 FROM transcripts t WHERE t.source_id=o.origin)) OR
+     (o.kind='daily' AND NOT EXISTS (SELECT 1 FROM daily_entries r WHERE r.object_id=o.id AND r.version=o.version AND current=1)) OR
+     (o.kind='resource' AND NOT EXISTS (SELECT 1 FROM resources r WHERE r.object_id=o.id AND r.version=o.version)) OR
+     (o.kind='claim' AND NOT EXISTS (SELECT 1 FROM claims r WHERE r.object_id=o.id AND r.version=o.version)) OR
+     (o.kind='link' AND NOT EXISTS (SELECT 1 FROM links l WHERE l.object_id=o.id AND l.version=o.version))
+     LIMIT 1`)) throw Error('MISSING_CONTENT')
+  if (get(`SELECT 1 FROM changes c JOIN objects o ON o.id=c.object_id WHERE c.seq<>o.head AND (
+     (o.kind='learning' AND NOT EXISTS (SELECT 1 FROM revisions r WHERE r.topic=o.origin AND r.version=c.version)) OR
+     (o.kind='daily' AND NOT EXISTS (SELECT 1 FROM daily_entries r WHERE r.object_id=o.id AND r.version=c.version AND current=0)) OR
+     (o.kind='resource' AND NOT EXISTS (SELECT 1 FROM resources r WHERE r.object_id=o.id AND r.version=c.version)) OR
+     (o.kind='claim' AND NOT EXISTS (SELECT 1 FROM claims r WHERE r.object_id=o.id AND r.version=c.version)) OR
+     (o.kind='link' AND NOT EXISTS (SELECT 1 FROM links l WHERE l.object_id=o.id AND l.version=c.version)) OR
+     o.kind='turn') LIMIT 1`)) throw Error('MISSING_HISTORY')
+  if (get(`SELECT 1 FROM transcripts t WHERE NOT EXISTS
+     (SELECT 1 FROM objects o WHERE o.kind='turn' AND o.origin=t.source_id) LIMIT 1`))
+    throw Error('UNREGISTERED_TURN')
+  if (get(`SELECT 1 FROM revisions r WHERE NOT EXISTS
+     (SELECT 1 FROM objects o JOIN changes c ON c.object_id=o.id
+       WHERE o.kind='learning' AND o.origin=r.topic AND c.version=r.version) LIMIT 1`))
+    throw Error('UNREGISTERED_REVISION')
+  if (get(`SELECT 1 FROM images i WHERE NOT EXISTS
+     (SELECT 1 FROM transcript_images ti WHERE ti.digest=i.digest) LIMIT 1`))
+    throw Error('UNREFERENCED_IMAGE')
+  // Repeated uses of an image in one message have a single attachment mapping.
+  const bindings=db.prepare('SELECT digest FROM transcript_images WHERE source_id=?')
+  for (const row of db.prepare(`SELECT source_id,messages,message_digest,user_text,assistant_text FROM transcripts
+      WHERE messages IS NOT NULL OR EXISTS
+        (SELECT 1 FROM transcript_images i WHERE i.source_id=transcripts.source_id)`).iterate()) {
+    const expected=new Set()
+    for(const message of decodeMessages(row)??[])
+      for(const part of message.parts??[]) if(part.type==='image') expected.add(part.digest)
+    for(const {digest} of bindings.iterate(row.source_id))
+      if(!expected.delete(digest)) throw Error('UNEXPECTED_ATTACHMENT')
+    if(expected.size) throw Error('MISSING_ATTACHMENT')
+  }
+  if (get(`SELECT * FROM topic_projection EXCEPT SELECT * FROM topic_entries LIMIT 1`) ||
+      get(`SELECT * FROM topic_entries EXCEPT SELECT * FROM topic_projection LIMIT 1`))
+    throw Error('TOPIC_INDEX_MISMATCH')
+  if (get(`SELECT 1 FROM objects o LEFT JOIN terms ON terms.rowid=o.head
+     WHERE o.kind IN ('turn','resource','learning','daily') AND terms.rowid IS NULL LIMIT 1`))
+    throw Error('MISSING_SEARCH_ROW')
+  if (get(`SELECT 1 FROM terms t LEFT JOIN changes c ON c.seq=t.rowid
+     LEFT JOIN objects o ON o.id=c.object_id
+     WHERE o.id IS NULL OR t.rowid<>o.head OR o.kind NOT IN ('turn','learning','resource','daily') LIMIT 1`))
+    throw Error('STALE_SEARCH_ROW')
+  for (const row of db.prepare('SELECT digest,bytes FROM images').iterate()) {
+    if (fingerprint(row.bytes)!==row.digest) throw Error('INVALID_IMAGE_DIGEST')
+  }
+  return {
+    schema:schemaVersion,
+    objects:get('SELECT count(*) n FROM objects').n,
+    changes:get('SELECT count(*) n FROM changes').n,
+    images:get('SELECT count(*) n FROM (SELECT digest FROM images UNION SELECT digest FROM page_images)').n,
+    lastEvent:get('SELECT coalesce(max(seq),0) n FROM changes').n
+  }
+}

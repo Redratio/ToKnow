@@ -1,0 +1,10 @@
+node_modules/
+.tmp/
+*.sqlite*
+.env*
+snapshot-*/
+toknow-export-*/
+.incomplete-*/
+.restore-*/
+*.toknow-key
+*.toknow-vault*

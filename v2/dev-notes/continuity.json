@@ -1,0 +1,47 @@
+{
+  "runtime": "v24.20.0",
+  "platform": "win32",
+  "warmup": 10,
+  "samples": 100,
+  "results": [
+    {
+      "count": 50,
+      "resume": {
+        "bytes": 232,
+        "p50ms": 0.319,
+        "p95ms": 0.573
+      },
+      "review": {
+        "bytes": 1211,
+        "p50ms": 1.162,
+        "p95ms": 2.125
+      }
+    },
+    {
+      "count": 500,
+      "resume": {
+        "bytes": 234,
+        "p50ms": 0.089,
+        "p95ms": 0.447
+      },
+      "review": {
+        "bytes": 1223,
+        "p50ms": 1.867,
+        "p95ms": 4.251
+      }
+    },
+    {
+      "count": 2000,
+      "resume": {
+        "bytes": 236,
+        "p50ms": 0.085,
+        "p95ms": 0.126
+      },
+      "review": {
+        "bytes": 1235,
+        "p50ms": 1.047,
+        "p95ms": 1.644
+      }
+    }
+  ]
+}

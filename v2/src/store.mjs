@@ -1,0 +1,68 @@
+import { connectDatabase } from './db/database.mjs'
+import { catalog } from './core/catalog.mjs'
+import { queries } from './core/index.mjs'
+import { timeline } from './core/timeline.mjs'
+import { relations } from './core/relations.mjs'
+import { learning,publishLearning } from './modules/learning.mjs'
+import { archiveModule,publishTurn } from './modules/archive.mjs'
+import { resources } from './modules/resources.mjs'
+import { library } from './modules/library.mjs'
+import { documents } from './modules/documents.mjs'
+import { memory } from './modules/memory.mjs'
+import { profile } from './modules/profile.mjs'
+import { provenance } from './modules/provenance.mjs'
+import { passages } from './modules/passages.mjs'
+import { audit } from './maintenance/audit.mjs'
+import { access } from './core/access.mjs'
+import { retention } from './core/retention.mjs'
+import { eventTime } from './core/time.mjs'
+import { plans } from './modules/plans.mjs'
+import { contextService } from './modules/context.mjs'
+import { conversation } from './modules/conversation.mjs'
+import { daily } from './modules/daily.mjs'
+import { attention } from './modules/attention.mjs'
+export { change,query } from './modules/contracts.mjs'
+
+// Version 3 held the canonical data but no object IDs. Stream it without loading images.
+function backfill(db) {
+  const registry=catalog(db)
+  for (const row of db.sql('SELECT version,payload,created_at FROM revisions ORDER BY seq').iterate())
+    publishLearning(registry,JSON.parse(row.payload),row.version,row.created_at)
+  for (const row of db.sql('SELECT source_id AS sourceId,user_text AS user,assistant_text AS assistant,created_at FROM transcripts ORDER BY rowid').iterate())
+    publishTurn(registry,row,row.created_at)
+}
+
+// Entrypoints share a workspace-scoped service, never a raw SQLite handle.
+export function openStore(root,workspace) {
+  return services(connectDatabase(root,workspace,backfill))
+}
+
+export function services(db) {
+  const registry=catalog(db)
+  const policy=access(db,registry)
+  const messages=archiveModule(db,registry,policy)
+  const schedule=plans(db,registry,policy)
+  const progress=learning(db,registry,messages.canDerive,policy,schedule.onProgress)
+  const dates=timeline(db,registry)
+  const ledger=memory(db,registry,policy)
+  const claims=ledger.public
+  const excerpts=passages(db,registry,dates)
+  const context=contextService(db,registry,policy,claims,excerpts)
+  const time=eventTime(db,registry,policy.guard)
+  return {
+    ...progress.public,...messages.public,access:policy.public,
+    daily:daily(db,registry,policy),
+    attention:attention(db,policy,progress),
+    conversation:scope=>conversation(db,registry,policy,progress,schedule.public,time,context,scope),
+    objects:registry.public,relations:relations(db,registry,policy),
+    resources:resources(db,registry,policy),documents:documents(db,registry),...queries(db),
+    library:library(db,registry,policy,progress),
+    memory:claims,context,
+    profile:profile(db,registry,policy,ledger,messages),
+    retention:retention(db,registry,policy.guard),time,
+    provenance:provenance(db,registry),
+    audit:audit(db,policy.public),
+    plans:schedule.public,timeline:dates,passages:excerpts,
+    close:db.close
+  }
+}
