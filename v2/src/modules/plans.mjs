@@ -9,6 +9,12 @@ const plan=z.object({
 }).strict()
 const input=z.object({topic:id,expectedVersion:n,sourceVersion:n.positive(),plan}).strict()
 const day=86400000
+// A draft advances the topic version without invalidating the last plan.
+export function planCurrent(sql,obj,version) {
+  if(version===obj.version) return true
+  return version<obj.version && !sql(`SELECT 1 FROM revisions WHERE topic=? AND version>? AND version<=?
+    AND json_type(payload,'$.inProgress') IS NOT 'true' LIMIT 1`).get(obj.origin,version,obj.version)
+}
 function reasons(base,next) {
   const out=[]
   if(base.route.at(-1)!==next.route.at(-1)) out.push('goal')
@@ -43,7 +49,7 @@ export function plans({sql,transaction,view},catalog,policy) {
       if(!r) return
       const safe=p=>({...p,resources:p.resources.filter(uid=>usable(obj,uid))})
       const pending=r.pending?JSON.parse(r.pending):null
-      return {revision:r.revision,sourceVersion:r.source_version,stale:obj.version!==r.source_version,
+      return {revision:r.revision,sourceVersion:r.source_version,stale:!planCurrent(sql,obj,r.source_version),
         plan:safe(unpack(r)),due:r.due,pending:pending?{...pending,plan:safe(pending.plan)}:null}
     })
   }
@@ -87,7 +93,7 @@ export function plans({sql,transaction,view},catalog,policy) {
         return {status:'declined',revision:revision+1}
       }
       const p=JSON.parse(old.pending)
-      if(p.version!==obj.version || !policy.canStore('learning',obj.origin) ||
+      if(!planCurrent(sql,obj,p.version) || !policy.canStore('learning',obj.origin) ||
           p.plan.resources.some((x,i)=>!usable(obj,x) || eligible(x,'resource')?.version!==p.versions[i])) return {status:'stale_evidence'}
       return commit(obj,old,p.plan,true)
     })

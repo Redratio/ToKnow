@@ -17,9 +17,9 @@ export function learning({sql,transaction,view},catalog,canDerive,policy,onProgr
       ? sql('SELECT * FROM revisions WHERE topic=? ORDER BY version DESC LIMIT 1').get(topic)
       : sql('SELECT * FROM revisions ORDER BY seq DESC LIMIT 1').get()
     if (!row || !policy.guard.visible(catalog.find('learning',row.topic)?.id)) return {version:0}
-    const {basis,attempt,assistance,nextExercise,exercise} = JSON.parse(row.payload)
+    const {basis,attempt,assistance,nextExercise,exercise,inProgress} = JSON.parse(row.payload)
     return {topic:row.topic, version:row.version, basis, attempt, assistance, nextExercise, updated:row.created_at,
-      ...(exercise?{exercise}:{}),...studySources(sql,policy,row.topic,row.version,external)}
+      ...(inProgress?{inProgress}:{}),...(exercise?{exercise}:{}),...studySources(sql,policy,row.topic,row.version,external)}
   }
 
   function accessible(topic,channel,agent,version) {
@@ -57,11 +57,23 @@ export function learning({sql,transaction,view},catalog,canDerive,policy,onProgr
       const prior = sql('SELECT version,payload FROM revisions WHERE request_id=?').get(item.requestId)
       if (prior) return prior.payload === payload
         ? {status:'duplicate',version:prior.version} : {status:'key_conflict'}
-      const {version} = resume({topic:item.topic})
+      const previous=resume({topic:item.topic})
+      const {version}=previous
       if (version !== item.expectedVersion) return {status:'conflict',version}
       if (!version && item.basis === 'correction') return {status:'missing_original'}
       if(!acceptable(sql,item,v=>accessible(item.topic,channel??'local',agent,v))) return {status:'verify_course'}
       const inherit=!version || !channel || accessible(item.topic,channel,agent,version)
+      if(item.inProgress && (!inherit || !version || item.nextExercise!==previous.nextExercise ||
+          item.course || item.assessment || item.exercise || item.citations ||
+          !['observed','self_report'].includes(item.basis))) return {status:'verify_course'}
+      if(item.inProgress && previous.sources?.some(r=>r.role==='nextExercise' &&
+          (r.needsCheck || r.review?.decision==='superseded' || r.replacement))) return {status:'verify_material'}
+      if(inherit && previous.inProgress && (item.inProgress || item.exercise===previous.nextExercise) &&
+        item.basis!=='correction' && ['hint','solution'].includes(previous.assistance)) {
+        const weaker=h=>h!==previous.assistance && h!=='solution'
+        if(weaker(item.assistance) || [item.assessment,...item.steps??[]].some(a=>a?.assistance && weaker(a.assistance)))
+          return {status:'verify_course'}
+      }
       const refs=prepareRefs(sql,catalog,policy,inherit?item:{...item,expectedVersion:0},channel==='external')
       if(!refs) return {status:'verify_material'}
       sql('INSERT INTO revisions(topic,version,request_id,source_id,payload) VALUES(?,?,?,?,?)')
@@ -70,7 +82,7 @@ export function learning({sql,transaction,view},catalog,canDerive,policy,onProgr
       storeRefs(sql,item.topic,version+1,refs)
       const adaptive=(item.course || item.assessment) && guidance(sql,{topic:item.topic},
         v=>accessible(item.topic,channel??'local',agent,v))
-      onProgress(item,adaptive)
+      if(!item.inProgress) onProgress(item,adaptive)
       return {status:'saved',version:version+1}
     })
   }

@@ -44,6 +44,7 @@ if (mode==='codex') {
     }})
   console.log('ToKnow · 日常笔记、待办与学习。'+(archive?'本机保存对话原文。':'不另存对话原文。')+' 输入 /exit 退出。')
   if(values.topic) console.log('本次只接续指定的已有主题。找不到该主题时不读取或保存学习进度。')
+  if(values.topic) console.log('“接着上次那题”查看草稿，“只看题目”重新试做。用“保存草稿：…”记下当前思路。')
   console.log('输入 /教材 导入，或用 /换版 关联改名的新文件。路径不会作为聊天消息发送。')
   try {
     while (true) {

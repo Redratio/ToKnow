@@ -10,6 +10,36 @@ import { openStore } from '../src/store.mjs'
 import { first,corrected } from './fixture.mjs'
 import { operation } from '../src/modules/approval.mjs'
 
+test('local practice restores a draft or shows only the question without spending a turn',async t=>{
+  const {session,runs,store}=await simulation(t)
+  store.save({...first,requestId:'draft',sourceId:'draft',expectedVersion:1,basis:'observed',
+    inProgress:true,attempt:'未写完的思路'})
+  const plain=await session.ask('只看题面')
+  assert.ok(plain.local && plain.text.includes(first.nextExercise))
+  assert.ok(!plain.text.includes('未写完的思路'))
+  assert.match((await session.ask('接着上次那题')).text,/未写完的思路/)
+  assert.equal(runs.length,0)
+  await session.ask('我想检查一下刚才的推理')
+  assert.match(JSON.stringify(runs[0].injections),/未写完的思路/)
+  await session.ask('/pause')
+  assert.ok(!(await session.ask('接着上次那题')).text.includes('未写完的思路'))
+})
+test('saving a verbatim draft stays local and respects approval and version conflicts',async t=>{
+  let approve=false
+  const {session,runs,store}=await simulation(t,{topic:first.topic,confirm:q=>{
+    assert.ok(describeUpdate(q).includes('未完成'))
+    assert.doesNotMatch(describeUpdate({...q,assistance:'none'}),/独立完成/)
+    return approve
+  }})
+  assert.match((await session.ask('保存草稿：不确定第二步')).text,/未保存/)
+  approve=true
+  assert.match((await session.ask('保存草稿：想到第二步')).text,/已保存/)
+  assert.equal(store.resume({topic:first.topic}).attempt,'想到第二步')
+  assert.equal(runs.length,0)
+  const other=await simulation(t,{topic:first.topic,confirm:()=>{other.store.save(corrected);return true}})
+  assert.match((await other.session.ask('保存草稿：第三步')).text,/未保存/)
+  assert.equal(other.store.resume({topic:first.topic}).attempt,corrected.attempt)
+})
 test('subscription failures expose categories without forwarding raw account details',()=>{
   assert.equal(accountFailure('workspace routing discovery timed out'),'routing')
   assert.equal(accountFailure('503 temporarily unavailable'),'transient')

@@ -2,6 +2,9 @@
 
 ## 从意图到下一次练习
 
+- 用户明确想保留做到一半的题时，先 resume_learning，save_learning 填 inProgress=true、原样的 nextExercise、当前草稿和卡点 attempt、真实的 assistance 和 basis，不填 exercise、assessment、course 或 citations。若题目版本变了，先核对再继续。只说想休息不主动写。未完成的内容不批改、不改复习安排。
+- 返回 inProgress 时，用户说继续就给原题和本人停下的位置，不先点评或另出题。只要题面就不展示草稿或提示。后续完成同一题时保留前面已用过的提示或解析，再保存正式作答。明确要求重新独立检验时换一题。
+
 - 本轮既有作答又要安排新题时，先 resume_learning，再用 guide_learning 的 lesson.mode=practice 和顶层 preview 预演本次判断。preview 传 expectedVersion、attempt、basis、assistance、assessment 和适用的 exercise、steps。按预演结果反馈、拟题，复查时保留相同 preview。最后仅保存一次，把同一判断与实际展示的候选题作为 nextExercise 一起保存。勿按作答前的状态选题。反馈用自然语言指出哪一步成立、哪里还需要核实，勿复述工具状态。
 - 只说“我会了”“我做出来了”属 self_report。本人在对话里写出的可直接核验的推理是 observed，即使题来自书本。是否独立另看 assistance，提示后复述不算独立，来源不明用 unknown。单独声明独立不能替代推理证据。
 

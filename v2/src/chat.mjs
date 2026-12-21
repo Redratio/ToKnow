@@ -1,4 +1,5 @@
 import { connect } from './rpc.mjs'
+import { practiceShortcut } from './practice.mjs'
 import { contentTurn } from './content-model.mjs'
 import { preferenceResolver } from './semantic.mjs'
 import { semanticBudget } from './semantic-budget.mjs'
@@ -39,7 +40,7 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
   const budget=semanticBudget()
   const resolvePreference=infer && preferenceResolver(infer,onUsage,budget)
   const choice=chooseTopic({...context,explicit:query.parse({topic}).topic??context?.explicit})
-  let selected=choice.topic,focus,clarify=choice.via==='clarify'
+  let selected=choice.topic,focus,localTopic,clarify=choice.via==='clarify'
   const store=openStore(dataDir,workspace)
   if(!store.access.paused() && store.attention.next()!==undefined)
     await startWorker(dataDir,workspace).catch(()=>false)
@@ -48,6 +49,7 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
   let epoch,generation=0,busy=false,closed=false,disconnected=false
   let previous=[],available
   async function reset() {
+    localTopic=undefined
     previous=[]
     ++generation
     const old=client
@@ -216,7 +218,21 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
         await reset()
       }
       if(privateMode && /^\/(?:pause|private)$/i.test(text.trim())) return local('已暂停记录。')
+      if(!privateMode && !clarify) {
+        const shortcut=await practiceShortcut(store,text,selected??localTopic??focus,confirm,()=>!closed)
+        if(shortcut) {
+          localTopic=shortcut.topic??localTopic
+          return local(shortcut.text)
+        }
+      }
       const hint=!privateMode && eligible(text)?learningOpening(text):{}
+      if(localTopic && !privateMode && !hint.topic) {
+        const last=localTopic
+        if(client && !selected && last!==focus) await reset()
+        focus=last
+        hint.resume=true
+      }
+      localTopic=undefined
       if(!privateMode && !selected) {
         // A conversational hint selects the initial context. Only explicit scope pins the tools.
         const explicit=hint.topic

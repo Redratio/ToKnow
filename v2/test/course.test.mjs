@@ -162,6 +162,26 @@ test('counterevidence after transfer redirects teaching without rewriting earlie
   assert.deepEqual(b.proof,[])
   assert.equal(api.review({topic}).entries[1].steps[0].probe,'transfer')
 })
+test('unfinished attempts keep the schedule, help and evidence until the learner finishes',t=>{
+  const {api,save}=setup(t)
+  save(0,{course,...pair})
+  const before=api.resume({topic})
+  const pause={inProgress:true,assistance:'hint',attempt:'卡在第二步'}
+  assert.equal(save(1,{...pause,nextExercise:'偷换题目'}).status,'verify_course')
+  assert.equal(save(1,{...pause,assessment:first}).status,'verify_course')
+  assert.equal(save(1,pause).status,'saved')
+  assert.equal(save(2,{...pause,attempt:'补了一行'}).status,'saved')
+  assert.equal(api.resume({topic}).inProgress,true)
+  assert.deepEqual(api.resume({topic}).schedule,before.schedule)
+  assert.equal(api.review({topic}).hypothesis,undefined)
+  assert.deepEqual(api.guide({topic}).nodes[0].evidence,[1])
+  const finish={exercise:before.nextExercise,attempt:first.support,assessment:first,nextExercise:'新练习'}
+  assert.equal(save(3,finish).status,'verify_course')
+  assert.equal(save(3,{...finish,assistance:'hint'}).status,'saved')
+  assert.equal(api.resume({topic}).inProgress,undefined)
+  assert.equal(api.guide({topic}).nodes[0].state,'guided')
+  assert.equal(api.review({topic}).entries[1].inProgress,true)
+})
 test('public research, graph ordering, cold start and no implicit writes',t=>{
   const {api}=setup(t)
   assert.equal(api.guide({topic,exam:true}).research.queries.length,2)

@@ -58,7 +58,7 @@ export function contextService({sql,view},catalog,policy,memory,passages) {
       for(const row of records.iterate(obj.origin)) {
         if(!permitted(row.version)) break
         const item=JSON.parse(row.payload)
-        if(item.basis==='inference' || item.assistance==='unknown') continue
+        if(item.inProgress || item.basis==='inference' || item.assistance==='unknown') continue
         const root=original(sql,obj,row.version)
         const key=root.uid===obj.uid?item.sourceId:root.uid
         if(seen.has(key)) continue

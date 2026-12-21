@@ -69,8 +69,12 @@ export function attention({sql,transaction,view},policy,progress) {
       const tasks=sql(`SELECT d.object_id AS id,d.version,d.title,d.due,o.origin FROM daily_entries d
         CROSS JOIN available o ON o.id=d.object_id WHERE d.current=1 AND d.done=0 AND d.remindAt IS NULL
         AND d.due>=? AND d.due<? ORDER BY d.due LIMIT 24`).all(today,today+'T~')
-      const reviews=sql(`SELECT o.id,o.version,o.origin FROM study_plans p CROSS JOIN available o ON o.id=p.topic
-        WHERE p.due<=? AND p.source_version=o.version AND p.pending IS NULL ORDER BY p.due LIMIT 12`).all(now)
+      const reviews=sql(`SELECT o.id,o.version,o.origin,p.source_version FROM study_plans p CROSS JOIN available o ON o.id=p.topic
+        WHERE p.due<=? AND p.pending IS NULL AND (o.version=p.source_version OR NOT EXISTS(
+          SELECT 1 FROM revisions WHERE topic=o.origin AND version>p.source_version AND version<=o.version
+          AND json_type(payload,'$.inProgress') IS NOT 'true')) ORDER BY p.due LIMIT 12`).all(now)
+        .filter(o=>o.version===o.source_version || progress.accessible(o.origin,'external',undefined,o.version))
+        .map(o=>({...o,version:o.source_version}))
       for(const item of [...tasks,...reviews]) {
         const level=policy.guard.level(item.id)
         if(level && level!=='ordinary') continue

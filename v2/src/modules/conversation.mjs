@@ -2,6 +2,7 @@ import {z} from 'zod'
 import {guideInput,guidance,acceptable} from './course.mjs'
 import {prepareLesson,material} from './lesson.mjs'
 import {query} from './contracts.mjs'
+import {planCurrent} from './plans.mjs'
 import {pendingSQL,studySources,reviewSelection,editExercise} from './citations.mjs'
 import {recordingIntent,likelySensitive} from '../core/privacy.mjs'
 
@@ -82,7 +83,7 @@ export function conversation({sql,view,transaction},catalog,policy,progress,plan
     if(!visible) return {revision,unavailable:true}
     const proposal=pending && allowed(obj.origin,pending.version) && project(pending.plan)
     return {revision,sourceVersion,plan:visible,due:iso(record.due),stale:record.stale,
-      pending:proposal?{...proposal,reasons:pending.reasons,stale:pending.version!==obj.version}:null}
+      pending:proposal?{...proposal,reasons:pending.reasons,stale:!planCurrent(sql,obj,pending.version)}:null}
   }
   function resume(input) {
     return view(()=>{
@@ -128,6 +129,7 @@ export function conversation({sql,view,transaction},catalog,policy,progress,plan
         const evidence=studySources(sql,policy,q.topic,row.version,true,true,q.material,matches)
         if((q.material && !evidence.sources) || (q.needsCheck && !evidence.needsCheck)) continue
         entries.push({version:row.version,historical:row.version!==obj.version,
+          ...(item.inProgress?{inProgress:true,nextExercise:item.nextExercise}:{}),
           ...(item.assessment?{assessment:item.assessment}:{}),
           ...(item.steps?{steps:item.steps}:{}),
           ...(item.exercise?{exercise:item.exercise}:{}),...(evidence.sources?{nextExercise:item.nextExercise,...evidence}:{}),

@@ -47,6 +47,9 @@ export function describeUpdate(q) {
   if(q.action==='plan_learning') return title+'提交路线\n'+plan(q)
   if(q.action==='date_learning') return title+'补记 '+quote(q.description)+'\n'+
     (q.basis==='estimated'?'估计范围  ':'发生时间  ')+q.happened+(q.ends?' 至 '+q.ends+'（不含）':'')
+  if(q.inProgress) return [title+'保存未完成的练习，不评分，不改复习时间',
+    '题目  '+quote(q.nextExercise),'停在这里  '+quote(q.attempt),
+    q.assistance==='none'?'此前未用提示':help[q.assistance]].join('\n')
   const lines=[title+'保存进度（'+basis[q.basis]+'，'+help[q.assistance]+'）']
   if(q.course) {
     lines.push('学习范围  '+quote(q.course.scope))
