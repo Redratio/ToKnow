@@ -12,7 +12,7 @@ export const material=z.object({uid:z.string().uuid(),version:positive,section:p
   offset:z.number().int().nonnegative().safe().optional(),
   quote:z.string().min(1).max(800).refine(x=>x.isWellFormed() && !!x.trim())}).strict()
 export const lessonInput=z.object({
-  mode:z.enum(['practice','explain']),focus:name.optional(),
+  mode:z.enum(['practice','explain','review']),focus:name.optional(),
   candidate:z.object({version:positive,node:name,action:name,question:text,
     change:text.refine(s=>s.length<=180).optional(),materials:z.array(material).min(1).max(4).optional()
   }).strict().optional()
@@ -27,7 +27,7 @@ const goals={
   selfCheck:'定位最早可疑的一步，先让本人自行纠正。',
   workedExample:'换一个例子示范关键关系，留一步独立完成。',
   fadeHints:'撤掉已给过的提示，观察能否独立完成。',
-  recall:'换情境，独立重建理由，不能展示旧答案。'
+  recall:'先比较近期题面的已知量、未知量与解法。换情境并改变至少一项推理要求，不能只改名词或数值。独立重建理由，不能展示旧答案。'
 }
 
 function locations(sql,policy,topic,v) {
@@ -58,6 +58,8 @@ export function prepareLesson(sql,catalog,policy,q,plan,allowed) {
     if(explain || c.version!==version || c.node!==focus.name || c.action!==action)
       return {status:'refresh'}
     if(['variation','recall','boundary'].includes(action) && !c.change) issues.push('describe_change')
+    if(/^(?:接着原题|沿用上题|根据上图|仍用刚才的|由上题可知|同上题)/u.test(c.question))
+      issues.push('include_context')
     if(plan.teaching.format==='oneQuestion' && (c.question.match(/[?？]+/gu)?.length??0)>1)
       issues.push('single_question')
     if(!['selfCheck','explain'].includes(action) && rows.some(r=>{
@@ -83,7 +85,10 @@ export function prepareLesson(sql,catalog,policy,q,plan,allowed) {
     assistance:recent.help,error:recent.part.error,
     ...(action!=='recall' && recent.part.support && safe(recent.part.support)?{support:recent.part.support}:{})}
   const original=recent && JSON.parse(recent.payload).exercise
+  const avoid=action==='recall'?rows.map(r=>JSON.parse(r.payload).exercise)
+    .filter(s=>s && safe(s)).slice(0,4).map(s=>s.slice(0,200)):undefined
   return {status:'ready',version,node:focus.name,action,minutes:plan.minutes,
+    ...(avoid?.length?{avoidRepeating:avoid}:{}),
     scopeEvidence:focus.scopeEvidence,missing:focus.missing,evidence,materials:refs.slice(0,4),
     ...(original && safe(original) && ['selfCheck','explain','teach'].includes(action)?{exercise:original}:{}),
     ...(explain?{prompt:'直接讲解。沿用本人已有思路，从最早缺失的理由讲起，说明条件和验证方法，不强制追问。',waitForAnswer:false}

@@ -1,14 +1,44 @@
 import {operation} from './modules/approval.mjs'
 
+// The saved route can be a small trial. Never convert it into an exam coverage percentage.
+export function studySummary(current,plan) {
+  const lines=[current.topic]
+  if(current.inProgress) lines.push('有一道题没做完，想从断点继续可以说“接着上次那题”。')
+  const nodes=plan.nodes??[]
+  const groups=[
+    ['隔天还能独立应用',['retained']],
+    ['已独立迁移，待隔天复核',['demonstrated']],
+    ['能讲清原理，待换条件验证',['checkTransfer']],
+    ['需要再核对',['rebuild','checkBoundary','checkStep','guided','checkReason']]
+  ]
+  for(const [label,states] of groups) {
+    const matches=nodes.filter(n=>states.includes(n.state))
+    if(matches.length) lines.push(label+' · '+matches.slice(0,2).map(n=>n.name).join('、')+
+      (matches.length>2?'等 '+matches.length+' 项':''))
+  }
+  const next=nodes.find(n=>n.name===plan.next)
+  if(next) lines.push((next.due?'到期复习':'下一步')+' · '+next.name)
+  if(!nodes.length && !current.inProgress) lines.push('有练习记录，尚无分知识点的判断。')
+  if(plan.research?.missing?.length) lines.push(plan.research.missing.map(doc=>doc==='notice'?'公告':'考纲').join('和')+
+    '待核实，当前路线不能用来估算整场考试的覆盖率。')
+  return lines.join('\n')
+}
+
 // Only explicit, verbatim requests belong here. Leave interpretation to the conversation.
 export async function practiceShortcut(store,text,topic,confirm,active) {
   const input=text.trim()
   const save=/^保存草稿[：:]\s*([\s\S]+)$/u.exec(input)
-  if(!save && !/^(?:只看题目|只看题面|接着上次那题|继续上次那题)[。！!]?$/u.test(input)) return
+  const overview=/^(?:我)?(?:复习|学)到哪(?:里|儿)?了[?？。]?$/u.test(input)
+  if(!save && !overview && !/^(?:只看题目|只看题面|接着上次那题|继续上次那题)[。！!]?$/u.test(input)) return
   if(save && !topic) return {text:'请先打开要接着做的题目。'}
   const api=store.conversation()
   const current=api.resume(topic?{topic}:{})
   if(!current.version) return {text:'没有可接续的题目。'}
+  if(overview) {
+    const plan=api.guide({topic:current.topic,exam:/国家电网|国网/.test(current.topic)})
+    if(plan.status==='skipped') return {text:'没有可接续的题目。'}
+    return {topic:current.topic,text:studySummary(current,plan)}
+  }
   const refs=current.sources?.filter(s=>s.role==='nextExercise')??[]
   const changed=refs.some(s=>s.needsCheck || s.review?.decision==='superseded' || s.replacement)
   const lines=[current.topic,current.nextExercise]

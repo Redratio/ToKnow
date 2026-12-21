@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os'
 import {openStore} from '../src/store.mjs'
 import {operation} from '../src/modules/approval.mjs'
 import {guideInput} from '../src/modules/course.mjs'
+import {practiceShortcut} from '../src/practice.mjs'
 
 const topic='国家电网二批电工类考试'
 const scope='2099 年'+topic+'本科'
@@ -181,6 +182,52 @@ test('unfinished attempts keep the schedule, help and evidence until the learner
   assert.equal(api.resume({topic}).inProgress,undefined)
   assert.equal(api.guide({topic}).nodes[0].state,'guided')
   assert.equal(api.review({topic}).entries[1].inProgress,true)
+})
+test('exam trial, wrong reasoning, recovery, overnight recall and return to unfinished work',async t=>{
+  const {api,save,s}=setup(t)
+  const practice={topic,exam:true,minutes:5,lesson:{mode:'practice'}}
+  const review={...practice,lesson:{mode:'review'}}
+  assert.equal(api.guide(practice).action,'prepare')
+  assert.equal(api.resume({topic}).version,0)
+  function yesterday(v,data) {
+    assert.equal(save(v,data).status,'saved')
+    assert.equal(api.annotate({topic,version:v+1,expectedRevision:0,basis:'explicit',description:'模拟前一天',
+      happened:new Date(Date.now()-27*3600000+v*60000).toISOString()}).status,'saved')
+  }
+  yesterday(0,{course,exercise:'首次诊断',assessment:{node:first.node,result:'incorrect',error:'concept'}})
+  assert.equal(api.guide(practice).action,'workedExample')
+  yesterday(1,{assistance:'hint',assessment:first,attempt:first.support})
+  assert.equal(api.guide(practice).action,'fadeHints')
+  yesterday(2,{exercise:'解释',assessment:first,attempt:first.support})
+  assert.equal(api.guide(practice).action,'variation')
+  yesterday(3,{exercise:'换情境',assessment:variant.assessment,attempt:first.support})
+  assert.equal(save(4,{inProgress:true,attempt:'停在支路图',assistance:'hint'}).status,'saved')
+  assert.equal(api.guide(practice).status,'resume_draft')
+  const brief=api.guide(review)
+  assert.equal(brief.action,'recall')
+  assert.equal(brief.returnToDraft,5)
+  assert.ok(brief.avoidRepeating.includes('换情境'))
+  assert.ok(!JSON.stringify(brief).includes('停在支路图'))
+  assert.equal(brief.evidence.support,undefined)
+  const summary=(await practiceShortcut(s,'我复习到哪了？',topic)).text
+  assert.match(summary,/已独立迁移/)
+  assert.match(summary,/到期复习/)
+  assert.match(summary,/考纲待核实/)
+  assert.doesNotMatch(summary,/停在支路图|%/)
+  assert.deepEqual(api.guide({...review,lesson:{mode:'review',candidate:{node:first.node,
+    version:5,action:'recall',question:'接着原题求解',change:'改前提'}}}).issues,['include_context'])
+  const answer={exercise:'隔天新问题',attempt:'今天的推理',assessment:{...first,probe:'recall',support:'今天的推理'}}
+  assert.equal(save(5,{...answer,returnToDraft:2}).status,'verify_course')
+  assert.equal(save(5,{...answer,returnToDraft:5,nextExercise:'换掉草稿'}).status,'verify_course')
+  assert.equal(save(5,{...answer,returnToDraft:5}).status,'saved')
+  const current=api.resume({topic})
+  assert.equal(current.version,6)
+  assert.equal(current.attempt,'停在支路图')
+  assert.equal(current.assistance,'hint')
+  assert.equal(api.review({topic}).entries[0].attempt,'今天的推理')
+  assert.equal(api.guide({topic}).nodes[0].state,'retained')
+  assert.equal(api.guide(review).status,'rest')
+  assert.equal(save(6,{...answer,exercise:current.nextExercise}).status,'verify_course')
 })
 test('public research, graph ordering, cold start and no implicit writes',t=>{
   const {api}=setup(t)

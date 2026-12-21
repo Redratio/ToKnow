@@ -1,5 +1,7 @@
 # ToKnow · 产品与系统设计总览
 
+[从备考意图到隔天复习](../../v2/dev-notes/exam-journey.md) 记录真实试学、复习插入后回到草稿、尚待解决的教学与资料问题。
+
 [从使用中提出需求](13-interaction.md) 和[未完成的练习](../../v2/dev-notes/practice.md) 记录了真实终端操作与本地接续的边界。
 
 [多轮教学验收](../../v2/dev-notes/teaching-rounds.md) 记录本轮作答预演、提示与独立推理的区分，以及真实订阅合成案例。

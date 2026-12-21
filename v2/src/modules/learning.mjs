@@ -11,13 +11,20 @@ export function publishLearning(catalog,item,version,at) {
     action:'learning.'+basis,at,text:learningText(item)})
 }
 export function learning({sql,transaction,view},catalog,canDerive,policy,onProgress) {
-  function resume(input,external=false) {
+  function resume(input,external=false,agent) {
     const {topic} = query.parse(input)
     const row = topic
       ? sql('SELECT * FROM revisions WHERE topic=? ORDER BY version DESC LIMIT 1').get(topic)
       : sql('SELECT * FROM revisions ORDER BY seq DESC LIMIT 1').get()
     if (!row || !policy.guard.visible(catalog.find('learning',row.topic)?.id)) return {version:0}
-    const {basis,attempt,assistance,nextExercise,exercise,inProgress} = JSON.parse(row.payload)
+    const {basis,attempt,assistance,nextExercise,exercise,inProgress,returnToDraft} = JSON.parse(row.payload)
+    if(returnToDraft && accessible(row.topic,external?'external':'local',agent,returnToDraft)) {
+      const draft=JSON.parse(sql('SELECT payload FROM revisions WHERE topic=? AND version=?').get(row.topic,returnToDraft).payload)
+      if(draft.inProgress && draft.nextExercise===nextExercise)
+        return {topic:row.topic,version:row.version,draftVersion:returnToDraft,inProgress:true,nextExercise,
+          basis:draft.basis,attempt:draft.attempt,assistance:draft.assistance,updated:row.created_at,
+          ...studySources(sql,policy,row.topic,row.version,external)}
+    }
     return {topic:row.topic, version:row.version, basis, attempt, assistance, nextExercise, updated:row.created_at,
       ...(inProgress?{inProgress}:{}),...(exercise?{exercise}:{}),...studySources(sql,policy,row.topic,row.version,external)}
   }
@@ -57,7 +64,7 @@ export function learning({sql,transaction,view},catalog,canDerive,policy,onProgr
       const prior = sql('SELECT version,payload FROM revisions WHERE request_id=?').get(item.requestId)
       if (prior) return prior.payload === payload
         ? {status:'duplicate',version:prior.version} : {status:'key_conflict'}
-      const previous=resume({topic:item.topic})
+      const previous=resume({topic:item.topic},false,agent)
       const {version}=previous
       if (version !== item.expectedVersion) return {status:'conflict',version}
       if (!version && item.basis === 'correction') return {status:'missing_original'}
@@ -66,7 +73,12 @@ export function learning({sql,transaction,view},catalog,canDerive,policy,onProgr
       if(item.inProgress && (!inherit || !version || item.nextExercise!==previous.nextExercise ||
           item.course || item.assessment || item.exercise || item.citations ||
           !['observed','self_report'].includes(item.basis))) return {status:'verify_course'}
-      if(item.inProgress && previous.sources?.some(r=>r.role==='nextExercise' &&
+      if(item.returnToDraft && (!inherit || !previous.inProgress || item.inProgress || !item.assessment ||
+          !accessible(item.topic,channel??'local',agent,item.returnToDraft) ||
+          !item.exercise || item.exercise===previous.nextExercise || item.nextExercise!==previous.nextExercise ||
+          item.returnToDraft!==(previous.draftVersion??version) || item.citations?.some(c=>c.role==='nextExercise')))
+        return {status:'verify_course'}
+      if((item.inProgress || item.returnToDraft) && previous.sources?.some(r=>r.role==='nextExercise' &&
           (r.needsCheck || r.review?.decision==='superseded' || r.replacement))) return {status:'verify_material'}
       if(inherit && previous.inProgress && (item.inProgress || item.exercise===previous.nextExercise) &&
         item.basis!=='correction' && ['hint','solution'].includes(previous.assistance)) {
@@ -99,7 +111,7 @@ export function learning({sql,transaction,view},catalog,canDerive,policy,onProgr
         const requested=query.parse(input).topic
         if(bound && (!selected || (requested && requested!==selected))) return {version:0}
         const topic=bound?selected:requested
-        return accessible(topic,channel,agent)?resume({topic},channel==='external'):{version:0}
+        return accessible(topic,channel,agent)?resume({topic},channel==='external',agent):{version:0}
       }),
       save:input=>bound && (!selected || input?.topic!==selected)?{status:'skipped'}:write(input,channel,agent)
     })

@@ -1,5 +1,7 @@
 # ToKnow v2 · 第二阶段
 
+[备考体验](dev-notes/exam-journey.md) 终端可问“我复习到哪了”，到期复习与原题草稿可以分别接续。
+
 [保留未完成的练习](dev-notes/practice.md) 在 ToKnow 终端说“只看题目”“接着上次那题”，或用“保存草稿：…”留下自己的思路。
 
 [多轮教学验收](dev-notes/teaching-rounds.md) 支持先预演本次作答，再按新判断拟题。包含四轮对话、跨会话反例和测试限制。

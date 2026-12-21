@@ -51,7 +51,15 @@ export function conversation({sql,view,transaction},catalog,policy,progress,plan
       }
       const plan=guidance(sql,q,permitted,topicUid===undefined?services:undefined)
       if(!q.lesson || plan.status || !plan.nodes) return plan
-      return prepareLesson(sql,catalog,policy,q,plan,permitted)
+      const current=!q.preview && q.lesson.mode!=='explain' && resume({topic:q.topic})
+      const due=plan.nodes.find(n=>n.name===plan.next && n.due)
+      if(current?.inProgress && q.lesson.mode==='practice' && !q.draft)
+        return {status:'resume_draft',version:current.version,exercise:current.nextExercise,
+          needsCheck:current.needsCheck,due:due?.name,minutes:plan.minutes}
+      if(q.lesson.mode==='review' && !due) return {status:'rest',nextReview:plan.nextReview}
+      const lesson=prepareLesson(sql,catalog,policy,q,plan,permitted)
+      if(current?.inProgress && lesson.status==='ready') lesson.returnToDraft=current.draftVersion??current.version
+      return lesson
     })
   }
   function state(q) {
@@ -130,6 +138,7 @@ export function conversation({sql,view,transaction},catalog,policy,progress,plan
         if((q.material && !evidence.sources) || (q.needsCheck && !evidence.needsCheck)) continue
         entries.push({version:row.version,historical:row.version!==obj.version,
           ...(item.inProgress?{inProgress:true,nextExercise:item.nextExercise}:{}),
+          ...(item.returnToDraft && allowed(q.topic,item.returnToDraft)?{returnToDraft:item.returnToDraft}:{}),
           ...(item.assessment?{assessment:item.assessment}:{}),
           ...(item.steps?{steps:item.steps}:{}),
           ...(item.exercise?{exercise:item.exercise}:{}),...(evidence.sources?{nextExercise:item.nextExercise,...evidence}:{}),
