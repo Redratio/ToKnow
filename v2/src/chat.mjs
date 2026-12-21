@@ -24,8 +24,18 @@ export async function approveUpdate(p,confirm) {
   return {action:'accept',content:{}}
 }
 
+// Diagnostics expose a fixed vocabulary only, never a response, prompt or identifier.
+function guideStage(item) {
+  if(item.status!=='completed' || item.error || item.result?.isError) return 'guide_failed'
+  try {
+    const status=JSON.parse(item.result.content[0].text)?.status
+    if(['ready','checked','revise','refresh','rest'].includes(status)) return 'guide_'+status
+  } catch {}
+  return 'guide_other'
+}
+
 // One thread per chat. After an opt-out, start a fresh isolated thread without memory tools.
-export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSensitive,transport=connect,topic,context,infer,onReply,onUsage,research=false}={}) {
+export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSensitive,transport=connect,topic,context,infer,onReply,onUsage,onStage,research=false}={}) {
   const budget=semanticBudget()
   const resolvePreference=infer && preferenceResolver(infer,onUsage,budget)
   const choice=chooseTopic({...context,explicit:query.parse({topic}).topic??context?.explicit})
@@ -57,8 +67,10 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
       if (msg.method==='turn/started') {
         if (current.turn && current.turn!==p.turn.id) return
         current.turn=p.turn.id
+        onStage?.('turn_started')
       }
       if (!current.turn || (p.turnId??p.turn?.id)!==current.turn) return
+      if(msg.method==='error') onStage?.(p.willRetry?'retrying':'turn_error')
       if (!privateMode && epoch!==store.access.epoch()) {
         current.fail(Error('访问权限已变化，已暂停本轮接续。'))
         return
@@ -69,6 +81,8 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
         if (p.item.type==='agentMessage') current.reply=p.item.text
         if (p.item.type==='mcpToolCall') {
           current.tools.push(p.item.tool)
+          if(onStage && !privateMode && p.item.server==='toknow' && p.item.tool==='guide_learning')
+            onStage(guideStage(p.item))
           const id=completedUpdate(p.item,current.approved)
           if (id) current.saved.add(id)
         }
@@ -151,8 +165,10 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
       }})
     if (closed || run!==generation) {await next.close();throw Error('会话已关闭')}
     client=next
+    onStage?.('connected')
     const {account}=await client.request('account/read',{refreshToken:false})
     if (account?.type!=='chatgpt') throw Error('请先在 Codex 登录 ChatGPT。')
+    onStage?.('account_ready')
     if(transport===connect) available=new Set((await client.request('model/list',{})).data.filter(m=>!m.hidden).map(m=>m.model))
     const init=async(method,params)=>{
       if(method!=='thread/start') return client.request(method,params)
@@ -250,6 +266,7 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
         current={ok:value=>ok(once?{...value,once:true}:value),fail,tools:[],approved:new Set(),saved:new Set(),
           facts,input:facts?text:undefined}
         timer=setTimeout(()=>fail(Error('对话超时，请先核对进度再重试。')),research && !privateMode?240000:120000)
+        onStage?.('thread_ready')
         client.request('turn/start',{threadId,...(available?contentTurn(text,available):{}),input:[{type:'text',text}]}).catch(fail)
       })
       clearTimeout(timer)

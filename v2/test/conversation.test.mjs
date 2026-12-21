@@ -30,7 +30,9 @@ function fixture(t) {
     await client.connect(new StdioClientTransport({command:process.execPath,args:[resolve('src/server.mjs')],env}))
     return {client,call:async(name,args={})=>{
       const reply=await client.callTool({name,arguments:args})
-      return JSON.parse(reply.content[0].text)
+      const result=JSON.parse(reply.content[0].text)
+      if(name==='guide_learning') assert.equal(!!reply.isError,result.status==='skipped')
+      return result
     }}
   }
   return {root,owner,connect}
@@ -60,6 +62,8 @@ test('exam opening, grouped assessment and transfer recommendation work across t
   const {version,node,action}=await b.call('guide_learning',{topic,lesson})
   const candidate={version,node,action,question:'变式样本？',change:'改变前提'}
   assert.equal((await a.call('guide_learning',{topic,lesson:{...lesson,candidate}})).status,'checked')
+  assert.equal((await a.call('guide_learning',{topic,lesson:{...lesson,candidate:{...candidate,question:'题一'}}})).status,'revise')
+  assert.equal((await b.call('guide_learning',{topic,lesson:{...lesson,candidate:{...candidate,version:1}}})).status,'refresh')
 })
 test('hosted chat reads native excerpts but cannot bypass verified archive capture',async t=>{
   const {connect}=fixture(t)

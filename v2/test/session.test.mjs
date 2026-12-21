@@ -4,12 +4,52 @@ import { mkdtempSync,rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chat } from '../src/chat.mjs'
+import { accountFailure,subscriptionRequest } from '../src/rpc.mjs'
 import { describeUpdate } from '../src/confirmation.mjs'
 import { openStore } from '../src/store.mjs'
 import { first,corrected } from './fixture.mjs'
 import { operation } from '../src/modules/approval.mjs'
 
-async function simulation(t,{onTurn,confirm,topic,confirmSensitive,infer,onReply}={}) {
+test('subscription failures expose categories without forwarding raw account details',()=>{
+  assert.equal(accountFailure('workspace routing discovery timed out'),'routing')
+  assert.equal(accountFailure('503 temporarily unavailable'),'transient')
+  assert.equal(accountFailure('error sending request: 401'),'authentication')
+  assert.equal(accountFailure('429 rate limit'),'limited')
+  assert.equal(accountFailure('private identifier'),'unknown')
+})
+
+test('one transient read retry, never replay a model turn or token refresh',async()=>{
+  for(const [method,refreshToken,message,count] of [
+    ['account/read',false,'workspace routing discovery timed out',2],
+    ['account/read',false,'Timeout: account/read',2],
+    ['account/read',true,'Timeout',1],['account/read',false,'401',1],
+    ['account/read',false,'429',1],['turn/start',false,'Timeout',1]]) {
+    let calls=0
+    const send=async()=>{calls++;throw Error(message+' private')}
+    await assert.rejects(subscriptionRequest(send,method,{refreshToken},async()=>{}),
+      method==='account/read'?/^(?!.*private).*账户读取失败/:/Timeout/)
+    assert.equal(calls,count)
+  }
+  let calls=0
+  const send=async()=>{if(!calls++) throw Error('connection reset');return 'ok'}
+  assert.equal(await subscriptionRequest(send,'account/read',{refreshToken:false},async()=>{}),'ok')
+})
+
+test('diagnostics distinguish actual lesson outcomes without reporting text',async t=>{
+  const stages=[]
+  const {session}=await simulation(t,{onStage:s=>stages.push(s),onTurn({send,turnId,answer}){
+    for(const [status,isError] of [['ready',false],['checked',true],['private text',false],['checked',false]]) {
+      send('item/completed',{turnId,item:{type:'mcpToolCall',server:'toknow',tool:'guide_learning',
+        status:'completed',result:{isError,content:[{type:'text',text:JSON.stringify({status,exercise:'private'})}]}}})
+    }
+    answer()
+  }})
+  await session.ask('继续')
+  assert.deepEqual(stages,['connected','account_ready','thread_ready','turn_started',
+    'guide_ready','guide_failed','guide_other','guide_checked'])
+})
+
+async function simulation(t,{onTurn,confirm,topic,confirmSensitive,infer,onReply,onStage}={}) {
   const root=mkdtempSync(join(tmpdir(),'toknow-session-'))
   const store=openStore(root,'learning')
   store.save(first)
@@ -44,7 +84,7 @@ async function simulation(t,{onTurn,confirm,topic,confirmSensitive,infer,onReply
       async close(){run.closed=true}
     }
   }
-  const session=await chat({dataDir:root,dir:root,transport,archive:true,confirm,topic,confirmSensitive,infer,onReply})
+  const session=await chat({dataDir:root,dir:root,transport,archive:true,confirm,topic,confirmSensitive,infer,onReply,onStage})
   t.after(async()=>{
     await session.close()
     store.close()

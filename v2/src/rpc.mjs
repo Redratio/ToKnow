@@ -1,6 +1,30 @@
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
+import { setTimeout as wait } from 'node:timers/promises'
 
+// Never expose raw account errors. Only transient reads may be retried.
+export function accountFailure(message) {
+  if(typeof message!=='string') return 'unknown'
+  if(/unauthorized|forbidden|\b40[13]\b|invalid_grant|not logged in/i.test(message)) return 'authentication'
+  if(/\b429\b|rate limit/i.test(message)) return 'limited'
+  if(/workspace routing discovery timed out/i.test(message)) return 'routing'
+  if(/timed? ?out|connection reset|temporarily unavailable|\b50[234]\b|error sending request/i.test(message)) return 'transient'
+  return 'unknown'
+}
+const reasons={routing:'工作区路由超时',transient:'连接暂时不可用',limited:'请求受限',
+  authentication:'登录状态或权限异常',unknown:'服务未返回可识别的原因'}
+export async function subscriptionRequest(sendOnce,method,params,delay=wait) {
+  if(method!=='account/read') return sendOnce(method,params)
+  for(let attempt=0;attempt<2;attempt++) {
+    try {return await sendOnce(method,params)}
+    catch(error) {
+      const kind=accountFailure(error?.message)
+      if(attempt || params?.refreshToken!==false || !['routing','transient'].includes(kind))
+        throw Error('Codex 账户读取失败（'+reasons[kind]+'），未发出模型请求。')
+      await delay(1000)
+    }
+  }
+}
 export function probeEnv(home) {
   const env = home ? {CODEX_HOME:home} : {}
   for (const name of ['PATH','SystemRoot','TEMP','TMP','USERPROFILE','LOCALAPPDATA','APPDATA','PATHEXT'])
@@ -28,7 +52,7 @@ export async function connect(home,onEvent=()=>{},{subscription=false,options=[]
   function send(message) {
     if (!stopped && proc.stdin.writable) proc.stdin.write(JSON.stringify(message)+'\n')
   }
-  function request(method,params,retry=true) {
+  function sendOnce(method,params) {
     return new Promise((ok,fail)=>{
       if(stopped || closing) return fail(Error('Codex unavailable'))
       const token = ++id
@@ -38,16 +62,14 @@ export async function connect(home,onEvent=()=>{},{subscription=false,options=[]
       },20000)
       pending.set(token, msg=>{
         clearTimeout(timeout)
-        if(subscription && method==='account/read' && msg.error?.message==='workspace routing discovery timed out') {
-          if(retry) return ok(request(method,params,false))
-          return fail(Error('Codex 工作区路由发现超时，未发出模型请求。'))
-        }
+        if(subscription && method==='account/read' && msg.error) return fail(msg.error)
         if (msg.error) fail(Error(method+': '+(subscription?'request failed':msg.error.message)))
         else ok(msg.result)
       })
       send({method,params,id:token})
     })
   }
+  const request=subscription?subscriptionRequest.bind(null,sendOnce):sendOnce
   proc.stderr.on('data',s=>{if(!subscription && process.env.PROBE_DEBUG) console.error(String(s).slice(0,500))})
   createInterface({input:proc.stdout}).on('line',line=>{
     if(stopped || closing) return

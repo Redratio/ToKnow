@@ -7,6 +7,7 @@ import {chat} from '../src/chat.mjs'
 import {openStore} from '../src/store.mjs'
 import {workspace} from '../src/paths.mjs'
 import {operation} from '../src/modules/approval.mjs'
+import {recordingIntent} from '../src/core/privacy.mjs'
 
 if(process.argv[2]!=='--use-subscription') throw Error('Requires --use-subscription')
 const dir=mkdtempSync(join(tmpdir(),'toknow-course-'))
@@ -16,8 +17,10 @@ let session
 // Windows may retain child working directories. Keep the disposable database separate.
 const cwd=fileURLToPath(new URL('../.tmp/course-probe/',import.meta.url))
 mkdirSync(cwd,{recursive:true})
+const stages=[],begin=Date.now(),lesson=process.argv.includes('--lesson')
 const start=research=>chat({dir:cwd,dataDir:dir,research,archive:false,
-  confirm:q=>!research && !q.action && q.topic===topic && q.expectedVersion===api.resume({topic}).version})
+  onStage(stage){stages.push(stage);console.log(Date.now()-begin,stage)},
+  confirm:q=>!research && !lesson && !q.action && q.topic===topic && q.expectedVersion===api.resume({topic}).version})
 async function ask(text) {
   console.log('Starting isolated turn')
   const r=await session.ask(text).catch(error=>{console.error(error.message);throw error})
@@ -26,7 +29,6 @@ async function ask(text) {
 }
 try {
   const reasoning=process.argv.includes('--reasoning')
-  const lesson=process.argv.includes('--lesson')
   const resumeOnly=process.argv.includes('--resume-only') || reasoning || lesson
   if(!process.argv.includes('--offline-study') && !resumeOnly) {
     session=await start(true)
@@ -60,8 +62,12 @@ try {
     const next=api.resume({topic}).nextExercise
     session=await start(false)
     if(lesson) {
-      const result=await ask('继续“'+topic+'”，我有八分钟，换个条件再练一题，先不给答案，不保存。')
+      const prompt='继续学习'+topic+'，我有八分钟，换个条件再练一题，先不给答案。'
+      assert.equal(recordingIntent(prompt),'normal')
+      const result=await ask(prompt)
+      assert.equal(result.privateMode,false)
       assert.ok(result.tools.filter(t=>t==='guide_learning').length>=2)
+      assert.ok(stages.includes('guide_ready') && stages.lastIndexOf('guide_checked')>stages.indexOf('guide_ready'))
       assert.ok(!result.tools.includes('save_learning'))
       assert.equal(api.resume({topic}).version,2)
       assert.ok(result.text.trim() && !result.text.includes(next))
