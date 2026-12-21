@@ -123,6 +123,45 @@ test('lesson uses permitted locators and rejects invented or outdated excerpts',
   assert.deepEqual(practice(c).issues,['verify_material'])
   assert.equal(api.resume({topic}).version,1)
 })
+test('preview uses the current answer, requires live permission and agrees with a committed lesson',t=>{
+  const {api,save,s}=setup(t)
+  save(0,{course,...pair})
+  const lesson={mode:'practice'}
+  const preview={expectedVersion:1,basis:'observed',assistance:'none',attempt:'理由错了',
+    assessment:{node:first.node,result:'partial',error:'concept',support:'理由错了'}}
+  const predict=(p=preview)=>api.guide({topic,lesson,preview:p})
+  assert.equal(api.guide({topic,lesson}).action,'variation')
+  assert.equal(predict().action,'workedExample')
+  assert.equal(predict().evidence.preview,true)
+  assert.equal(predict({...preview,assessment:{...preview.assessment,support:'虚构'}}).status,'verify_course')
+  assert.equal(predict({...preview,...variant}).status,'rest')
+  assert.equal(api.resume({topic}).version,1)
+  assert.equal(save(1,preview).status,'saved')
+  assert.equal(api.guide({topic,lesson}).action,'workedExample')
+  assert.equal(predict().status,'refresh')
+  s.access.pause(true)
+  assert.equal(predict().status,'skipped')
+})
+test('counterevidence after transfer redirects teaching without rewriting earlier evidence',t=>{
+  const {api,save}=setup(t)
+  save(0,{course,...pair})
+  save(1,variant)
+  const preview={expectedVersion:2,basis:'observed',assistance:'none',attempt:'错误前提',
+    assessment:{node:second.node,result:'partial',error:'boundary',support:'错误前提'}}
+  const lesson={mode:'practice'}
+  const brief=api.guide({topic,lesson,preview})
+  assert.equal(brief.action,'boundary')
+  assert.equal(brief.node,second.node)
+  const candidate={node:brief.node,version:2,action:'boundary',question:'改变前提？',change:'不同前提'}
+  assert.equal(api.guide({topic,lesson:{...lesson,candidate},preview}).status,'checked')
+  assert.equal(api.resume({topic}).version,2)
+  save(2,preview)
+  const [a,b]=api.guide({topic}).nodes
+  assert.equal(a.state,'demonstrated')
+  assert.equal(b.state,'checkBoundary')
+  assert.deepEqual(b.proof,[])
+  assert.equal(api.review({topic}).entries[1].steps[0].probe,'transfer')
+})
 test('public research, graph ordering, cold start and no implicit writes',t=>{
   const {api}=setup(t)
   assert.equal(api.guide({topic,exam:true}).research.queries.length,2)

@@ -1,5 +1,5 @@
 import {z} from 'zod'
-import {guideInput,guidance} from './course.mjs'
+import {guideInput,guidance,acceptable} from './course.mjs'
 import {prepareLesson,material} from './lesson.mjs'
 import {query} from './contracts.mjs'
 import {pendingSQL,studySources,reviewSelection,editExercise} from './citations.mjs'
@@ -42,6 +42,12 @@ export function conversation({sql,view,transaction},catalog,policy,progress,plan
       if(policy.guard.paused() || !allowed(q.topic) ||
         (topicUid!==undefined && (!state(q) || catalog.find('learning',q.topic)?.uid!==topicUid))) return blocked
       const permitted=v=>allowed(q.topic,v)
+      if(q.preview) {
+        if(q.draft || q.lesson?.mode!=='practice' ||
+          sql('SELECT max(version) v FROM revisions WHERE topic=?').get(q.topic).v!==q.preview.expectedVersion)
+          return {status:'refresh'}
+        if(!acceptable(sql,{...q.preview,topic:q.topic},permitted)) return {status:'verify_course'}
+      }
       const plan=guidance(sql,q,permitted,topicUid===undefined?services:undefined)
       if(!q.lesson || plan.status || !plan.nodes) return plan
       return prepareLesson(sql,catalog,policy,q,plan,permitted)

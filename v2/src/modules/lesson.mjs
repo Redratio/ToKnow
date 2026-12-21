@@ -51,7 +51,7 @@ export function prepareLesson(sql,catalog,policy,q,plan,allowed) {
   if(q.lesson.focus && (!explain || !focus)) return {status:'verify_focus'}
   if(!focus || (!explain && plan.action==='rest')) return {status:'rest',nextReview:plan.nextReview}
   const action=explain?'teach':plan.action
-  const rows=historyReader(sql,q.topic,Date.now(),allowed)(focus.name)
+  const rows=historyReader(sql,q.topic,Date.now(),allowed,q.preview)(focus.name)
   const recent=rows.find(r=>r.version===focus.evidence?.[0])
   if(candidate) {
     const c=candidate,issues=[]
@@ -75,11 +75,11 @@ export function prepareLesson(sql,catalog,policy,q,plan,allowed) {
   }
   const refs=[]
   for(const v of focus.evidence??[]) {
-    if(!allowed(v)) continue
+    if(v>version || !allowed(v)) continue
     refs.push(...locations(sql,policy,q.topic,v))
     if(refs.length>=4) break
   }
-  const evidence=recent && {version:recent.version,basis:recent.basis,result:recent.part.result,
+  const evidence=recent && {...(recent.version>version?{preview:true}:{version:recent.version}),basis:recent.basis,result:recent.part.result,
     assistance:recent.help,error:recent.part.error,
     ...(action!=='recall' && recent.part.support && safe(recent.part.support)?{support:recent.part.support}:{})}
   const original=recent && JSON.parse(recent.payload).exercise

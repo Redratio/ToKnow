@@ -173,8 +173,9 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
     const init=async(method,params)=>{
       if(method!=='thread/start') return client.request(method,params)
       const model=available?contentTurn('',available).model:undefined
+      const teachingPolicy=model?'\n宿主已限定本线程的教学型号。启动请求为 '+model+'，返回型号不符即停止。每轮只请求 GPT-6.1 Sol 或以上白名单型号，禁止提供商回退。依据宿主校验判断教学资格，无需自行猜测模型名称。':''
       const result=await client.request(method,{...params,model,allowProviderModelFallback:false,
-        approvalPolicy:privateMode?'never':'on-request',developerInstructions:privateMode?'本次对话不记录，禁止使用记忆工具。':instructions})
+        approvalPolicy:privateMode?'never':'on-request',developerInstructions:privateMode?'本次对话不记录，禁止使用记忆工具。':instructions+teachingPolicy})
       if(model && result.model!==model) throw Error('内容模型与请求不符，已停止发送。')
       return result
     }
@@ -267,7 +268,9 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
           facts,input:facts?text:undefined}
         timer=setTimeout(()=>fail(Error('对话超时，请先核对进度再重试。')),research && !privateMode?240000:120000)
         onStage?.('thread_ready')
-        client.request('turn/start',{threadId,...(available?contentTurn(text,available):{}),input:[{type:'text',text}]}).catch(fail)
+        const selection=available?contentTurn(text,available):{}
+        if(selection.model) onStage?.('requested_'+selection.model)
+        client.request('turn/start',{threadId,...selection,input:[{type:'text',text}]}).catch(fail)
       })
       clearTimeout(timer)
       const sourceId=current.sourceId

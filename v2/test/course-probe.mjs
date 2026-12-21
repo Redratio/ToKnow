@@ -29,7 +29,9 @@ async function ask(text) {
 }
 try {
   const reasoning=process.argv.includes('--reasoning')
-  const resumeOnly=process.argv.includes('--resume-only') || reasoning || lesson
+  const counter=process.argv.includes('--counterexample')
+  const teaching=process.argv.includes('--teaching') || counter
+  const resumeOnly=process.argv.includes('--resume-only') || reasoning || lesson || teaching
   if(!process.argv.includes('--offline-study') && !resumeOnly) {
     session=await start(true)
     const result=await ask('只读调查。用 guide_learning 查询“2026年'+topic+'本科”（exam=true）。仅用内置网页搜索查国家电网2026年第二批高校毕业生招聘。优先官网，不可达时用 fallback 查高校就业网转载。最多四次搜索。给出一条可核查的公告链接及适用范围，注明转载，未打开附件须明说，不推测科目。150字以内。')
@@ -61,7 +63,10 @@ try {
     }
     const next=api.resume({topic}).nextExercise
     session=await start(false)
-    if(lesson) {
+    if(teaching) {
+      const {evaluateTeaching}=await import('./teaching-rounds.mjs')
+      await evaluateTeaching(api,topic,ask,stages,counter)
+    } else if(lesson) {
       const prompt='继续学习'+topic+'，我有八分钟，换个条件再练一题，先不给答案。'
       assert.equal(recordingIntent(prompt),'normal')
       const result=await ask(prompt)

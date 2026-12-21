@@ -42,7 +42,11 @@ export const assessment=z.object({node:name,result:z.enum(['correct','partial','
   probe:z.enum(['routine','explain','transfer','recall']).optional(),
   support:line.optional(),change:line.optional(),error:z.enum(['slip','concept','boundary']).optional(),
   replaces:z.number().int().positive().safe().optional()}).strict()
+const sample=z.string().trim().min(1).max(2000).refine(s=>recordingIntent(s)==='normal' && !likelySensitive(s))
 export const guideInput=z.object({topic:line.refine(s=>s.length<=120),draft:course.optional(),
+  preview:z.object({expectedVersion:z.number().int().positive().safe(),exercise:sample.optional(),attempt:sample,
+    basis:z.enum(['observed','self_report']),assistance:z.enum(['none','hint','solution','unknown']),
+    assessment,steps:z.array(assessment).min(1).max(3).optional()}).strict().optional(),
   lesson:lessonInput.optional(),
   minutes:z.number().int().min(1).max(720).optional(),energy:z.enum(['low','normal','high']).optional(),
   today:z.boolean().default(false),exam:z.boolean().default(false)}).strict()
@@ -95,7 +99,7 @@ export function guidance(sql,q,allowed,services,now=Date.now()) {
     {queries:missing.map(doc=>publicName+(grid?' site:sgcc.com.cn':'')+(doc==='notice'?' 招聘公告':' 考试大纲 附件')),
       missing,clarify,conflicts,fallback:publicName+' site:edu.cn 公告 原文 来源',requirements:'unverified'}:undefined
   if(!c) return {research,action:'prepare',courseVersion:0}
-  const history=historyReader(sql,q.topic,now,allowed)
+  const history=historyReader(sql,q.topic,now,allowed,q.preview)
   const nodes=ordered(c.nodes).map(n=>({...n,...understanding(history(n.name),now),
     ...(q.exam?{scopeEvidence:!research && sources[n.source]?.usable && sources[n.source].document==='syllabus'?'located':'provisional'}:{})}))
   const ready=new Set(),choices=[]

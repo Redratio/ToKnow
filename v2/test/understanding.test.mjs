@@ -1,6 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {understanding,teaching} from '../src/modules/understanding.mjs'
+import {hasTask} from './teaching-rounds.mjs'
+
+test('teaching probe accepts an imperative task without accepting a progress report alone',()=>{
+  assert.equal(hasTask('已保存。求A、C两端的等效电阻，并说明计算依据。'),true)
+  assert.equal(hasTask('电流相同吗？请说明理由。'),true)
+  assert.equal(hasTask('仅记录为解释正确。下一步练习。'),false)
+  assert.equal(hasTask('甲？乙？'),false)
+})
 
 const day=86400000
 const now=Date.parse('2026-09-01T00:00:00Z')

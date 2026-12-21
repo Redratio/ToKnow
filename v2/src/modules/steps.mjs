@@ -42,12 +42,14 @@ export function validSteps(item,nodes) {
   return true
 }
 
-export function historyReader(sql,topic,now,allowed) {
+export function historyReader(sql,topic,now,allowed,preview) {
   const cache=new Map()
   function rows(node) {
     if(!cache.has(node)) {
-      const data=sql(historySQL).all(now,...slots.flatMap(()=>[topic,node])).filter(r=>allowed(r.version))
-      cache.set(node,data.map(r=>{
+      const data=sql(historySQL).all(now,...slots.flatMap(()=>[topic,node]))
+      if(preview && assessments(preview).some(a=>a.node===node && !a.blockedBy))
+        data.unshift({preview:true,version:preview.expectedVersion+1,payload:JSON.stringify(preview),happened:now})
+      cache.set(node,data.slice(0,12).filter(r=>r.preview || allowed(r.version)).map(r=>{
         const item=JSON.parse(r.payload)
         const part=assessments(item).find(a=>a.node===node)
         return {...r,part,help:part.assistance??item.assistance,basis:item.basis}
