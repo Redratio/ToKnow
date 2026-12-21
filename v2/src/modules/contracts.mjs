@@ -16,7 +16,7 @@ export const query = z.object({topic: topic.optional()}).strict()
 export const change = z.object({
   policy: z.literal('record'), requestId: key, sourceId: key,
   topic, expectedVersion: z.number().int().min(0).max(2147483646),
-  course:course.optional(),assessment:assessment.optional(),
+  course:course.optional(),assessment:assessment.optional(),steps:z.array(assessment).min(1).max(3).optional(),
   basis: z.enum(['self_report','inference','correction','observed']),
   attempt: detail, assistance: z.enum(['unknown','none','hint','solution']),
   nextExercise: detail,exercise:detail.optional(),citations:z.array(citation).min(1).max(4).optional()

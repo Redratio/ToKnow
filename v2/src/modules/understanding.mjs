@@ -7,14 +7,15 @@ const task=s=>s.normalize('NFKC').toLowerCase().replace(/\d+(?:\.\d+)?/g,'#')
 export function understanding(rows,now) {
   const excluded=new Set(),events=[]
   for(const r of rows) {
-    const p=JSON.parse(r.payload),a=p.assessment
-    if(p.basis==='inference') continue
+    const p=JSON.parse(r.payload),a=r.part??p.assessment
+    if(p.basis==='inference' || a.blockedBy) continue
     if(a.replaces) excluded.add(a.replaces)
     if(excluded.has(r.version)) continue
-    const independent=p.basis==='observed' && p.assistance==='none' && a.result==='correct'
+    const help=a.assistance??p.assistance
+    const independent=p.basis==='observed' && help==='none' && a.result==='correct' && r.combined!==false
     // SQLite and Date.now() can disagree slightly at the instant of insertion.
     events.push({version:r.version,at:Math.min(now,r.happened??Date.parse(r.created_at)),independent,
-      task:task(p.exercise??''),help:p.assistance,...a})
+      task:task(p.exercise??''),help,...a})
   }
   events.sort((a,b)=>b.at-a.at || b.version-a.version)
   const last=events[0]
@@ -38,7 +39,7 @@ export function understanding(rows,now) {
        e.task!==transfer.task && e.task!==explanation.task && e.task!==retention?.task) retention=e
   }
   for(const [key,e] of Object.entries({explain:explanation,transfer,recall:retention})) {
-    if(e) proof.push({probe:key,version:e.version})
+    if(e) proof.push({probe:key,version:e.version,...(e.combines?{combines:e.combines}:{})})
     else missing.push(key)
   }
   let state

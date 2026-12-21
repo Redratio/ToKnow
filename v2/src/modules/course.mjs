@@ -1,5 +1,6 @@
 import {z} from 'zod'
 import {understanding,teaching} from './understanding.mjs'
+import {assessments,validSteps,historyReader} from './steps.mjs'
 import {recordingIntent,likelySensitive} from '../core/privacy.mjs'
 
 const line=z.string().trim().min(1).max(180).refine(s=>recordingIntent(s)==='normal' && !likelySensitive(s))
@@ -35,6 +36,8 @@ export const course=z.object({scope:line,sources:z.array(source).max(12),nodes:z
   .strict().refine(c=>!!ordered(c.nodes) && c.nodes.every(n=>n.source===undefined || n.source<c.sources.length) &&
     new Set(c.sources.map(s=>s.url)).size===c.sources.length,'Invalid prerequisites or sources')
 export const assessment=z.object({node:name,result:z.enum(['correct','partial','incorrect','uncertain']),
+  assistance:z.enum(['none','hint','solution','unknown']).optional(),blockedBy:name.optional(),
+  combines:z.array(name).min(1).max(3).optional(),
   probe:z.enum(['routine','explain','transfer','recall']).optional(),
   support:line.optional(),change:line.optional(),error:z.enum(['slip','concept','boundary']).optional(),
   replaces:z.number().int().positive().safe().optional()}).strict()
@@ -46,17 +49,14 @@ export function latestCourse(sql,topic) {
   return sql("SELECT version,json_extract(payload,'$.course') data FROM revisions WHERE topic=? AND json_type(payload,'$.course')='object' ORDER BY version DESC LIMIT 1").get(topic)
 }
 export function acceptable(sql,item,allowed) {
-  const a=item.assessment
-  if(!a) return true
-  if((a.support && !item.attempt.includes(a.support)) || (a.error && a.result==='correct') ||
-    (a.probe==='transfer' && (!a.change || !item.exercise)) ||
-    (a.probe==='recall' && !item.exercise) || (a.replaces && item.basis!=='correction')) return false
+  if(!item.assessment) return !item.steps
   const current=latestCourse(sql,item.topic)
   const c=item.course??(current && allowed(current.version) && JSON.parse(current.data))
-  if(!c || !c.nodes.some(n=>n.name===a.node)) return false
-  if(a.replaces) {
-    const row=sql("SELECT json_extract(payload,'$.assessment.node') node FROM revisions WHERE topic=? AND version=?").get(item.topic,a.replaces)
-    if(item.basis!=='correction' || row?.node!==a.node || !allowed(a.replaces)) return false
+  if(!c || !validSteps(item,c.nodes)) return false
+  for(const a of assessments(item)) if(a.replaces) {
+    const row=sql("SELECT payload FROM revisions WHERE topic=? AND version=?").get(item.topic,a.replaces)
+    if(item.basis!=='correction' || !row || !allowed(a.replaces) ||
+      !assessments(JSON.parse(row.payload)).some(x=>x.node===a.node)) return false
   }
   return true
 }
@@ -93,13 +93,8 @@ export function guidance(sql,q,allowed,services,now=Date.now()) {
     {queries:missing.map(doc=>publicName+(grid?' site:sgcc.com.cn':'')+(doc==='notice'?' 招聘公告':' 考试大纲 附件')),
       missing,clarify,conflicts,fallback:publicName+' site:edu.cn 公告 原文 来源',requirements:'unverified'}:undefined
   if(!c) return {research,action:'prepare',courseVersion:0}
-  const history=sql(`SELECT r.version,r.payload,r.created_at,
-    (SELECT t.happened FROM event_times t JOIN objects o ON o.id=t.object_id
-      WHERE o.kind='learning' AND o.origin=r.topic AND t.version=r.version AND t.current=1
-      AND t.basis='explicit' AND t.ends IS NULL AND t.happened<=?) AS happened
-    FROM revisions r WHERE r.topic=? AND json_type(r.payload,'$.assessment')='object'
-      AND json_extract(r.payload,'$.assessment.node')=? ORDER BY r.version DESC LIMIT 12`)
-  const nodes=ordered(c.nodes).map(n=>({...n,...understanding(history.all(now,q.topic,n.name).filter(r=>allowed(r.version)),now),
+  const history=historyReader(sql,q.topic,now,allowed)
+  const nodes=ordered(c.nodes).map(n=>({...n,...understanding(history(n.name),now),
     ...(q.exam?{scopeEvidence:!research && sources[n.source]?.usable && sources[n.source].document==='syllabus'?'located':'provisional'}:{})}))
   const ready=new Set(),choices=[]
   for(const n of nodes) {
@@ -107,7 +102,7 @@ export function guidance(sql,q,allowed,services,now=Date.now()) {
     if(['demonstrated','retained'].includes(n.state) && !n.due) ready.add(n.name)
     else choices.push(n)
   }
-  const next=choices.find(n=>n.due)??choices[0]
+  const next=choices.find(n=>n.due)??choices.find(n=>['checkStep','checkBoundary','rebuild'].includes(n.state))??choices[0]
   const dayKey=new Date(now-new Date(now).getTimezoneOffset()*60000).toISOString().slice(0,10)
   const tasks=q.today && services?services.daily.find({category:'task',day:dayKey,limit:20}).items??[]:[]
   const hints=q.today && services?services.profile.forQuestion('安排今天的学习',q.topic)
@@ -121,10 +116,13 @@ export function guidance(sql,q,allowed,services,now=Date.now()) {
   const action=!next?'rest':!budget?'rest':next.due && ['demonstrated','retained'].includes(next.state)?'recall':
     ({unknown:'diagnose',checkReason:'explain',checkStep:'selfCheck',checkBoundary:'boundary',guided:'fadeHints',rebuild:'workedExample',checkTransfer:'variation'})[next.state]
   const due=nodes.filter(n=>n.reviewAt).map(n=>n.reviewAt).sort()[0]
+  const lesson=teaching(action,budget)
+  if(action==='variation' && budget>10 && next.requires.length)
+    lesson.combineWith=next.requires.slice(0,3)
   return {courseVersion:q.draft?null:current.version,scope,research,
     sources:sources.sort((a,b)=>Number(b.usable)-Number(a.usable) ||
       ['primary','reference','lead','recheck'].indexOf(a.tier)-['primary','reference','lead','recheck'].indexOf(b.tier)),
-    nodes,action,teaching:teaching(action,budget),next:next?.name,minutes:action==='rest'?0:budget,nextReview:due,
+    nodes,action,teaching:lesson,next:next?.name,minutes:action==='rest'?0:budget,nextReview:due,
     ...(q.today && services?{dueTasks:tasks.length,hints}:{}),
     route:nodes.map(n=>n.name),intervalDays:due?Math.max(1,Math.ceil((Date.parse(due)-now)/day)):1}
 }

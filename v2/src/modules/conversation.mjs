@@ -121,6 +121,7 @@ export function conversation({sql,view,transaction},catalog,policy,progress,plan
         if((q.material && !evidence.sources) || (q.needsCheck && !evidence.needsCheck)) continue
         entries.push({version:row.version,historical:row.version!==obj.version,
           ...(item.assessment?{assessment:item.assessment}:{}),
+          ...(item.steps?{steps:item.steps}:{}),
           ...(item.exercise?{exercise:item.exercise}:{}),...(evidence.sources?{nextExercise:item.nextExercise,...evidence}:{}),
           recordedAt:row.created_at,event:event(obj,row.version),basis:item.basis,
           assistance:item.assistance,attempt:item.attempt.slice(0,500)})

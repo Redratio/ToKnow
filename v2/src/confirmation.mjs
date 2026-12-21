@@ -55,12 +55,17 @@ export function describeUpdate(q) {
       (s.issue?' · 需复核':''))
     for(const n of q.course.nodes) lines.push(quote(n.name)+(n.requires.length?'  先学 '+n.requires.map(quote).join('、'):''))
   }
-  if(q.assessment) lines.push('本次判断  '+quote(q.assessment.node)+' '+({correct:'正确',partial:'部分正确',incorrect:'错误',uncertain:'待核实'})[q.assessment.result]+
-    (q.assessment.replaces?'，更正记录 '+q.assessment.replaces:''))
-  if(q.assessment?.probe) lines.push('核查  '+({routine:'常规作答',explain:'原理解释',transfer:'迁移应用',recall:'延迟回忆'})[q.assessment.probe])
-  if(q.assessment?.support) lines.push('作答依据  '+quote(q.assessment.support))
-  if(q.assessment?.change) lines.push('变化条件  '+quote(q.assessment.change))
-  if(q.assessment?.error) lines.push('待核查错因  '+({slip:'步骤失误',concept:'概念理解',boundary:'适用条件'})[q.assessment.error])
+  for(const a of q.assessment?[q.assessment,...q.steps??[]]:[]) {
+    lines.push('本次判断  '+quote(a.node)+' '+({correct:'正确',partial:'部分正确',incorrect:'错误',uncertain:'待核实'})[a.result]+
+      (a.replaces?'，更正记录 '+a.replaces:''))
+    if(a.probe) lines.push('核查  '+({routine:'常规作答',explain:'原理解释',transfer:'迁移应用',recall:'延迟回忆'})[a.probe])
+    if(a.support) lines.push('作答依据  '+quote(a.support))
+    if(a.change) lines.push('变化条件  '+quote(a.change))
+    if(a.error) lines.push('待核查错因  '+({slip:'步骤失误',concept:'概念理解',boundary:'适用条件'})[a.error])
+    if(a.assistance) lines.push('本步帮助  '+help[a.assistance])
+    if(a.blockedBy) lines.push('受前一步影响  '+quote(a.blockedBy))
+    if(a.combines) lines.push('联合应用  '+a.combines.map(quote).join('、'))
+  }
   if(q.exercise) lines.push('本次练习  '+quote(q.exercise))
   lines.push(quote(q.attempt),'下一题  '+quote(q.nextExercise))
   for(const ref of q.citations??[]) lines.push(({exercise:'本题',nextExercise:'下一题',concept:'知识点'})[ref.role]+

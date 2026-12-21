@@ -21,6 +21,65 @@ function setup(t) {
     assistance:'none',nextExercise:'下一题',...more}))
   return {s,api,save}
 }
+const first={node:'参考方向',result:'correct',probe:'explain',support:'甲依据'}
+const second={...first,node:'支路',support:'乙依据'}
+const pair={exercise:'解释两步',attempt:'甲依据和乙依据',assessment:first,steps:[second]}
+const transfer={probe:'transfer',change:'改变约束'}
+const variant={...pair,exercise:'变式',assessment:{...first,...transfer},
+  steps:[{...second,...transfer,combines:[first.node]}]}
+
+test('joint transfer requires independent steps and loses credit after upstream correction',t=>{
+  const {api,save}=setup(t)
+  assert.equal(save(0,{course,...pair}).status,'saved')
+  assert.equal(save(1,variant).status,'saved')
+  const g=api.guide({topic})
+  assert.deepEqual(g.nodes.map(n=>n.state),['demonstrated','demonstrated'])
+  assert.deepEqual(g.nodes[1].proof[1].combines,[first.node])
+  assert.equal(save(2,{basis:'correction',assessment:{node:first.node,result:'partial',error:'slip',replaces:2}}).status,'saved')
+  const fixed=api.guide({topic})
+  assert.equal(fixed.action,'selfCheck')
+  assert.deepEqual(fixed.nodes[1].proof,[{version:1,probe:'explain'}])
+})
+test('a corrected secondary step leaves the prerequisite intact',t=>{
+  const {api,save}=setup(t)
+  save(0,{course,...pair})
+  save(1,variant)
+  assert.equal(save(2,{basis:'correction',assessment:{node:second.node,result:'partial',error:'boundary',replaces:2}}).status,'saved')
+  const g=api.guide({topic})
+  assert.equal(g.nodes[0].state,'demonstrated')
+  assert.equal(g.next,second.node)
+  assert.equal(g.action,'boundary')
+})
+test('blocked outcomes preserve evidence, hints exclude joint credit and invalid groups never save',t=>{
+  const {api,save}=setup(t)
+  const blocked={node:second.node,result:'uncertain',blockedBy:first.node}
+  for(const step of [first,{...second,support:first.support},{...second,support:'未出现'},blocked,
+    {...second,...transfer,combines:[second.node]},{...second,node:'未知'}])
+    assert.equal(save(0,{course,...pair,steps:[step]}).status,'verify_course')
+  assert.equal(save(0,{course,...pair}).status,'saved')
+  save(1,{...pair,assessment:{...first,result:'incorrect'},steps:[blocked]})
+  assert.deepEqual(api.guide({topic}).nodes[1].evidence,[1])
+  save(2,pair)
+  save(3,{...variant,assistance:'hint',steps:[{...variant.steps[0],assistance:'none'}]})
+  assert.deepEqual(api.guide({topic}).nodes.map(n=>n.state),['guided','guided'])
+  assert.equal(save(4,{...pair,assessment:variant.assessment,exercise:'新情境'}).status,'saved')
+  assert.deepEqual(api.guide({topic}).teaching.combineWith,[first.node])
+  assert.equal(api.guide({topic,minutes:8}).teaching.combineWith,undefined)
+})
+test('four steps propagate a correction only along explicit reasoning dependencies',t=>{
+  const {api,save}=setup(t)
+  const third={...first,node:'丙',support:'丙依据'},fourth={...first,node:'丁',support:'丁依据'}
+  const full={...course,nodes:[...course.nodes,{name:'丙'},{name:'丁'}]}
+  const attempt='甲依据和乙依据，丙依据和丁依据'
+  assert.equal(save(0,{course:full,...pair,attempt,steps:[second,third,fourth]}).status,'saved')
+  assert.equal(save(1,{...variant,attempt,steps:[...variant.steps,
+    {...third,...transfer,combines:[second.node]},{...fourth,...transfer}]}).status,'saved')
+  const states=()=>Object.fromEntries(api.guide({topic}).nodes.map(n=>[n.name,n.state]))
+  assert.equal(states().丙,'demonstrated')
+  save(2,{basis:'correction',assessment:{node:first.node,result:'incorrect',replaces:2}})
+  assert.equal(states().丙,'guided')
+  assert.equal(states().丁,'demonstrated')
+})
 test('public research, graph ordering, cold start and no implicit writes',t=>{
   const {api}=setup(t)
   assert.equal(api.guide({topic,exam:true}).research.queries.length,2)

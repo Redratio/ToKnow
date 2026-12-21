@@ -48,11 +48,14 @@ test('exam opening, grouped assessment and transfer recommendation work across t
   assert.equal((await b.call('guide_learning',{topic})).next,'基础')
   const {course:omit,...progress}=snapshot
   assert.equal((await a.call('save_learning',{...progress,expectedVersion:1,basis:'observed',assistance:'none',
-    exercise:'题一',attempt:'能说明理由',nextExercise:'题二',assessment:{node:'基础',result:'correct',probe:'explain',support:'能说明理由'}})).status,'saved')
+    exercise:'题一',attempt:'能说明理由，后续有提示',nextExercise:'题二',assessment:{node:'基础',result:'correct',probe:'explain',support:'能说明理由'},
+    steps:[{node:'练习',result:'correct',assistance:'hint',support:'后续有提示'}]})).status,'saved')
+  assert.equal((await b.call('review_learning',{topic})).entries[0].steps[0].assistance,'hint')
   const next=await b.call('guide_learning',{topic,energy:'low',today:true})
   assert.equal(next.action,'variation')
   assert.equal(next.minutes,8)
   assert.deepEqual(next.nodes[0].evidence,[2])
+  assert.equal(next.nodes[1].state,'guided')
 })
 test('hosted chat reads native excerpts but cannot bypass verified archive capture',async t=>{
   const {connect}=fixture(t)

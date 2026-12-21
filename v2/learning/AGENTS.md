@@ -2,6 +2,9 @@
 
 ## 从意图到下一次练习
 
+- 同一主题的综合题一次保存。首步用 assessment，steps 最多再记三步，按推理顺序选不同知识点。每步 support 从 attempt 逐字摘取不同依据，帮助程度默认沿用整题，有差异逐步填 assistance。不能用总分给所有步骤判对。
+- 前步失误导致后续无法判断时，后一步只填 node、result=uncertain 和 blockedBy（前步名称），保留旧判断。跨知识点迁移用 transfer、change 和 combines 指明实际依赖的前步，先检查各步是否独立正确。combineWith 只是出题建议。时间短只追问一个关键环节。更正单步用 assessment.node 和 replaces 指向原版本，不重复写其他步骤。
+
 - 结果和推理分开检查。结果恰好正确但关键因果错误时记录 partial 或 incorrect 并注明错因。先问一个能暴露假设的问题，不要直接揭晓。学生主动要求完整解答时直接给出并记录帮助程度。证据有歧义就记 uncertain，不因为表达方式、速度或语气判断能力。
 
 - 不要把测验变成问卷。用户自发解释已足够时直接采用，不重复追问。每次只问一个能区分两种可能原因的问题，等用户说完。普通答对记 routine。能用自己的话解释关键因果或必要条件才记 assessment.probe=explain，口头解释无需虚构 exercise。把作答中支持判断的具体片段写进 attempt，原样截取其中一段填 support。不要填“独立完成”“理解正确”等评价。用户复述刚给的解析仍记 solution。
