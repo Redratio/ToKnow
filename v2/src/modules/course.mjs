@@ -1,4 +1,5 @@
 import {z} from 'zod'
+import {understanding,teaching} from './understanding.mjs'
 import {recordingIntent,likelySensitive} from '../core/privacy.mjs'
 
 const line=z.string().trim().min(1).max(180).refine(s=>recordingIntent(s)==='normal' && !likelySensitive(s))
@@ -11,7 +12,8 @@ const source=z.object({title:line,url:z.string().url().max(600).refine(s=>{
       !/[?&](token|key|password|auth|signature)=/i.test(s) && recordingIntent(s)==='normal' && !likelySensitive(s)
   } catch {return false}
 }),kind:z.enum(['official','academic','other']),scope:line,checked:z.string().date(),finding:line,
-  document:z.enum(['notice','syllabus','other']).optional(),opened:z.boolean().optional()}).strict()
+  document:z.enum(['notice','syllabus','other']).optional(),opened:z.boolean().optional(),
+  locator:line.optional(),issue:z.enum(['unreachable','conflict','superseded','excerpt']).optional()}).strict()
 const node=z.object({name,requires:z.array(name).max(12).default([]),source:z.number().int().min(0).optional()}).strict()
 export function ordered(nodes) {
   const byName=new Map(nodes.map(n=>[n.name,n]))
@@ -33,6 +35,8 @@ export const course=z.object({scope:line,sources:z.array(source).max(12),nodes:z
   .strict().refine(c=>!!ordered(c.nodes) && c.nodes.every(n=>n.source===undefined || n.source<c.sources.length) &&
     new Set(c.sources.map(s=>s.url)).size===c.sources.length,'Invalid prerequisites or sources')
 export const assessment=z.object({node:name,result:z.enum(['correct','partial','incorrect','uncertain']),
+  probe:z.enum(['routine','explain','transfer','recall']).optional(),
+  support:line.optional(),change:line.optional(),error:z.enum(['slip','concept','boundary']).optional(),
   replaces:z.number().int().positive().safe().optional()}).strict()
 export const guideInput=z.object({topic:line.refine(s=>s.length<=120),draft:course.optional(),
   minutes:z.number().int().min(1).max(720).optional(),energy:z.enum(['low','normal','high']).optional(),
@@ -44,6 +48,9 @@ export function latestCourse(sql,topic) {
 export function acceptable(sql,item,allowed) {
   const a=item.assessment
   if(!a) return true
+  if((a.support && !item.attempt.includes(a.support)) || (a.error && a.result==='correct') ||
+    (a.probe==='transfer' && (!a.change || !item.exercise)) ||
+    (a.probe==='recall' && !item.exercise) || (a.replaces && item.basis!=='correction')) return false
   const current=latestCourse(sql,item.topic)
   const c=item.course??(current && allowed(current.version) && JSON.parse(current.data))
   if(!c || !c.nodes.some(n=>n.name===a.node)) return false
@@ -55,34 +62,16 @@ export function acceptable(sql,item,allowed) {
 }
 
 const day=86400000
-function rank(s,scope,now) {
-  const host=new URL(s.url).hostname
+function rank(s,scope,now,grid) {
+  const url=new URL(s.url)
+  const host=url.hostname
   const age=now-Date.parse(s.checked)
   const fresh=age>=-day && age<=30*day && s.scope===scope
-  const grid=/国家电网|国网/.test(scope)
   const primary=s.kind==='official' && (grid?/(^|\.)sgcc\.com\.cn$/.test(host):/\.(gov\.cn|edu\.cn|gov|edu)$/.test(host))
-  const tier=!fresh?'recheck':primary?'primary':s.kind==='academic'?'reference':'lead'
-  return {...s,host,tier}
-}
-
-function mastery(rows,now) {
-  const excluded=new Set(),events=[]
-  for(const r of rows) {
-    const p=JSON.parse(r.payload)
-    if(p.assessment.replaces) excluded.add(p.assessment.replaces)
-    if(excluded.has(r.version) || p.basis==='inference') continue
-    const independent=p.basis==='observed' && p.assistance==='none' && p.assessment.result==='correct' && !!p.exercise
-    events.push({version:r.version,at:Date.parse(r.created_at),independent,exercise:p.exercise,
-      result:p.assessment.result,help:p.assistance})
-  }
-  const last=events[0]
-  if(!last) return {state:'unknown'}
-  const confirmed=last.independent && events[1]?.independent && events[1].exercise!==last.exercise
-  const state=confirmed?'demonstrated':last.independent?'checkTransfer':
-    last.result==='incorrect'||last.help==='solution'?'rebuild':'guided'
-  const days=confirmed?4:1
-  const due=last.at+days*day
-  return {state,evidence:events.slice(0,2).map(e=>e.version),reviewAt:new Date(due).toISOString(),due:now>=due}
+  const tier=!fresh || s.issue?'recheck':primary?'primary':s.kind==='academic'?'reference':'lead'
+  const reason=s.issue??(!fresh?'scopeOrDate':!primary?'secondary':!s.opened?'unopened':
+    !s.locator?'noLocator':url.pathname==='/' && !/^#\/.+/.test(url.hash)?'landingPage':undefined)
+  return {...s,host,tier,reason,usable:!reason}
 }
 
 export function guidance(sql,q,allowed,services,now=Date.now()) {
@@ -90,20 +79,32 @@ export function guidance(sql,q,allowed,services,now=Date.now()) {
   if(current && !allowed(current.version)) return {status:'skipped'}
   const c=q.draft??(current && JSON.parse(current.data))
   const scope=c?.scope??q.topic
-  const sources=(c?.sources??[]).map((s,index)=>({...rank(s,scope,now),index}))
-  const required=/国家电网|国网/.test(scope)?['notice','syllabus']:['syllabus']
-  const missing=required.filter(doc=>!sources.some(s=>s.tier==='primary' && s.opened && s.document===doc &&
-    new URL(s.url).pathname!=='/'))
-  const research=q.exam && (missing.length || !/20\d\d/.test(scope))?
-    {queries:[scope+' 招聘公告 官网',scope+' 考试大纲 官方 附件'],missing,
-      fallback:scope+' site:edu.cn 公告 原文 来源',requirements:'unverified'}:undefined
+  const grid=/国家电网|国网/.test(q.topic+scope)
+  const sources=(c?.sources??[]).map((s,index)=>({...rank(s,scope,now,grid),index}))
+  const required=grid?['notice','syllabus']:['syllabus']
+  const conflicts=required.filter(doc=>sources.some(s=>s.document===doc && s.scope===scope && s.issue==='conflict'))
+  const missing=required.filter(doc=>conflicts.includes(doc) || !sources.some(s=>s.usable && s.document===doc))
+  const clarify=[]
+  if(!/20\d\d/.test(scope)) clarify.push('year')
+  if(grid && !/批/.test(scope)) clarify.push('batch')
+  if(grid && !/本科|硕士|研究生|博士|专科/.test(scope)) clarify.push('degree')
+  const publicName=grid?['国家电网',...scope.match(/20\d\d年?|第?[一二三123]批|电工类|本科|硕士|研究生|博士|专科/g)??[]].join(' '):scope
+  const research=q.exam && (missing.length || clarify.length)?
+    {queries:missing.map(doc=>publicName+(grid?' site:sgcc.com.cn':'')+(doc==='notice'?' 招聘公告':' 考试大纲 附件')),
+      missing,clarify,conflicts,fallback:publicName+' site:edu.cn 公告 原文 来源',requirements:'unverified'}:undefined
   if(!c) return {research,action:'prepare',courseVersion:0}
-  const history=sql("SELECT version,payload,created_at FROM revisions WHERE topic=? AND json_type(payload,'$.assessment')='object' AND json_extract(payload,'$.assessment.node')=? ORDER BY version DESC LIMIT 12")
-  const nodes=ordered(c.nodes).map(n=>({...n,...mastery(history.all(q.topic,n.name).filter(r=>allowed(r.version)),now)}))
+  const history=sql(`SELECT r.version,r.payload,r.created_at,
+    (SELECT t.happened FROM event_times t JOIN objects o ON o.id=t.object_id
+      WHERE o.kind='learning' AND o.origin=r.topic AND t.version=r.version AND t.current=1
+      AND t.basis='explicit' AND t.ends IS NULL AND t.happened<=?) AS happened
+    FROM revisions r WHERE r.topic=? AND json_type(r.payload,'$.assessment')='object'
+      AND json_extract(r.payload,'$.assessment.node')=? ORDER BY r.version DESC LIMIT 12`)
+  const nodes=ordered(c.nodes).map(n=>({...n,...understanding(history.all(now,q.topic,n.name).filter(r=>allowed(r.version)),now),
+    ...(q.exam?{scopeEvidence:!research && sources[n.source]?.usable && sources[n.source].document==='syllabus'?'located':'provisional'}:{})}))
   const ready=new Set(),choices=[]
   for(const n of nodes) {
     if(!n.requires.every(k=>ready.has(k))) continue
-    if(n.state==='demonstrated' && !n.due) ready.add(n.name)
+    if(['demonstrated','retained'].includes(n.state) && !n.due) ready.add(n.name)
     else choices.push(n)
   }
   const next=choices.find(n=>n.due)??choices[0]
@@ -117,12 +118,13 @@ export function guidance(sql,q,allowed,services,now=Date.now()) {
   const minutes=q.minutes??(/没空|没时间/.test(time)?0:Math.floor(available))
   const low=q.energy?q.energy==='low':hints.some(x=>x.facet==='精力' && /很累|有点累|疲惫|没什么精神/.test(x.statement))
   const budget=Math.min(minutes,low?8:tasks.length>=3?12:25)
-  const action=!next?'rest':!budget?'rest':next.due && next.state==='demonstrated'?'recall':
-    ({unknown:'diagnose',guided:'fadeHints',rebuild:'workedExample',checkTransfer:'variation'})[next.state]
+  const action=!next?'rest':!budget?'rest':next.due && ['demonstrated','retained'].includes(next.state)?'recall':
+    ({unknown:'diagnose',checkReason:'explain',checkStep:'selfCheck',checkBoundary:'boundary',guided:'fadeHints',rebuild:'workedExample',checkTransfer:'variation'})[next.state]
   const due=nodes.filter(n=>n.reviewAt).map(n=>n.reviewAt).sort()[0]
   return {courseVersion:q.draft?null:current.version,scope,research,
-    sources:sources.sort((a,b)=>['primary','reference','lead','recheck'].indexOf(a.tier)-['primary','reference','lead','recheck'].indexOf(b.tier)),
-    nodes,action,next:next?.name,minutes:action==='rest'?0:budget,nextReview:due,
+    sources:sources.sort((a,b)=>Number(b.usable)-Number(a.usable) ||
+      ['primary','reference','lead','recheck'].indexOf(a.tier)-['primary','reference','lead','recheck'].indexOf(b.tier)),
+    nodes,action,teaching:teaching(action,budget),next:next?.name,minutes:action==='rest'?0:budget,nextReview:due,
     ...(q.today && services?{dueTasks:tasks.length,hints}:{}),
     route:nodes.map(n=>n.name),intervalDays:due?Math.max(1,Math.ceil((Date.parse(due)-now)/day)):1}
 }

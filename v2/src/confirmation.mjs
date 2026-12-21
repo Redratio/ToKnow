@@ -50,11 +50,17 @@ export function describeUpdate(q) {
   const lines=[title+'保存进度（'+basis[q.basis]+'，'+help[q.assistance]+'）']
   if(q.course) {
     lines.push('学习范围  '+quote(q.course.scope))
-    for(const s of q.course.sources) lines.push(quote(s.title)+' '+quote(s.url)+' '+quote(s.finding))
+    for(const s of q.course.sources) lines.push(quote(s.title)+' '+quote(s.url)+' '+quote(s.finding)+
+      (s.locator?' · '+quote(s.locator):' · 缺少原文定位')+(s.opened?' · 已打开':' · 未打开')+
+      (s.issue?' · 需复核':''))
     for(const n of q.course.nodes) lines.push(quote(n.name)+(n.requires.length?'  先学 '+n.requires.map(quote).join('、'):''))
   }
   if(q.assessment) lines.push('本次判断  '+quote(q.assessment.node)+' '+({correct:'正确',partial:'部分正确',incorrect:'错误',uncertain:'待核实'})[q.assessment.result]+
     (q.assessment.replaces?'，更正记录 '+q.assessment.replaces:''))
+  if(q.assessment?.probe) lines.push('核查  '+({routine:'常规作答',explain:'原理解释',transfer:'迁移应用',recall:'延迟回忆'})[q.assessment.probe])
+  if(q.assessment?.support) lines.push('作答依据  '+quote(q.assessment.support))
+  if(q.assessment?.change) lines.push('变化条件  '+quote(q.assessment.change))
+  if(q.assessment?.error) lines.push('待核查错因  '+({slip:'步骤失误',concept:'概念理解',boundary:'适用条件'})[q.assessment.error])
   if(q.exercise) lines.push('本次练习  '+quote(q.exercise))
   lines.push(quote(q.attempt),'下一题  '+quote(q.nextExercise))
   for(const ref of q.citations??[]) lines.push(({exercise:'本题',nextExercise:'下一题',concept:'知识点'})[ref.role]+

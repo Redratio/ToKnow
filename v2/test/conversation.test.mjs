@@ -48,7 +48,7 @@ test('exam opening, grouped assessment and transfer recommendation work across t
   assert.equal((await b.call('guide_learning',{topic})).next,'基础')
   const {course:omit,...progress}=snapshot
   assert.equal((await a.call('save_learning',{...progress,expectedVersion:1,basis:'observed',assistance:'none',
-    exercise:'题一',attempt:'独立完成',nextExercise:'题二',assessment:{node:'基础',result:'correct'}})).status,'saved')
+    exercise:'题一',attempt:'能说明理由',nextExercise:'题二',assessment:{node:'基础',result:'correct',probe:'explain',support:'能说明理由'}})).status,'saved')
   const next=await b.call('guide_learning',{topic,energy:'low',today:true})
   assert.equal(next.action,'variation')
   assert.equal(next.minutes,8)

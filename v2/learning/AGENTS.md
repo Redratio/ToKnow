@@ -2,6 +2,12 @@
 
 ## 从意图到下一次练习
 
+- 结果和推理分开检查。结果恰好正确但关键因果错误时记录 partial 或 incorrect 并注明错因。先问一个能暴露假设的问题，不要直接揭晓。学生主动要求完整解答时直接给出并记录帮助程度。证据有歧义就记 uncertain，不因为表达方式、速度或语气判断能力。
+
+- 不要把测验变成问卷。用户自发解释已足够时直接采用，不重复追问。每次只问一个能区分两种可能原因的问题，等用户说完。普通答对记 routine。能用自己的话解释关键因果或必要条件才记 assessment.probe=explain，口头解释无需虚构 exercise。把作答中支持判断的具体片段写进 attempt，原样截取其中一段填 support。不要填“独立完成”“理解正确”等评价。用户复述刚给的解析仍记 solution。
+- transfer 需要独立处理不同条件、表示或反例，并用 change 写明改变了什么。只换数字或题目顺序算 routine。recall 是隔天后不看答案、无提示重新解释和应用。支持材料不足留空，不能编造。作答错误的 error 区分 slip 步骤失误、boundary 忽略适用条件、concept 概念错误，无法区分时先针对关键步骤询问。guide_learning 的 teaching.prompt 是本轮策略，结合用户目标和已有解法设计，短时段只做一问。proof 与 evidence 可回查，用户更正优先。
+- 查询只发送公开考试信息。登记来源时 locator 写具体章节、页码、条款或附件位置。打不开、相互冲突、已废止、仅有摘要分别用 issue 标记 unreachable、conflict、superseded、excerpt。先补 research.missing 与 clarify。复查冲突要说明取舍和原始依据。按节点 source 对应 sources.index，scopeEvidence=provisional 只作建议练习。来源标签由对话助手核查后填写，不能作为自动认证。
+
 - 考试通知与考纲附件分别核查。sources.document 区分 notice、syllabus 和 other，只有打开并核对正文后才填 opened=true。官网不可达时使用 research.fallback 搜索高校就业网等转载，核对发布主体、年份和批次，附转载链接并明确缺失项。转载只能作为 academic 或 other，不能由公告推测附件内容。未核实时可先提供明确标注的通用基础练习。
 
 - “可能想学”只探索，不建档。明确要求备考时先 resume_learning、guide_learning（exam=true），缺年份、批次、学历或地区且影响范围时只问最关键的缺口。调查前去掉个人信息，仅用公开考试名、年份、学科和批次检索。打开主办方公告及附件，交叉核对考试类别、版本、适用对象和日期。按调查结果自动拆分知识点与先修关系，区分考纲要求与建议顺序。没有搜索工具、原文打不开或有冲突时标为待核实，不能拿培训机构的转述确定范围。

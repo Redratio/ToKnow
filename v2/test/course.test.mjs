@@ -8,7 +8,7 @@ import {operation} from '../src/modules/approval.mjs'
 import {guideInput} from '../src/modules/course.mjs'
 
 const topic='国家电网二批电工类考试'
-const scope='2099 年'+topic
+const scope='2099 年'+topic+'本科'
 const source={scope,title:'合成公告',kind:'official',checked:new Date().toISOString().slice(0,10),finding:'仅作测试'}
 const course={scope,sources:[{...source,url:'https://sgcc.com.cn.example.org/demo'},
   {...source,url:'https://example.sgcc.com.cn/demo'},{...source,url:'https://example.sgcc.com.cn/old',scope:'其他批次'}],
@@ -28,12 +28,21 @@ test('public research, graph ordering, cold start and no implicit writes',t=>{
   assert.deepEqual(g.route,['参考方向','支路'])
   assert.deepEqual(g.sources.map(x=>x.tier),['primary','lead','recheck'])
   assert.deepEqual(g.research.missing,['notice','syllabus'])
-  const notice={...course.sources[1],document:'notice',opened:true}
+  const notice={...course.sources[1],document:'notice',opened:true,locator:'合成样本第一段'}
   const syllabus={...notice,url:'https://example.sgcc.com.cn/syllabus.pdf',document:'syllabus'}
   const evidence=sources=>api.guide({topic,exam:true,draft:{...course,sources}}).research
   assert.deepEqual(evidence([notice,{...syllabus,opened:false}]).missing,['syllabus'])
   assert.deepEqual(evidence([notice,{...syllabus,kind:'academic'}]).missing,['syllabus'])
+  assert.deepEqual(evidence([notice,{...syllabus,locator:undefined}]).missing,['syllabus'])
+  assert.deepEqual(evidence([notice,{...syllabus,issue:'unreachable'}]).missing,['syllabus'])
+  assert.deepEqual(evidence([notice,syllabus,{...syllabus,url:syllabus.url+'?v=2',issue:'conflict'}]).conflicts,['syllabus'])
   assert.equal(evidence([notice,syllabus]),undefined)
+  const verify=api.guide({topic,exam:true,draft:{...course,sources:[notice,syllabus]}})
+  assert.equal(verify.nodes[1].scopeEvidence,'located')
+  assert.equal(verify.nodes[0].scopeEvidence,'provisional')
+  const query=api.guide({topic:topic+' 我的笔记',exam:true}).research
+  assert.ok(!JSON.stringify(query).includes('我的笔记'))
+  assert.deepEqual(query.clarify,['year','degree'])
   assert.equal(api.resume({topic}).version,0)
   for(const requires of [['支路'],['缺课']])
     assert.throws(()=>guideInput.parse({topic,draft:{...course,nodes:[{name:'支路',requires}]}}))
@@ -58,17 +67,19 @@ test('attempts adapt, correction re-locks dependent skill, agenda is aggregated 
   const assessment={node:'参考方向',result:'correct'}
   assert.equal(save(1,{assessment,exercise:'题甲',assistance:'solution'}).status,'saved')
   assert.equal(api.guide({topic}).action,'workedExample')
-  save(2,{assessment,exercise:'题乙'})
+  save(2,{assessment:{...assessment,probe:'explain',support:'测试记录'},exercise:'题乙'})
   assert.equal(api.guide({topic}).action,'variation')
   save(3,{assessment,exercise:'题乙'})
   assert.equal(api.guide({topic}).next,'参考方向')
-  save(4,{assessment,exercise:'变式丙'})
+  save(4,{assessment:{...assessment,probe:'transfer',support:'测试记录',change:'改变约束'},exercise:'变式丙'})
   assert.equal(api.guide({topic}).next,'支路')
-  assert.equal(api.resume({topic}).schedule.pending?.intervalDays,4)
+  assert.equal(api.resume({topic}).schedule.plan.intervalDays,1)
   assert.equal(save(5,{basis:'correction',assessment:{...assessment,result:'incorrect',replaces:5}}).status,'saved')
   assert.equal(api.guide({topic}).next,'参考方向')
   assert.equal(save(6,{assessment:{...assessment,node:'无关'}}).status,'verify_course')
   assert.equal(api.resume({topic}).schedule.pending,null)
+  assert.equal(save(6,{assessment:{...assessment,probe:'explain',support:'原记录里没有这段'}}).status,'verify_course')
+  assert.equal(save(6,{assessment:{...assessment,probe:'transfer'},exercise:'只换数值'}).status,'verify_course')
   assert.equal(api.resume({topic}).schedule.plan.intervalDays,1)
   const due=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10)
   for(let i=0;i<3;i++) s.daily.create({category:'task',title:'不返回标题'+i,due})
