@@ -134,7 +134,7 @@ if(assistant && scope.topicUid===undefined) {
 }
 if(conversation) {
   server.registerTool('guide_learning',{
-    description:'只读。备考设 exam=true，按 research 公开检索核实当年批次，绝不发送个人背景。用 draft 试排知识依赖、评估来源，再以 save_learning.course 保存。后续按实际作答保存 assessment。安排今天才传 today，minutes 和 energy 优先。返回建议与证据，重大调整须商量。',
+    description:'只读。备考设 exam=true，按 research 公开检索，不发送个人背景。draft 试排后用 save_learning.course 保存。已有课程用 lesson.mode=practice 准备出题或 explain 直接讲解。出题后带 lesson.candidate 复查题干和最新引文，checked 仍需自行验算。安排今天才传 today，minutes 和 energy 优先。重大调整须商量。',
     inputSchema:guideInput,annotations:{readOnlyHint:true}
   },reply(args=>store().guide(args)))
   server.registerTool('revise_exercise',{

@@ -117,6 +117,8 @@ test('authoring chooses reviewed models only and refuses a low-only account',()=
   const available=new Set(['gpt-6-luna','gpt-6.1-sol','gpt-6.2-sol','gpt-6.3-astra'])
   assert.equal(contentTurn('定位章节',available).model,'gpt-6.1-sol')
   assert.equal(contentTurn('出题',available).model,'gpt-6.2-sol')
+  assert.equal(contentTurn('再来一道',available).model,'gpt-6.2-sol')
+  assert.equal(contentTurn('讲解综合题',available).model,'gpt-6.3-astra')
   assert.equal(contentTurn('按新版修订这道练习',available).model,'gpt-6.2-sol')
   assert.equal(contentTurn('跨教材交叉核对',available).model,'gpt-6.3-astra')
   assert.throws(()=>contentTurn('出题',new Set(['gpt-6-luna'])))

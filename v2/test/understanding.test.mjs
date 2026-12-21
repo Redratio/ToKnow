@@ -22,6 +22,7 @@ test('subsecond clock skew cannot add a full review day',()=>{
 test('routine repetition, copied explanations and number swaps do not establish transfer',()=>{
   assert.equal(state(entry(2,'routine','B'),entry(1,'routine','A')).state,'checkReason')
   assert.equal(state(entry(2,'transfer','题目 4 Ω!'),reason).state,'checkTransfer')
+  assert.equal(state(entry(3,'transfer','变式 4'),entry(2,'routine','变式 5',0,{assistance:'hint'}),reason).state,'checkTransfer')
   assert.equal(state(transfer,entry(1,'explain',null,0,{basis:'self_report'})).state,'checkReason')
   assert.equal(state(transfer,entry(1,'explain',null,0,{assistance:'solution'})).state,'checkReason')
   assert.equal(state(transfer,entry(1,'explain',null)).state,'demonstrated')
@@ -31,6 +32,7 @@ test('later recall must be unaided, distinct and sufficiently separated',()=>{
   assert.equal(state(entry(3,'recall','新情境',23),transfer,reason).state,'demonstrated')
   assert.equal(state(entry(3,'recall','改变未知量',26),transfer,reason).state,'demonstrated')
   const late=entry(3,'recall','新情境',25)
+  assert.equal(state(late,entry(4,'routine','新情境',5),transfer,reason).state,'demonstrated')
   assert.equal(state({...late,happened:now+1000},transfer,reason).state,'demonstrated')
   const success=state(late,transfer,reason)
   assert.equal(success.state,'retained')

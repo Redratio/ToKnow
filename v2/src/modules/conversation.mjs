@@ -1,5 +1,6 @@
 import {z} from 'zod'
 import {guideInput,guidance} from './course.mjs'
+import {prepareLesson,material} from './lesson.mjs'
 import {query} from './contracts.mjs'
 import {pendingSQL,studySources,reviewSelection,editExercise} from './citations.mjs'
 import {recordingIntent,likelySensitive} from '../core/privacy.mjs'
@@ -11,8 +12,6 @@ const version=z.number().int().positive().safe()
 const revision=z.number().int().nonnegative().safe()
 const stamp=z.string().datetime({offset:true})
 const target=z.object({progress:version,position:revision,token:z.string().regex(/^[a-f0-9]{64}$/)}).strict()
-const material=z.object({uid:z.string().uuid(),version,section:version,offset:revision.optional(),
-  quote:z.string().min(1).max(800).refine(x=>x.isWellFormed() && !!x.trim())}).strict()
 export const editExerciseInput=z.object({topic,target,exercise:z.string().trim().min(1).max(2000).refine(safe),reason:field,
   material,additional:z.array(z.object({target,material}).strict()).max(3).optional()
 }).strict()
@@ -42,7 +41,10 @@ export function conversation({sql,view,transaction},catalog,policy,progress,plan
     return view(()=>{
       if(policy.guard.paused() || !allowed(q.topic) ||
         (topicUid!==undefined && (!state(q) || catalog.find('learning',q.topic)?.uid!==topicUid))) return blocked
-      return guidance(sql,q,v=>allowed(q.topic,v),topicUid===undefined?services:undefined)
+      const permitted=v=>allowed(q.topic,v)
+      const plan=guidance(sql,q,permitted,topicUid===undefined?services:undefined)
+      if(!q.lesson || plan.status || !plan.nodes) return plan
+      return prepareLesson(sql,catalog,policy,q,plan,permitted)
     })
   }
   function state(q) {

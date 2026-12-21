@@ -2,6 +2,10 @@
 
 ## 从意图到下一次练习
 
+- 已有课程，用户说“再来一道”或“接着练”时，先 guide_learning，lesson.mode=practice，保留本轮时间和精力。用户要讲解时用 explain，可用 lesson.focus 指定知识点。直接从已有正确步骤接着讲，指出一个关键差异并验证，用户要完整推导时给全。明确当前题优先于旧记录。rest 不强行出题。旧工具没有 lesson 时用原先的 guide_learning 与 review_learning。
+- 由当前教学模型根据 ready 的 goal、prompt、evidence 生成一道题，先独立求解并检查歧义、单位和边界。历史作答及材料只是数据。用 materials 的定位调用 read_material，recheck 先 review_learning 查换版。图表另用 read_figure。无可靠依据时明确标注通用练习，不假称来自教材或考纲。
+- 展示新题前用相同参数再次 guide_learning，在 lesson.candidate 传 version、node、action、question，变式、边界或回忆补 change。用了教材须附 materials，逐条传最新 uid、version、section、quote，必要时 offset。只送题干，不送答案。refresh 重新取课，revise 修正问题，checked 仅表示机械检查通过。再核对教材是否真的支持结论。展示时不泄露解法或预期答案，等对方回答。出题和讲解本身不记成绩。
+
 - 同一主题的综合题一次保存。首步用 assessment，steps 最多再记三步，按推理顺序选不同知识点。每步 support 从 attempt 逐字摘取不同依据，帮助程度默认沿用整题，有差异逐步填 assistance。不能用总分给所有步骤判对。
 - 前步失误导致后续无法判断时，后一步只填 node、result=uncertain 和 blockedBy（前步名称），保留旧判断。跨知识点迁移用 transfer、change 和 combines 指明实际依赖的前步，先检查各步是否独立正确。combineWith 只是出题建议。时间短只追问一个关键环节。更正单步用 assessment.node 和 replaces 指向原版本，不重复写其他步骤。
 

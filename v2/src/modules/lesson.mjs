@@ -1,0 +1,91 @@
+import {z} from 'zod'
+import {likelySensitive,recordingIntent} from '../core/privacy.mjs'
+import {historyReader} from './steps.mjs'
+import {task} from './understanding.mjs'
+import {prepareRefs,studySources} from './citations.mjs'
+
+const safe=s=>recordingIntent(s)==='normal' && !likelySensitive(s)
+const text=z.string().trim().min(1).max(2000).refine(safe)
+const name=text.refine(s=>s.length<=80)
+const positive=z.number().int().positive().safe()
+export const material=z.object({uid:z.string().uuid(),version:positive,section:positive,
+  offset:z.number().int().nonnegative().safe().optional(),
+  quote:z.string().min(1).max(800).refine(x=>x.isWellFormed() && !!x.trim())}).strict()
+export const lessonInput=z.object({
+  mode:z.enum(['practice','explain']),focus:name.optional(),
+  candidate:z.object({version:positive,node:name,action:name,question:text,
+    change:text.refine(s=>s.length<=180).optional(),materials:z.array(material).min(1).max(4).optional()
+  }).strict().optional()
+}).strict()
+
+// Model authors the content in the current turn. No answers or drafts are stored.
+const goals={
+  diagnose:'区分缺少先修知识与不会应用，允许用自己的话回答。',
+  explain:'核对关键因果，区分理解与背诵。',
+  variation:'改变一个实质条件，让原方法的适用性成为判断依据。',
+  boundary:'用正反例检验遗漏的前提。',
+  selfCheck:'定位最早可疑的一步，先让本人自行纠正。',
+  workedExample:'换一个例子示范关键关系，留一步独立完成。',
+  fadeHints:'撤掉已给过的提示，观察能否独立完成。',
+  recall:'换情境，独立重建理由，不能展示旧答案。'
+}
+
+function locations(sql,policy,topic,v) {
+  const refs=studySources(sql,policy,topic,v,true).sources??[]
+  return refs.filter(r=>r.role!=='nextExercise').map(r=>{
+    const point=r.latest??r.original
+    if(r.needsCheck || r.latestVersion!==point.version || r.review?.decision==='superseded')
+      return {recheck:true,progress:v}
+    const {uid,version,section}=point
+    return {uid,version,section,progress:v,...(r.visual?{checkFigure:true}:{})}
+  })
+}
+
+export function prepareLesson(sql,catalog,policy,q,plan,allowed) {
+  if(q.draft) return {status:'save_course_first'}
+  const {mode,candidate}=q.lesson
+  const version=sql('SELECT max(version) AS v FROM revisions WHERE topic=?').get(q.topic).v
+  const explain=mode==='explain'
+  const focus=explain && q.lesson.focus?plan.nodes.find(n=>n.name===q.lesson.focus):
+    (explain?plan.nodes.find(n=>n.evidence?.[0]===version):undefined)??plan.nodes.find(n=>n.name===plan.next)
+  if(q.lesson.focus && (!explain || !focus)) return {status:'verify_focus'}
+  if(!focus || (!explain && plan.action==='rest')) return {status:'rest',nextReview:plan.nextReview}
+  const action=explain?'teach':plan.action
+  const rows=historyReader(sql,q.topic,Date.now(),allowed)(focus.name)
+  const recent=rows.find(r=>r.version===focus.evidence?.[0])
+  if(candidate) {
+    const c=candidate,issues=[]
+    if(explain || c.version!==version || c.node!==focus.name || c.action!==action)
+      return {status:'refresh'}
+    if(['variation','recall','boundary'].includes(action) && !c.change) issues.push('describe_change')
+    if(plan.teaching.format==='oneQuestion' && (c.question.match(/[?？]+/gu)?.length??0)>1)
+      issues.push('single_question')
+    if(!['selfCheck','explain'].includes(action) && rows.some(r=>{
+      const old=JSON.parse(r.payload).exercise
+      return old && task(old)===task(c.question)
+    })) issues.push('repeat_or_number_swap')
+    if(/(?:参考答案|正确答案|标准答案|答案|解析|解答)\s*(?:为|是|[:：])/u.test(c.question))
+      issues.push('answer_in_question')
+    if(c.materials && !prepareRefs(sql,catalog,policy,{topic:q.topic,exercise:c.question,
+      citations:c.materials.map(m=>({...m,role:'exercise',kind:'adapted'}))},true))
+      issues.push('verify_material')
+    return {status:issues.length?'revise':'checked',issues,
+      basis:c.materials && !issues.includes('verify_material')?'matched_excerpt':'general',
+      semanticReview:'独立求解，检查条件是否充分、是否有合理的不同解法、引文是否支持结论。'}
+  }
+  const refs=[]
+  for(const v of focus.evidence??[]) {
+    if(!allowed(v)) continue
+    refs.push(...locations(sql,policy,q.topic,v))
+    if(refs.length>=4) break
+  }
+  const evidence=recent && {version:recent.version,basis:recent.basis,result:recent.part.result,
+    assistance:recent.help,error:recent.part.error,
+    ...(action!=='recall' && recent.part.support && safe(recent.part.support)?{support:recent.part.support}:{})}
+  const original=recent && JSON.parse(recent.payload).exercise
+  return {status:'ready',version,node:focus.name,action,minutes:plan.minutes,
+    scopeEvidence:focus.scopeEvidence,missing:focus.missing,evidence,materials:refs.slice(0,4),
+    ...(original && safe(original) && ['selfCheck','explain','teach'].includes(action)?{exercise:original}:{}),
+    ...(explain?{prompt:'直接讲解。沿用本人已有思路，从最早缺失的理由讲起，说明条件和验证方法，不强制追问。',waitForAnswer:false}
+      :{...plan.teaching,goal:goals[action]})}
+}

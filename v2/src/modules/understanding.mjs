@@ -1,7 +1,7 @@
 // A reasoning sample can come from ordinary dialogue. Transfer additionally
 // needs a new task and an explicit description of what changed.
 const day=86400000
-const task=s=>s.normalize('NFKC').toLowerCase().replace(/\d+(?:\.\d+)?/g,'#')
+export const task=s=>s.normalize('NFKC').toLowerCase().replace(/\d+(?:\.\d+)?/g,'#')
   .replace(/[\s。？！.,，、：:；;!?*_]/gu,'')
 
 export function understanding(rows,now) {
@@ -22,7 +22,10 @@ export function understanding(rows,now) {
   if(!last) return {state:'unknown',missing:['explain','transfer']}
   const proof=[],missing=[]
   let explanation,transfer,retention
+  const seen=new Set()
   for(const e of events.toReversed()) {
+    const novel=e.task && !seen.has(e.task)
+    if(e.task) seen.add(e.task)
     if(e.error==='concept' || e.error==='boundary' || (e.result==='incorrect' && e.error!=='slip')) {
       explanation=transfer=retention=undefined
       continue
@@ -33,10 +36,9 @@ export function understanding(rows,now) {
     }
     if(!e.independent || !e.support) continue
     if(e.probe==='explain' && !explanation) explanation=e
-    if(e.probe==='transfer' && e.change && e.task && explanation && e.task!==explanation.task && !transfer)
+    if(e.probe==='transfer' && e.change && novel && explanation && !transfer)
       transfer=e
-    if(e.probe==='recall' && transfer && e.at-(retention??transfer).at>=day && e.task &&
-       e.task!==transfer.task && e.task!==explanation.task && e.task!==retention?.task) retention=e
+    if(e.probe==='recall' && novel && transfer && e.at-(retention??transfer).at>=day) retention=e
   }
   for(const [key,e] of Object.entries({explain:explanation,transfer,recall:retention})) {
     if(e) proof.push({probe:key,version:e.version,...(e.combines?{combines:e.combines}:{})})

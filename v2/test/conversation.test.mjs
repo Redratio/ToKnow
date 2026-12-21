@@ -56,6 +56,10 @@ test('exam opening, grouped assessment and transfer recommendation work across t
   assert.equal(next.minutes,8)
   assert.deepEqual(next.nodes[0].evidence,[2])
   assert.equal(next.nodes[1].state,'guided')
+  const lesson={mode:'practice'}
+  const {version,node,action}=await b.call('guide_learning',{topic,lesson})
+  const candidate={version,node,action,question:'变式样本？',change:'改变前提'}
+  assert.equal((await a.call('guide_learning',{topic,lesson:{...lesson,candidate}})).status,'checked')
 })
 test('hosted chat reads native excerpts but cannot bypass verified archive capture',async t=>{
   const {connect}=fixture(t)

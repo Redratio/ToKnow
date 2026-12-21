@@ -1,6 +1,7 @@
 import {z} from 'zod'
 import {understanding,teaching} from './understanding.mjs'
 import {assessments,validSteps,historyReader} from './steps.mjs'
+import {lessonInput} from './lesson.mjs'
 import {recordingIntent,likelySensitive} from '../core/privacy.mjs'
 
 const line=z.string().trim().min(1).max(180).refine(s=>recordingIntent(s)==='normal' && !likelySensitive(s))
@@ -42,6 +43,7 @@ export const assessment=z.object({node:name,result:z.enum(['correct','partial','
   support:line.optional(),change:line.optional(),error:z.enum(['slip','concept','boundary']).optional(),
   replaces:z.number().int().positive().safe().optional()}).strict()
 export const guideInput=z.object({topic:line.refine(s=>s.length<=120),draft:course.optional(),
+  lesson:lessonInput.optional(),
   minutes:z.number().int().min(1).max(720).optional(),energy:z.enum(['low','normal','high']).optional(),
   today:z.boolean().default(false),exam:z.boolean().default(false)}).strict()
 

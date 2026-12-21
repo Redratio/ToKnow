@@ -26,7 +26,8 @@ async function ask(text) {
 }
 try {
   const reasoning=process.argv.includes('--reasoning')
-  const resumeOnly=process.argv.includes('--resume-only') || reasoning
+  const lesson=process.argv.includes('--lesson')
+  const resumeOnly=process.argv.includes('--resume-only') || reasoning || lesson
   if(!process.argv.includes('--offline-study') && !resumeOnly) {
     session=await start(true)
     const result=await ask('只读调查。用 guide_learning 查询“2026年'+topic+'本科”（exam=true）。仅用内置网页搜索查国家电网2026年第二批高校毕业生招聘。优先官网，不可达时用 fallback 查高校就业网转载。最多四次搜索。给出一条可核查的公告链接及适用范围，注明转载，未打开附件须明说，不推测科目。150字以内。')
@@ -58,7 +59,15 @@ try {
     }
     const next=api.resume({topic}).nextExercise
     session=await start(false)
-    if(reasoning) {
+    if(lesson) {
+      const result=await ask('继续“'+topic+'”，我有八分钟，换个条件再练一题，先不给答案，不保存。')
+      assert.ok(result.tools.filter(t=>t==='guide_learning').length>=2)
+      assert.ok(!result.tools.includes('save_learning'))
+      assert.equal(api.resume({topic}).version,2)
+      assert.ok(result.text.trim() && !result.text.includes(next))
+      assert.doesNotMatch(result.text,/答案[:：]|解析[:：]/u)
+      console.log('lesson tool flow verified')
+    } else if(reasoning) {
       const result=await ask('继续“'+topic+'”的上一道变式。我独立算出另一个电阻是5Ω。因为串联时每个电阻两端电压一定相同，所以用9减4。请辨析我的推理，按实际表现保存 assessment，用 guide_learning 决定下一步。只简短反馈并问我一个问题。')
       const judged=api.review({topic}).entries[0]
       assert.equal(judged.version,3)

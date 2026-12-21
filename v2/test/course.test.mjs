@@ -80,6 +80,49 @@ test('four steps propagate a correction only along explicit reasoning dependenci
   assert.equal(states().丙,'guided')
   assert.equal(states().丁,'demonstrated')
 })
+test('practice and explanation are read-only and use only the selected step',t=>{
+  const {s,api,save}=setup(t)
+  save(0,{course,...pair,exercise:'样本 12？'})
+  const practice=candidate=>api.guide({topic,minutes:7,lesson:{mode:'practice',candidate}})
+  const brief=practice()
+  assert.equal(brief.action,'variation')
+  assert.equal(brief.format,'oneQuestion')
+  assert.equal(brief.evidence.support,first.support)
+  assert.ok(!JSON.stringify(brief).includes(second.support))
+  const {node,version,action}=brief
+  const c={node,version,action,question:'样本 １５?'}
+  assert.deepEqual(practice(c).issues,['describe_change','repeat_or_number_swap'])
+  assert.deepEqual(practice({...c,change:'新前提',question:'甲？乙？答案：甲'}).issues,
+    ['single_question','answer_in_question'])
+  const valid={...c,question:'不同前提？',change:'新前提'}
+  assert.equal(practice(valid).status,'checked')
+  const teach=api.guide({topic,lesson:{mode:'explain',focus:second.node}})
+  assert.equal(teach.evidence.support,second.support)
+  assert.equal(teach.waitForAnswer,false)
+  assert.equal(api.resume({topic}).version,1)
+  save(1,{assessment:{node:first.node,result:'partial',error:'slip',replaces:1},basis:'correction'})
+  assert.equal(practice(valid).status,'refresh')
+  assert.equal(practice().action,'selfCheck')
+  s.access.pause(true)
+  assert.deepEqual(practice(),{status:'skipped'})
+})
+test('lesson uses permitted locators and rejects invented or outdated excerpts',t=>{
+  const {s,api,save}=setup(t)
+  const book={key:'testlesson',topics:[topic],title:'章节定位',source:'合成测试',share:true,
+    format:'markdown',body:'# 电路\n合成标记'}
+  const {uid}=s.library.put(book)
+  const ref={uid,version:1,section:1,quote:'合成标记'}
+  assert.equal(save(0,{course,...pair,citations:[{...ref,kind:'reference',role:'exercise'}]}).status,'saved')
+  const practice=candidate=>api.guide({topic,lesson:{mode:'practice',candidate}})
+  assert.deepEqual(practice().materials,[{uid,version:1,section:1,progress:1}])
+  const c={version:1,node:first.node,action:'variation',question:'改变前提？',change:'改变条件',materials:[ref]}
+  assert.equal(practice(c).basis,'matched_excerpt')
+  assert.deepEqual(practice({...c,materials:[{...ref,quote:'没有出现'}]}).issues,['verify_material'])
+  s.library.put({...book,body:'# 电路\n新版内容',expectedVersion:1})
+  assert.deepEqual(practice().materials,[{recheck:true,progress:1}])
+  assert.deepEqual(practice(c).issues,['verify_material'])
+  assert.equal(api.resume({topic}).version,1)
+})
 test('public research, graph ordering, cold start and no implicit writes',t=>{
   const {api}=setup(t)
   assert.equal(api.guide({topic,exam:true}).research.queries.length,2)
