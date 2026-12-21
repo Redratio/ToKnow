@@ -2,6 +2,7 @@ import {z} from 'zod'
 import {likelySensitive,recordingIntent} from '../core/privacy.mjs'
 import {historyReader} from './steps.mjs'
 import {task} from './understanding.mjs'
+import {preparationPlan} from './coverage.mjs'
 import {prepareRefs,studySources} from './citations.mjs'
 
 const safe=s=>recordingIntent(s)==='normal' && !likelySensitive(s)
@@ -85,9 +86,19 @@ export function prepareLesson(sql,catalog,policy,q,plan,allowed) {
     assistance:recent.help,error:recent.part.error,
     ...(action!=='recall' && recent.part.support && safe(recent.part.support)?{support:recent.part.support}:{})}
   const original=recent && JSON.parse(recent.payload).exercise
+  const previous=rows.find(r=>r.version===focus.priorError?.version)
+  const prior=previous && {kind:focus.priorError.error,occurrences:focus.priorError.occurrences,
+    ...(previous.preview?{preview:true}:{version:previous.version}),
+    ...(action!=='recall' && previous.part.support?{support:previous.part.support}:{})}
+  const saved=explain && recent?.part.explanation && !recent.preview &&
+    !sql('SELECT 1 FROM study_refs WHERE topic=? AND progress=? LIMIT 1').get(q.topic,recent.version)
   const avoid=action==='recall'?rows.map(r=>JSON.parse(r.payload).exercise)
     .filter(s=>s && safe(s)).slice(0,4).map(s=>s.slice(0,200)):undefined
   return {status:'ready',version,node:focus.name,action,minutes:plan.minutes,
+    preparation:{...preparationPlan(focus,plan.coverage,recent,action),
+      ...(prior?{prior,contrast:'改变一个前提，让旧推理与正确推理得出不同预测。先听判断，不能把旧错当成当前结论。'}:{}),
+      ...(recent?.part.assistedAt && action!=='recall'?{withdraw:recent.part.assistedAt}:{}),
+      ...(saved?{explanation:recent.part.explanation}:{})},
     ...(avoid?.length?{avoidRepeating:avoid}:{}),
     scopeEvidence:focus.scopeEvidence,missing:focus.missing,evidence,materials:refs.slice(0,4),
     ...(original && safe(original) && ['selfCheck','explain','teach'].includes(action)?{exercise:original}:{}),

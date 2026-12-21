@@ -36,7 +36,7 @@ function guideStage(item) {
 }
 
 // One thread per chat. After an opt-out, start a fresh isolated thread without memory tools.
-export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSensitive,transport=connect,topic,context,infer,onReply,onUsage,onStage,research=false}={}) {
+export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSensitive,transport=connect,topic,context,infer,onReply,onUsage,onStage,onWarmup,research=false}={}) {
   const budget=semanticBudget()
   const resolvePreference=infer && preferenceResolver(infer,onUsage,budget)
   const choice=chooseTopic({...context,explicit:query.parse({topic}).topic??context?.explicit})
@@ -80,7 +80,15 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
       const capture=archive && !privateMode ? adapter.event(msg,current.saved) : null
       if (msg.method==='item/completed') {
         if(p.item.type==='webSearch') current.tools.push('webSearch')
-        if (p.item.type==='agentMessage') current.reply=p.item.text
+        if (p.item.type==='agentMessage') {
+          if(p.item.phase==='commentary') {
+            if(research && !privateMode && !current.warmup && /^先练一题[：:]/u.test(p.item.text) &&
+              p.item.text.length<=600 && recordingIntent(p.item.text)==='normal' && !likelySensitive(p.item.text)) {
+              current.warmup=true
+              onWarmup?.(p.item.text)
+            }
+          } else current.reply=p.item.text
+        }
         if (p.item.type==='mcpToolCall') {
           current.tools.push(p.item.tool)
           if(onStage && !privateMode && p.item.server==='toknow' && p.item.tool==='guide_learning')

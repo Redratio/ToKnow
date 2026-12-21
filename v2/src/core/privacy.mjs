@@ -10,7 +10,9 @@ export function recordingIntent(text) {
   if(containsSecret(s)) return 'secret'
   if(/^(?:\/resume|恢复记录|可以继续记录了|重新开始记录|退出隐私模式)[。.!！]?$/.test(s)) return 'resume'
   if(/^\/once(?:\s|$)/.test(s)) return 'once'
-  const compact=s.replace(/[\s\p{P}\p{Cf}]/gu,'')
+  // A completed statement of invariance can precede an explicit save request.
+  // Keep all other negations, including any separate opt-out in this message.
+  const compact=s.replace(/不变(?=[。.!?;]\s*请保存)/gu,'恒定').replace(/[\s\p{P}\p{Cf}]/gu,'')
   if(/^(?:只|仅)跳过(?:这一轮|本轮)$/.test(compact)) return 'once'
   if(/^(?:\/private|\/pause)(?:\s|$)/.test(s) || /接下来聊点私事|进入隐私模式|接下来不记|暂停记录/.test(compact)) return 'pause'
   if(/(?:不|别|禁止|停止|暂停|拒绝|无需|免于|勿).{0,16}(?:记录|记住|记下|记到|记进|记在|记忆|記錄|紀錄|留存|保存|存储|存档|存入|归档|收录|留痕|写入|写进|入库|同步)|(?:别|不要|不用|不许|不准|勿|不必)记|无痕|临时聊天|隐私模式|offtherecord|(?:dont|donot|never)(?:save|record|remember|store|log)/u.test(compact)) {

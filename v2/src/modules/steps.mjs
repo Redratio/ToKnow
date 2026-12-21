@@ -23,6 +23,8 @@ export function validSteps(item,nodes) {
   for(const a of parts) {
     if(!nodes.some(n=>n.name===a.node) || names.has(a.node)) return false
     if(a.support && !item.attempt.includes(a.support)) return false
+    if(a.assistedAt && (a.blockedBy || !['hint','solution'].includes(a.assistance??item.assistance))) return false
+    if(a.explanation && (!a.support || a.blockedBy || item.basis==='inference')) return false
     if(a.error && a.result==='correct') return false
     if(a.probe==='transfer' && (!a.change || !item.exercise)) return false
     if(a.probe==='recall' && !item.exercise) return false

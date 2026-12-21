@@ -4,6 +4,7 @@ import { mkdtempSync,rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chat } from '../src/chat.mjs'
+import {recordingIntent} from '../src/core/privacy.mjs'
 import { accountFailure,subscriptionRequest } from '../src/rpc.mjs'
 import { describeUpdate } from '../src/confirmation.mjs'
 import { openStore } from '../src/store.mjs'
@@ -79,7 +80,30 @@ test('diagnostics distinguish actual lesson outcomes without reporting text',asy
     'guide_ready','guide_failed','guide_other','guide_checked'])
 })
 
-async function simulation(t,{onTurn,confirm,topic,confirmSensitive,infer,onReply,onStage}={}) {
+test('a statement of invariance does not negate an explicit save request or override privacy',async t=>{
+  const text='实际电流不变。请保存，留一道变式。'
+  assert.equal(recordingIntent(text),'normal')
+  for(const negative of ['电流不变。请不要保存','电流不变。请保存，但不要记住这句话',
+    '别保存。实际电流不变。请保存','实际电流不变。请保存前不要归档','不。保存'])
+    assert.notEqual(recordingIntent(negative),'normal')
+  const {session}=await simulation(t)
+  assert.equal((await session.ask(text)).privateMode,false)
+  await session.ask('/pause')
+  assert.equal((await session.ask(text)).privateMode,true)
+})
+
+test('research can show one early exercise while keeping the final answer distinct',async t=>{
+  const shown=[]
+  const {session}=await simulation(t,{research:true,onWarmup:s=>shown.push(s),onTurn({send,turnId,answer}){
+    for(const [i,text] of ['正在查询','先练一题：合成问题','先练一题：重复'].entries())
+      send('item/completed',{turnId,item:{type:'agentMessage',phase:'commentary',text,id:'warm'+i}})
+    assert.deepEqual(shown,['先练一题：合成问题'])
+    answer('范围待核实')
+  }})
+  assert.equal((await session.ask('查资料同时练习')).text,'范围待核实')
+})
+
+async function simulation(t,{onTurn,confirm,topic,confirmSensitive,infer,onReply,onStage,research,onWarmup}={}) {
   const root=mkdtempSync(join(tmpdir(),'toknow-session-'))
   const store=openStore(root,'learning')
   store.save(first)
@@ -114,7 +138,7 @@ async function simulation(t,{onTurn,confirm,topic,confirmSensitive,infer,onReply
       async close(){run.closed=true}
     }
   }
-  const session=await chat({dataDir:root,dir:root,transport,archive:true,confirm,topic,confirmSensitive,infer,onReply,onStage})
+  const session=await chat({dataDir:root,dir:root,transport,archive:true,confirm,topic,confirmSensitive,infer,onReply,onStage,research,onWarmup})
   t.after(async()=>{
     await session.close()
     store.close()

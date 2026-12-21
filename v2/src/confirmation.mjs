@@ -54,6 +54,8 @@ export function describeUpdate(q) {
   if(q.returnToDraft) lines.push('复习后回到原草稿 · 版本 '+q.returnToDraft)
   if(q.course) {
     lines.push('学习范围  '+quote(q.course.scope))
+    for(const r of q.course.requirements??[]) lines.push('考纲  '+quote(r.name)+' · '+quote(r.locator)+
+      ' · '+(r.nodes.map(quote).join('、')||'尚未纳入路线'))
     for(const s of q.course.sources) lines.push(quote(s.title)+' '+quote(s.url)+' '+quote(s.finding)+
       (s.locator?' · '+quote(s.locator):' · 缺少原文定位')+(s.opened?' · 已打开':' · 未打开')+
       (s.issue?' · 需复核':''))
@@ -67,6 +69,8 @@ export function describeUpdate(q) {
     if(a.change) lines.push('变化条件  '+quote(a.change))
     if(a.error) lines.push('待核查错因  '+({slip:'步骤失误',concept:'概念理解',boundary:'适用条件'})[a.error])
     if(a.assistance) lines.push('本步帮助  '+help[a.assistance])
+    if(a.assistedAt) lines.push('具体帮助  '+quote(a.assistedAt))
+    if(a.explanation) lines.push('为这次作答准备的讲解  '+quote(a.explanation))
     if(a.blockedBy) lines.push('受前一步影响  '+quote(a.blockedBy))
     if(a.combines) lines.push('联合应用  '+a.combines.map(quote).join('、'))
   }

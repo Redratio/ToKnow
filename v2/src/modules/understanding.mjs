@@ -20,6 +20,10 @@ export function understanding(rows,now) {
   events.sort((a,b)=>b.at-a.at || b.version-a.version)
   const last=events[0]
   if(!last) return {state:'unknown',missing:['explain','transfer']}
+  const mistakes=events.filter(e=>e.error && e.error!=='slip')
+  const lastMistake=mistakes[0]
+  const priorError=lastMistake && {error:lastMistake.error,version:lastMistake.version,
+    occurrences:mistakes.filter(e=>e.error===lastMistake.error).length}
   const proof=[],missing=[]
   let explanation,transfer,retention
   const seen=new Set()
@@ -54,7 +58,7 @@ export function understanding(rows,now) {
   else state=retention?'retained':'demonstrated'
   const anchor=state==='retained'?retention:state==='demonstrated'?transfer:last
   const due=anchor.at+day*(state==='retained'?4:1)
-  return {state,proof,missing,evidence:[...new Set([last.version,...proof.map(p=>p.version)])],
+  return {state,proof,missing,lastHelp:last.help,...(priorError?{priorError}:{}),evidence:[...new Set([last.version,...proof.map(p=>p.version)])],
     reviewAt:new Date(due).toISOString(),due:now>=due}
 }
 

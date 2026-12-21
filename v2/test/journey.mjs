@@ -20,8 +20,24 @@ const topic='国家电网二批电工类考试'
 let session
 const start=()=>chat({dir,dataDir,archive:false,research:process.argv.includes('--research'),
   onStage:s=>console.log(s),
+  onWarmup:text=>console.log(stripVTControlCharacters(text)),
   confirm:q=>!q.action && q.topic===topic && q.expectedVersion===api.resume({topic}).version})
 try {
+  if(process.argv.includes('--gaps')) {
+    const node='节点电流守恒',exercise='只有三条支路，2A流入，5A流出，求另一条支路沿流出方向的电流。'
+    const course={scope:'2026届本科'+topic+'（合成试学，非官方）',sources:[],
+      nodes:[{name:node},{name:'节点电压法',requires:[node]}]}
+    const q={topic,expectedVersion:0,course,basis:'observed',exercise,assistance:'none',
+      attempt:'我用5减2得3A，就认为一定朝外。',nextExercise:'节点只有三条支路，7A流入，2A流出，第三支路以流入为正，求电流。',
+      assessment:{node,result:'incorrect',error:'concept',support:'就认为一定朝外'}}
+    assert.equal(api.save(operation(q)).status,'saved')
+    if(process.argv.includes('--independent')) {
+      const nextExercise='某节点只有四条支路。第一条有1A流入，第二、三条分别有2A、4A流出。第四条支路分别以流出和流入为正，求电流并说明实际方向。'
+      assert.equal(api.save(operation({topic,expectedVersion:1,exercise:q.nextExercise,nextExercise,
+        basis:'observed',attempt:'提示后取流入为正，7-2+I=0，实际5A流出。',assistance:'hint',
+        assessment:{node,result:'correct',probe:'routine',support:'7-2+I=0',assistedAt:'流入为正'}})).status,'saved')
+    }
+  }
   if(process.argv.includes('--next-day')) {
     const node='电路基本定律与电流参考方向'
     const course={scope:'2026届本科'+topic+'（通用练习）',sources:[],nodes:[{name:node},
@@ -54,6 +70,7 @@ try {
     }
     if(text==='/state'){
       const state=api.resume({topic}),plan=api.guide({topic,exam:true})
+      if(process.argv.includes('--gaps')) console.log(api.guide({topic,lesson:{mode:'explain'}}).preparation)
       console.log(JSON.stringify({v:state.version,draft:state.inProgress,next:state.nextExercise,
         action:plan.action,nodes:plan.nodes?.map(n=>[n.name,n.state,n.due]),missing:plan.research?.missing}))
       continue
@@ -62,7 +79,7 @@ try {
     try {
       session??=await start()
       const r=await session.ask(text)
-      console.log(stripVTControlCharacters(r.text),r.tools)
+      console.log(stripVTControlCharacters(r.text),r.tools,r.privateMode?'已停记':'')
     } catch(error){console.log(error.message)}
   }
 } finally {

@@ -2,6 +2,11 @@
 
 ## 从意图到下一次练习
 
+- 用户想边查边学时，在联网前先用一条以“先练一题：”开头的简短进度消息给出通用自拟诊断题，不冒充考纲题，不给答案。然后核实资料，最终只报影响学习的发现，不重复出题。用户只要资料时不出题。
+- 核实考纲后，按实际读到的条目填 course.requirements，每项 name、source（考纲来源下标）、locator（页码或节）、nodes（对应的课程节点名）。暂未纳入课程的条目保留空数组，不得把没读到的范围补齐。guide_learning 的 coverage.unmapped 是路线漏项，untested 是尚无证据，provisional 仅作线索。先修未满足先补先修，新增大块课程前商量。不要让本人维护映射。
+- 主动使用 lesson 的 preparation 准备讲解和一道练习。prior 仅表示历史错误，不代表现在仍会错。沿用本人已经做对的推理，设计能区分两个解释的反例。记录帮助时用对应 assessment 或 steps 的 assistedAt 写具体帮在哪一步。未知草稿不推断用过提示，明确全程独立且没有相反记录才能标 none。
+- 保存错题或提示后作答时，随 assessment.explanation 留一段针对本人这次推理的简短原创讲解，并准备完整 nextExercise。不得抄教材或写入下一题答案。先按要求复查候选题。后续要求讲解用 lesson.mode=explain，先检查 preparation.explanation 是否仍适用。复习与自测不先展示讲解。跨教材须重新核对授权和版本。
+
 - 说“继续”时如有未完成题，优先原题。guide_learning 的 practice 返回 resume_draft 时不要另出题。明确想先做一次到期复习才用 lesson.mode=review，rest 表示无适合的到期题。复习前不泄露旧推理。若返回 returnToDraft，复习作答后将该版本传给 save_learning，exercise 填复习题、nextExercise 原样填此前未完成题。一次保存复习判断并恢复旧草稿，不要求本人复制。若复习需要补讲，先讲清这一处。
 - 每一道 nextExercise 必须能单独阅读，包括必要条件、参考方向与要求。跨会话或只看题面时不能依赖“原题”“刚才的图”等指代。题面不要带上答案。
 - “我复习到哪了”按 guide_learning 简短区分已独立迁移、隔天仍能完成、还缺的证明和到期项。考试主题传 exam=true 并说明未核实范围。局部练习不能推出全卷覆盖率或通过概率。

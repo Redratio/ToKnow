@@ -37,6 +37,7 @@ if (mode==='codex') {
         '档案轻量判断 · 最近 15 分钟 '+attempt+'/'+limit+' 次尝试 · '+elapsedMs+' 毫秒')
     }:undefined,
     onReply:text=>{console.log(stripVTControlCharacters(text));displayed=true},
+    onWarmup:text=>console.log(stripVTControlCharacters(text)),
     confirmSensitive:async()=> (await rl.question('可能包含敏感信息。仅允许本轮发给当前模型且不记入 ToKnow？输入 y 确认 ')).trim().toLowerCase()==='y',
     confirm:async update=>{
       console.log(describeUpdate(update))

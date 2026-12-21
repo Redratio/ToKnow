@@ -229,6 +229,56 @@ test('exam trial, wrong reasoning, recovery, overnight recall and return to unfi
   assert.equal(api.guide(review).status,'rest')
   assert.equal(save(6,{...answer,exercise:current.nextExercise}).status,'verify_course')
 })
+test('an independent syllabus identifies gaps, dependencies and untested objectives without inferring failure',async t=>{
+  const {api,save,s}=setup(t)
+  const sources=['notice','syllabus'].map(document=>({...source,document,locator:'第1页',
+    opened:true,url:'https://example.sgcc.com.cn/'+document}))
+  const requirements=[{name:'支路关系',locator:'第2页',source:1,nodes:['支路']},
+    {name:'功率',locator:'第3页',source:1,nodes:[]}]
+  const draft={scope,sources,requirements,nodes:[{name:'拓展'},...course.nodes]}
+  const g=api.guide({topic,exam:true,draft})
+  assert.equal(g.next,'参考方向')
+  assert.deepEqual(g.coverage.unmapped,['功率'])
+  assert.deepEqual(g.coverage.untested,['支路'])
+  assert.deepEqual(g.coverage.blocked,[{node:'支路',requires:['参考方向']}])
+  assert.equal(g.nodes.find(n=>n.name==='支路').scopeEvidence,'located')
+  assert.equal(api.resume({topic}).version,0)
+  for(const invalid of [{source:0},{nodes:['未知']},{nodes:['支路','支路']}]){
+    assert.equal(guideInput.safeParse({topic,draft:{...draft,requirements:[{...requirements[0],...invalid}]}}).success,false)
+  }
+  const stale=api.guide({topic,exam:true,draft:{...draft,sources:[sources[0],{...sources[1],checked:'2020-01-01'}]}})
+  assert.deepEqual(stale.coverage.provisional,['支路关系','功率'])
+  assert.equal(stale.next,'拓展')
+  assert.equal(save(0,{course:draft,assessment:first,attempt:first.support,exercise:'解释'}).status,'saved')
+  save(1,{assessment:variant.assessment,attempt:first.support,exercise:'迁移'})
+  const brief=api.guide({topic,lesson:{mode:'practice'}})
+  assert.equal(brief.node,'支路')
+  assert.equal(brief.preparation.requirements[0].locator,'第2页')
+  const summary=(await practiceShortcut(s,'我复习到哪了',topic)).text
+  assert.match(summary,/尚未纳入路线 · 功率/)
+  assert.match(summary,/尚未验证 · 支路/)
+})
+test('withdraw only the given hint and never supply prepared explanations in practice',async t=>{
+  const {api,save,s}=setup(t)
+  const practice={topic,lesson:{mode:'practice'}}
+  const explain={topic,lesson:{mode:'explain'}}
+  const assessment={...first,assistedAt:'选方向',explanation:'合成讲解'}
+  assert.equal(save(0,{course,attempt:first.support,assessment}).status,'verify_course')
+  save(0,{course,attempt:first.support,assessment:{...first,result:'incorrect',error:'concept'}})
+  save(1,{attempt:first.support,assessment,assistance:'hint'})
+  const brief=api.guide(practice)
+  assert.equal(brief.action,'fadeHints')
+  assert.equal(brief.preparation.withdraw,'选方向')
+  const summary=(await practiceShortcut(s,'我复习到哪了',topic)).text
+  assert.match(summary,/上次用过提示/)
+  assert.equal(summary.split(first.node).length,2)
+  assert.equal(brief.preparation.prior.version,1)
+  assert.ok(!JSON.stringify(brief).includes('合成讲解'))
+  assert.equal(api.guide(explain).preparation.explanation,'合成讲解')
+  save(2,{basis:'correction',assessment:{node:first.node,result:'uncertain',replaces:1}})
+  assert.equal(api.guide(practice).preparation.prior,undefined)
+  assert.equal(api.guide(explain).preparation.explanation,undefined)
+})
 test('public research, graph ordering, cold start and no implicit writes',t=>{
   const {api}=setup(t)
   assert.equal(api.guide({topic,exam:true}).research.queries.length,2)

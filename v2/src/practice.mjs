@@ -9,15 +9,22 @@ export function studySummary(current,plan) {
     ['隔天还能独立应用',['retained']],
     ['已独立迁移，待隔天复核',['demonstrated']],
     ['能讲清原理，待换条件验证',['checkTransfer']],
-    ['需要再核对',['rebuild','checkBoundary','checkStep','guided','checkReason']]
+    ['需要再核对',['rebuild','checkBoundary','checkStep','guided','checkReason'],true]
   ]
-  for(const [label,states] of groups) {
-    const matches=nodes.filter(n=>states.includes(n.state))
+  for(const [label,states,skipNext] of groups) {
+    const matches=nodes.filter(n=>states.includes(n.state) && (!skipNext || n.name!==plan.next))
     if(matches.length) lines.push(label+' · '+matches.slice(0,2).map(n=>n.name).join('、')+
       (matches.length>2?'等 '+matches.length+' 项':''))
   }
   const next=nodes.find(n=>n.name===plan.next)
-  if(next) lines.push((next.due?'到期复习':'下一步')+' · '+next.name)
+  if(plan.coverage?.unmapped.length) lines.push('考纲中尚未纳入路线 · '+plan.coverage.unmapped.slice(0,2).join('、'))
+  if(plan.coverage?.untested.length) lines.push('已纳入但尚未验证 · '+plan.coverage.untested.slice(0,2).join('、'))
+  if(plan.coverage?.provisional.length) lines.push('有 '+plan.coverage.provisional.length+' 条范围依据待核对。')
+  if(next) {
+    const why=next.state==='guided' && next.lastHelp==='hint'?'上次用过提示，这次先独立试。':
+      plan.queue?.[0]?.reason
+    lines.push((next.due?'到期复习':'下一步')+' · '+next.name+(why?'。'+why:''))
+  }
   if(!nodes.length && !current.inProgress) lines.push('有练习记录，尚无分知识点的判断。')
   if(plan.research?.missing?.length) lines.push(plan.research.missing.map(doc=>doc==='notice'?'公告':'考纲').join('和')+
     '待核实，当前路线不能用来估算整场考试的覆盖率。')
@@ -28,7 +35,7 @@ export function studySummary(current,plan) {
 export async function practiceShortcut(store,text,topic,confirm,active) {
   const input=text.trim()
   const save=/^保存草稿[：:]\s*([\s\S]+)$/u.exec(input)
-  const overview=/^(?:我)?(?:复习|学)到哪(?:里|儿)?了[?？。]?$/u.test(input)
+  const overview=/^(?:(?:我)?(?:复习|学)到哪(?:里|儿)?了|我还有哪些盲区|还有哪些没练过)[?？。]?$/u.test(input)
   if(!save && !overview && !/^(?:只看题目|只看题面|接着上次那题|继续上次那题)[。！!]?$/u.test(input)) return
   if(save && !topic) return {text:'请先打开要接着做的题目。'}
   const api=store.conversation()

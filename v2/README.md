@@ -1,5 +1,7 @@
 # ToKnow v2 · 第二阶段
 
+[考纲漏项与预备讲解](dev-notes/coverage.md) 在终端问“我还有哪些盲区”，查看已有证据、未练项目和下一步。
+
 [备考体验](dev-notes/exam-journey.md) 终端可问“我复习到哪了”，到期复习与原题草稿可以分别接续。
 
 [保留未完成的练习](dev-notes/practice.md) 在 ToKnow 终端说“只看题目”“接着上次那题”，或用“保存草稿：…”留下自己的思路。

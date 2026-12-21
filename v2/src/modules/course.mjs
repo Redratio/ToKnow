@@ -2,6 +2,7 @@ import {z} from 'zod'
 import {understanding,teaching} from './understanding.mjs'
 import {assessments,validSteps,historyReader} from './steps.mjs'
 import {lessonInput} from './lesson.mjs'
+import {coverage,priorities} from './coverage.mjs'
 import {recordingIntent,likelySensitive} from '../core/privacy.mjs'
 
 const line=z.string().trim().min(1).max(180).refine(s=>recordingIntent(s)==='normal' && !likelySensitive(s))
@@ -33,10 +34,18 @@ export function ordered(nodes) {
   }
   if(nodes.every(n=>visit(n.name))) return [...out.values()]
 }
-export const course=z.object({scope:line,sources:z.array(source).max(12),nodes:z.array(node).min(1).max(64)})
+const requirement=z.object({name:line,locator:line,source:z.number().int().nonnegative(),
+  nodes:z.array(name).max(16)}).strict()
+export const course=z.object({scope:line,sources:z.array(source).max(12),nodes:z.array(node).min(1).max(64),
+  requirements:z.array(requirement).min(1).max(256).optional()})
   .strict().refine(c=>!!ordered(c.nodes) && c.nodes.every(n=>n.source===undefined || n.source<c.sources.length) &&
+    (!c.requirements || (new Set(c.requirements.map(r=>r.name)).size===c.requirements.length &&
+      c.requirements.every(r=>c.sources[r.source]?.document==='syllabus' && new Set(r.nodes).size===r.nodes.length &&
+        r.nodes.every(k=>c.nodes.some(n=>n.name===k))))) &&
     new Set(c.sources.map(s=>s.url)).size===c.sources.length,'Invalid prerequisites or sources')
 export const assessment=z.object({node:name,result:z.enum(['correct','partial','incorrect','uncertain']),
+  assistedAt:line.optional(),explanation:z.string().trim().min(1).max(600)
+    .refine(s=>recordingIntent(s)==='normal' && !likelySensitive(s)).optional(),
   assistance:z.enum(['none','hint','solution','unknown']).optional(),blockedBy:name.optional(),
   combines:z.array(name).min(1).max(3).optional(),
   probe:z.enum(['routine','explain','transfer','recall']).optional(),
@@ -108,7 +117,11 @@ export function guidance(sql,q,allowed,services,now=Date.now()) {
     if(['demonstrated','retained'].includes(n.state) && !n.due) ready.add(n.name)
     else choices.push(n)
   }
-  const next=choices.find(n=>n.due)??choices.find(n=>['checkStep','checkBoundary','rebuild'].includes(n.state))??choices[0]
+  const report=coverage(c,sources,nodes,!missing.length && !clarify.length,ready)
+  if(q.exam && report) for(const r of report.items) if(r.located)
+    for(const part of r.parts) nodes.find(n=>n.name===part.node).scopeEvidence='located'
+  const queue=priorities(choices,report)
+  const next=choices.find(n=>n.name===queue[0]?.node)
   const dayKey=new Date(now-new Date(now).getTimezoneOffset()*60000).toISOString().slice(0,10)
   const tasks=q.today && services?services.daily.find({category:'task',day:dayKey,limit:20}).items??[]:[]
   const hints=q.today && services?services.profile.forQuestion('安排今天的学习',q.topic)
@@ -126,6 +139,7 @@ export function guidance(sql,q,allowed,services,now=Date.now()) {
   if(action==='variation' && budget>10 && next.requires.length)
     lesson.combineWith=next.requires.slice(0,3)
   return {courseVersion:q.draft?null:current.version,scope,research,
+    ...(report?{coverage:report}:{}),queue,
     sources:sources.sort((a,b)=>Number(b.usable)-Number(a.usable) ||
       ['primary','reference','lead','recheck'].indexOf(a.tier)-['primary','reference','lead','recheck'].indexOf(b.tier)),
     nodes,action,teaching:lesson,next:next?.name,minutes:action==='rest'?0:budget,nextReview:due,
