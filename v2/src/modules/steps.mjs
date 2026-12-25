@@ -31,7 +31,7 @@ export function validSteps(item,nodes) {
     if(a.error && a.result==='correct') return false
     if(a.probe==='transfer' && (!a.change || !item.exercise)) return false
     if(a.probe==='recall' && !item.exercise) return false
-    if(a.assistance && !item.steps) return false
+    if(a.assistance && !item.steps && a.assistance!==item.assistance) return false
     if(a.blockedBy) {
       const cause=parts.find(x=>x.node===a.blockedBy)
       if(!names.has(a.blockedBy) || cause.result==='correct' || a.result!=='uncertain' ||

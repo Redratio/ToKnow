@@ -61,6 +61,10 @@ test('unknown quota, high usage and unavailable content model do not generate',a
   const limited={...rate,secondary:{usedPercent:90}}
   assert.equal(await runPrep(prep,token,async()=>({...await account(),rate:limited}),generate),'quota')
   prep.cancel(topic)
+  assert.equal(await runPrep(prep,prep.enqueue(topic).token,async()=>({rate:limited}),generate),'quota')
+  prep.cancel(topic)
+  assert.equal(await runPrep(prep,prep.enqueue(topic).token,async()=>({}),generate),'quota')
+  prep.cancel(topic)
   assert.equal(await runPrep(prep,prep.enqueue(topic).token,async()=>({rate,available:new Set(['gpt-6-luna'])}),generate),'failed')
   assert.equal(calls,0)
 })

@@ -82,6 +82,8 @@ export function understanding(rows,now) {
       ['counterexample','换情境，让本人先作预测，再解释能区分两种理解的现象。']:
       recallStyles[streak%recallStyles.length]
   const review={days,anchor:anchor.version,streak,recovering:recovering && streak<2,
+    ...(state==='guided' && missing.includes('transfer')?{nextCheck:missing.includes('explain')?
+      '先不用提示独立说明理由，再换情境检验能否应用。':'先撤掉提示，换情境独立应用已说明的原理。'}:{}),
     ...(established?{strategy,instruction}:{})}
   return {state,proof,missing,lastHelp:last.help,...(priorError?{priorError}:{}),evidence:[...new Set([last.version,...proof.map(p=>p.version)])],
     review,reviewAt:new Date(due).toISOString(),due:now>=due}

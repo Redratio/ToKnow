@@ -12,7 +12,7 @@ const filters=z.object({kind:z.enum(['learning','turn','resource','daily','claim
   from:date.optional(),until:date.optional(),limit:num.min(1).max(100).default(20),
   cursor:z.object({stamp:num,head:num.positive()}).optional()}).strict()
 
-export function eventTime({sql,transaction,view},catalog,guard) {
+export function eventTime({sql,transaction,view},catalog,guard,onDate) {
   function annotate(input,allowed=()=>true) {
     const q=annotation.parse(input)
     return transaction(()=>{
@@ -25,6 +25,7 @@ export function eventTime({sql,transaction,view},catalog,guard) {
       sql('INSERT INTO event_times VALUES(?,?,?,?,?,?,?,?,?,?,1)').run(obj.id,q.version,q.expectedRevision+1,
         q.happened,q.ends??null,q.validFrom??null,q.validUntil??null,q.basis,q.description,Date.now())
       sql('INSERT OR REPLACE INTO chronology VALUES(?,?,?,?)').run(obj.id,obj.kind,q.happened,obj.head)
+      onDate?.(obj)
       return {status:'saved',revision:q.expectedRevision+1}
     })
   }

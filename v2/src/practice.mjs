@@ -11,7 +11,7 @@ export function reviewSummary(current,plan) {
       review.streak?'已连续独立完成 '+review.streak+' 次到期回忆，这次间隔 '+review.days+' 天。':
       '已经独立换条件应用，隔天再试一次。')
     lines.push(review.instruction)
-  } else lines.push(plan.queue?.find(x=>x.node===focus.name)?.reason??'先核对上一次的推理。')
+  } else lines.push(review.nextCheck??plan.queue?.find(x=>x.node===focus.name)?.reason??'先核对上一次的推理。')
   const pending=current.schedule?.pending
   if(pending) lines.push(pending.stale?'旧调整已过期，以上是按作答推算的建议。':
     '计划调整还在等你确认，以上是按作答推算的建议。')

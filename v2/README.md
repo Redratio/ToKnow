@@ -1,5 +1,7 @@
 # ToKnow v2 · 第二阶段
 
+[真实订阅跨天试学](dev-notes/subscription-review.md) 在隔离工作区复验主动教学和长期复习。
+
 [长期复习](dev-notes/retention.md) 说“我该复习什么”，查看建议时间、知识点和判断依据。
 
 [提前准备下一题](dev-notes/preparation.md) 在已有课程中说“帮我备课”，下次说“做备好的题”。`npm.cmd run chat -- --prepare` 可开启本次退出时自动备课，会使用订阅额度。

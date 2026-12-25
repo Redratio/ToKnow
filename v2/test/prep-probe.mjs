@@ -16,7 +16,7 @@ try {
     course:{scope:'合成试学',nodes:[{name}],sources:[]},attempt:'流入取正，流出取负。',exercise:'节点电流的符号如何规定？',
     assessment:{node:name,result:'correct',support:'流入取正',assistedAt:'选择正方向'},
     nextExercise:'求第三条支路的电流。'})).status,'saved')
-  assert.equal(await launchPrep(db,dir,'demo',topic),'queued')
+  assert.equal(await launchPrep(db,dir,'demo',topic,s=>console.log('stage',s)),'queued')
   db.close()
   db=openStore(dir,'demo')
   let status

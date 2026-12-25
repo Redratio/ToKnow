@@ -56,6 +56,6 @@ export function preparationPlan(focus,report,recent,action) {
     recent?.help==='hint' || recent?.help==='solution'?'先撤掉已有帮助，卡住时只解释缺失的一步。':
     '根据本人的解释决定是否需要示范，不预先透露答案。'
   return {why:reasons[focus.state],requirements,explain,
-    check:action==='recall'?'独立回忆并应用，不重做熟题。':'检查理由和适用条件，答对后再换情境。',
+    check:focus.review?.nextCheck??(action==='recall'?'独立回忆并应用，不重做熟题。':'检查理由和适用条件，答对后再换情境。'),
     ifStuck:'只给一层帮助，记录具体帮在哪一步，再用新任务复核。'}
 }

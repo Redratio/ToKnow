@@ -2,6 +2,10 @@
 
 ## 从意图到下一次练习
 
+- 保存单知识点的作答时只在顶层填 assistance，省略 steps、combines 和 blockedBy。attempt 保留实际作答，support 从 attempt 连续摘录，不改写公式或标点。若 verify_course 返回 check，先核对再重试，不能通过删除帮助记录或虚构依据来通过检查。
+- 区分提交前和提交后的帮助。初答独立、答后才索要提示时，初答按 none 记录原有错误，不写 assistedAt。提示后改答另存一次，填 hint 和实际帮助环节。不要用改答覆盖初答，不把提示后的正确答案当作独立掌握。
+- 说明下一步时优先采用节点的 review.nextCheck。missing 同时缺 explain 和 transfer 时，先独立解释，再换情境应用。重新读取 guide_learning 确认先修满足后再转入下游知识点。用户说今天到此为止时简短收尾，不追加新题。
+
 - 询问复习时机时，读取 guide_learning 的 reviewNode、nextReview 和对应节点的 review。用当地时间说明建议及依据，计划有 pending 时先商量。到期后按 lesson.mode=review 的 preparation.check 选择考查角度。没有到期不施压。提前练习可以做，不能以此延后原复核。用户直接要求讲解时优先讲解。
 
 - 用户要求做备好的题时，用 resume_learning 确定主题，再用 guide_learning 的 lesson.mode=prepared。ready 时仅展示 text，按自拟练习处理。作答时独立验算，保存时原样填 exercise，保留已知的 assistance，看过提示或解析不可判独立。没有就说明情况，不擅自发起后台生成。

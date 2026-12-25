@@ -4,6 +4,7 @@ import { queries } from './core/index.mjs'
 import { timeline } from './core/timeline.mjs'
 import { relations } from './core/relations.mjs'
 import { learning,publishLearning } from './modules/learning.mjs'
+import { guidance } from './modules/course.mjs'
 import { archiveModule,publishTurn } from './modules/archive.mjs'
 import { resources } from './modules/resources.mjs'
 import { library } from './modules/library.mjs'
@@ -49,7 +50,8 @@ export function services(db) {
   const claims=ledger.public
   const excerpts=passages(db,registry,dates)
   const context=contextService(db,registry,policy,claims,excerpts)
-  const time=eventTime(db,registry,policy.guard)
+  const time=eventTime(db,registry,policy.guard,obj=>schedule.onDate(obj,()=>
+    guidance(db.sql,{topic:obj.origin},progress.historyAccess(obj.origin,'external'))))
   const agenda=daily(db,registry,policy)
   const persona=profile(db,registry,policy,ledger,messages)
   const buildConversation=(scope,prepareAhead)=>conversation(db,registry,policy,progress,schedule.public,time,context,scope,

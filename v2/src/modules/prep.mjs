@@ -31,7 +31,7 @@ export function preparation({sql,transaction,view},catalog,policy,api) {
     // No answers, raw history, references or schedule leave the workspace.
     const packet={node:lesson.node,action:lesson.action,goal:lesson.goal,
       error:lesson.evidence?.error??lesson.preparation.prior?.kind,help:lesson.evidence?.assistance,
-      review:lesson.review?.instruction,combineWith:lesson.combineWith}
+      review:lesson.review?.instruction??lesson.preparation.check,combineWith:lesson.combineWith}
     const key=hash(JSON.stringify([packet,lesson.version,lesson.evidence,lesson.missing,
       lesson.preparation.requirements,lesson.preparation.prior,lesson.reviewAt]))
     return {version:progress.version,key,packet,next:progress.nextExercise,release:Date.parse(lesson.reviewAt)||0}

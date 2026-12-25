@@ -17,11 +17,17 @@ mkdirSync(dir,{recursive:true})
 const db=openStore(dataDir,workspace),api=db.conversation()
 const rl=createInterface({input:process.stdin,output:process.stdout})
 const topic='国家电网二批电工类考试'
+const spaced=process.argv.includes('--spaced')
 let session
 const start=()=>chat({dir,dataDir,archive:false,research:process.argv.includes('--research'),
   onStage:s=>console.log(s),
   onWarmup:text=>console.log(stripVTControlCharacters(text)),
-  confirm:q=>!q.action && q.topic===topic && q.expectedVersion===api.resume({topic}).version})
+  confirm:q=>{
+    if(spaced && q.assessment) console.log({probe:q.assessment.probe,result:q.assessment.result,
+      help:q.assistance,stepHelp:q.assessment.assistance,
+      evidenceMatches:!!q.assessment.support && q.attempt.includes(q.assessment.support)})
+    return !q.action && q.topic===topic && q.expectedVersion===api.resume({topic}).version
+  }})
 try {
   if(process.argv.includes('--gaps')) {
     const node='节点电流守恒',exercise='只有三条支路，2A流入，5A流出，求另一条支路沿流出方向的电流。'
@@ -38,7 +44,7 @@ try {
         assessment:{node,result:'correct',probe:'routine',support:'7-2+I=0',assistedAt:'流入为正'}})).status,'saved')
     }
   }
-  if(process.argv.includes('--next-day')) {
+  if(process.argv.includes('--next-day') || spaced) {
     const node='电路基本定律与电流参考方向'
     const course={scope:'2026届本科'+topic+'（通用练习）',sources:[],nodes:[{name:node},
       {name:'线性电路的节点电压法',requires:[node]},{name:'正弦稳态电路分析与计算',requires:['线性电路的节点电压法']}]}
@@ -53,16 +59,27 @@ try {
         assessment:{node,result:'correct',probe:'transfer',change:'两个节点组成封闭区域',support:'内部支路一端流出另一端流入，相互抵消'}},
       {inProgress:true,attempt:'已经把地作为参考点，准备列节点电流方程。'}
     ].entries()){
+      if(spaced && q.inProgress) continue
       assert.equal(api.save(operation({...base,...q,expectedVersion:i})).status,'saved')
       assert.equal(api.annotate({topic,version:i+1,expectedRevision:0,basis:'explicit',
-        happened:new Date(Date.now()-26*3600000+i*60000).toISOString(),description:'模拟时间'}).status,'saved')
+        happened:new Date(Date.now()-(spaced?77:26)*3600000+i*60000).toISOString(),description:'模拟时间'}).status,'saved')
     }
     assert.equal(api.guide({topic,lesson:{mode:'review'}}).action,'recall')
   }
-  console.log(topic,'/new 换会话 /state 查看判断 /exit')
+  console.log(topic,'/new 换会话 /state 查看判断 /exit',spaced?'/advance 将首次复习回填到两天前':'')
   while(true) {
     const text=(await rl.question('体验 > ')).trim()
     if(text==='/exit') break
+    if(spaced && text==='/advance') {
+      const {version}=api.resume({topic})
+      if(version!==3) {console.log('需要先完成第一次复习');continue}
+      const result=api.annotate({topic,version,expectedRevision:0,basis:'explicit',
+        happened:new Date(Date.now()-51*3600000).toISOString(),description:'隔离试学，模拟两天前'})
+      console.log(result.status)
+      await session?.close()
+      session=undefined
+      continue
+    }
     if(text==='/new'){
       await session?.close()
       session=undefined
@@ -70,6 +87,8 @@ try {
     }
     if(text==='/state'){
       const state=api.resume({topic}),plan=api.guide({topic,exam:true})
+      if(spaced) console.log(JSON.stringify({review:plan.nodes[0].review,when:plan.nextReview,
+        scheduled:state.schedule.due,pending:state.schedule.pending,help:state.assistance}))
       if(process.argv.includes('--gaps')) console.log(api.guide({topic,lesson:{mode:'explain'}}).preparation)
       console.log(JSON.stringify({v:state.version,draft:state.inProgress,next:state.nextExercise,
         action:plan.action,nodes:plan.nodes?.map(n=>[n.name,n.state,n.due]),missing:plan.research?.missing}))

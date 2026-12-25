@@ -71,6 +71,57 @@ function setup(t) {
   }
   return {db,api,save,root}
 }
+test('backdating an independent recall updates the actual plan and due suggestion atomically',t=>{
+  const {db,api,save}=setup(t)
+  const start=Date.now()-77*3600000
+  save('explain','解释',start)
+  save('transfer','迁移',start+60000)
+  save('recall','独立回忆',start+26*3600000)
+  const plan=api.guide({topic})
+  const current=api.resume({topic})
+  assert.equal(plan.action,'recall')
+  assert.equal(current.schedule.due,plan.nextReview)
+  assert.equal(Date.parse(current.schedule.due),start+74*3600000)
+  const noon=new Date()
+  noon.setHours(12,0,0,0)
+  if(noon.getTime()<Date.parse(current.schedule.due)) noon.setDate(noon.getDate()+1)
+  assert.equal(db.attention.offer({moment:'planning'},noon.getTime()).suggestion.topic,topic)
+})
+test('same help repeated on a single node is harmless, conflicting help still fails',t=>{
+  const {api,save}=setup(t)
+  save('explain','解释')
+  const q={topic,expectedVersion:1,basis:'observed',assistance:'hint',exercise:'合成练习',
+    attempt:'作答依据',nextExercise:'下一题',assessment:{node,result:'correct',support:'作答依据',assistance:'none'}}
+  assert.equal(api.save(operation(q)).status,'verify_course')
+  q.assessment.assistance='hint'
+  assert.equal(api.save(operation(q)).status,'saved')
+  assert.equal(api.guide({topic}).action,'fadeHints')
+  assert.match(api.guide({topic}).nodes[0].review.nextCheck,/换情境独立应用/)
+})
+test('a boundary mistake then a hinted correction still needs two independent checks',async t=>{
+  const {db,api,save}=setup(t)
+  save('explain','解释')
+  save('transfer','迁移')
+  const item={topic,basis:'observed',exercise:'边界题',nextExercise:'新情境',attempt:'作答依据'}
+  assert.equal(api.save(operation({...item,expectedVersion:2,assistance:'none',
+    assessment:{node,result:'incorrect',error:'boundary',support:item.attempt}})).status,'saved')
+  assert.equal(api.save(operation({...item,expectedVersion:3,assistance:'hint',
+    assessment:{node,result:'correct',probe:'explain',support:item.attempt}})).status,'saved')
+  const brief=api.guide({topic,lesson:{mode:'practice'}})
+  assert.equal(brief.action,'fadeHints')
+  assert.match(brief.preparation.check,/说明理由，再换情境/)
+  assert.match((await practiceShortcut(db,'我该复习什么',topic)).text,/说明理由，再换情境/)
+})
+test('backdating an answer leaves a manually selected plan unchanged',t=>{
+  const {api,save}=setup(t)
+  save('explain','解释')
+  const current=api.resume({topic})
+  assert.equal(api.propose({topic,version:1,expectedRevision:current.schedule.revision,route:[node],intervalDays:2}).status,'saved')
+  const manual=api.resume({topic}).schedule
+  assert.equal(api.annotate({topic,version:1,expectedRevision:0,happened:new Date(Date.now()-day).toISOString(),
+    basis:'explicit',description:'合成作答时间'}).status,'saved')
+  assert.deepEqual(api.resume({topic}).schedule,manual)
+})
 test('summary expires on peer writes and rechecks due time without a write',t=>{
   const {root,api,save}=setup(t)
   save('explain','解释')

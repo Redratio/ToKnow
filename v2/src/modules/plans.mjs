@@ -59,7 +59,7 @@ export function plans({sql,transaction,view},catalog,policy) {
     const due=reviewAt??Date.now()+next.intervalDays*day
     sql('INSERT OR REPLACE INTO study_plans VALUES(?,?,?,?,?,?,?,?,NULL)').run(obj.id,revision,obj.version,
       JSON.stringify(next.route),JSON.stringify(next.resources),next.intervalDays,due,baseline)
-    sql('INSERT INTO plan_history VALUES(?,?,?)').run(obj.id,revision,JSON.stringify({plan:next,confirmed,sourceVersion:obj.version,due}))
+    sql('INSERT INTO plan_history VALUES(?,?,?)').run(obj.id,revision,JSON.stringify({plan:next,confirmed,sourceVersion:obj.version,due,reviewAt}))
     return {status:'saved',revision}
   }
   function propose(inputData,allowed=()=>true) {
@@ -138,5 +138,17 @@ export function plans({sql,transaction,view},catalog,policy) {
     if(first>0 && first<p.route.length-1) p.route.unshift(...p.route.splice(first,1))
     applyProposal({topic:obj.uid,expectedVersion:old.revision,sourceVersion:obj.version,plan:p})
   }
-  return {onProgress,public:{read,propose,decide}}
+  function onDate(obj,recompute) {
+    if(obj.kind!=='learning') return
+    const old=row(obj.id)
+    if(!old || !policy.canStore('learning',obj.origin)) return
+    const source=old.pending?JSON.parse(old.pending):sql(
+      "SELECT json_extract(snapshot,'$.reviewAt') AS reviewAt,source_version AS version FROM plan_history h JOIN study_plans p USING(topic,revision) WHERE topic=?"
+    ).get(obj.id)
+    if(source?.reviewAt==null || source.version!==obj.version) return
+    const plan=recompute()
+    if(!plan.nextReview || Date.parse(plan.nextReview)===source.reviewAt && plan.intervalDays===old.interval_days) return
+    onProgress({topic:obj.origin},plan)
+  }
+  return {onProgress,onDate,public:{read,propose,decide}}
 }

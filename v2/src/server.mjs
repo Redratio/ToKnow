@@ -62,7 +62,16 @@ if (shared) {
     annotations:{idempotentHint:true,destructiveHint:false}
   },reply(args=>{
     if ([args.topic,args.attempt,args.nextExercise].some(s=>wantsPrivacy(s)||likelySensitive(s))) return {status:'skipped'}
-    return store().save(operation(args))
+    const result=store().save(operation(args))
+    if(result.status==='verify_course' && args.assessment) {
+      const parts=[args.assessment,...args.steps??[]]
+      const check=parts.some(a=>a.support && !args.attempt.includes(a.support))?
+        'support 必须逐字连续出现在 attempt 中。保留原作答，不补写证据。':
+        !args.steps?'核对课程节点原名。单知识点只在顶层填 assistance，省略 combines 和 blockedBy。recall 必须有 exercise，transfer 另需 change。':
+        '核对课程节点和各步独立依据，combines 只能用于迁移并引用前步。'
+      return {...result,check}
+    }
+    return result
   }))
 } else server.registerTool('save_learning',{
   description:'只保存允许记录的模拟进度快照。不记录或敏感时不要调用。先按主题读取版本。纠正用 correction。重试保持 requestId 和参数不变，冲突时重新读取，禁止强制覆盖。下一题不含答案。',
