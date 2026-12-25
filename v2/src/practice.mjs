@@ -1,5 +1,23 @@
 import {operation} from './modules/approval.mjs'
 
+const localTime=new Intl.DateTimeFormat('zh-CN',{month:'long',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+export function reviewSummary(current,plan) {
+  const focus=plan.nodes?.find(n=>n.name===plan.reviewNode)
+  if(!focus) return '还没有可安排复习的作答依据。'
+  const lines=[(focus.due?'现在可以复习':'下次建议复习 · '+localTime.format(new Date(focus.reviewAt)))+' · '+focus.name]
+  const review=focus.review
+  if(review.instruction) {
+    lines.push(review.recovering?'上次复习需要回补，先用较短间隔再核对。':
+      review.streak?'已连续独立完成 '+review.streak+' 次到期回忆，这次间隔 '+review.days+' 天。':
+      '已经独立换条件应用，隔天再试一次。')
+    lines.push(review.instruction)
+  } else lines.push(plan.queue?.find(x=>x.node===focus.name)?.reason??'先核对上一次的推理。')
+  const pending=current.schedule?.pending
+  if(pending) lines.push(pending.stale?'旧调整已过期，以上是按作答推算的建议。':
+    '计划调整还在等你确认，以上是按作答推算的建议。')
+  return lines.join('\n')
+}
+
 // The saved route can be a small trial. Never convert it into an exam coverage percentage.
 export function studySummary(current,plan) {
   const lines=[current.topic]
@@ -35,16 +53,19 @@ export function studySummary(current,plan) {
 export async function practiceShortcut(store,text,topic,confirm,active,prepared) {
   const input=text.trim()
   const save=/^保存草稿[：:]\s*([\s\S]+)$/u.exec(input)
+  const review=/^(?:我该复习什么|今天复习什么|下次什么时候复习|为什么现在复习)[?？。]?$/u.test(input)
   const overview=/^(?:(?:我)?(?:复习|学)到哪(?:里|儿)?了|我还有哪些盲区|还有哪些没练过)[?？。]?$/u.test(input)
-  if(!save && !overview && !/^(?:只看题目|只看题面|接着上次那题|继续上次那题)[。！!]?$/u.test(input)) return
+  if(!save && !overview && !review && !/^(?:只看题目|只看题面|接着上次那题|继续上次那题)[。！!]?$/u.test(input)) return
   if(save && !topic) return {text:'请先打开要接着做的题目。'}
   const api=store.conversation()
   const current=api.resume(topic?{topic}:{})
   if(!current.version) return {text:'没有可接续的题目。'}
-  if(overview) {
+  if(overview || review) {
     const plan=api.guide({topic:current.topic,exam:/国家电网|国网/.test(current.topic)})
     if(plan.status==='skipped') return {text:'没有可接续的题目。'}
     const ready=store.prep.read(current.topic).status==='ready'
+    if(review) return {topic:current.topic,text:reviewSummary(current,plan)+
+      (ready && plan.reviewNode===plan.next?'\n已备好，说“做备好的题”开始。':'')}
     return {topic:current.topic,text:studySummary(current,plan)+(ready?'\n已准备一道练习，说“做备好的题”就能开始。':'')}
   }
   const refs=current.sources?.filter(s=>s.role==='nextExercise')??[]

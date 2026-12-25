@@ -89,7 +89,26 @@ function rank(s,scope,now,grid) {
   return {...s,host,tier,reason,usable:!reason}
 }
 
-export function guidance(sql,q,allowed,services,now=Date.now()) {
+// Keep one topic's derived judgments per connection, never raw submissions.
+// total_changes sees local writes, data_version sees commits by other clients.
+const summaries=new WeakMap()
+function judgments(sql,q,nodes,now,history,reuse) {
+  const compute=()=>nodes.map(n=>understanding(history(n.name),now))
+  if(!reuse || q.preview || q.draft) return compute()
+  const generation=sql('PRAGMA data_version').get().data_version
+  const writes=sql('SELECT total_changes() AS n').get().n
+  const saved=summaries.get(sql)
+  if(saved?.topic===q.topic && saved.generation===generation && saved.writes===writes && now>=saved.at) {
+    const states=structuredClone(saved.states)
+    for(const s of states) if(s.reviewAt) s.due=now>=Date.parse(s.reviewAt)
+    return states
+  }
+  summaries.delete(sql)
+  const states=compute()
+  if(history.reusable()) summaries.set(sql,{topic:q.topic,generation,writes,at:now,states:structuredClone(states)})
+  return states
+}
+export function guidance(sql,q,allowed,services,now=Date.now(),history=historyReader(sql,q.topic,now,allowed,q.preview),reuse=false) {
   const current=latestCourse(sql,q.topic)
   if(current && !allowed(current.version)) return {status:'skipped'}
   const c=q.draft??(current && JSON.parse(current.data))
@@ -108,8 +127,9 @@ export function guidance(sql,q,allowed,services,now=Date.now()) {
     {queries:missing.map(doc=>publicName+(grid?' site:sgcc.com.cn':'')+(doc==='notice'?' 招聘公告':' 考试大纲 附件')),
       missing,clarify,conflicts,fallback:publicName+' site:edu.cn 公告 原文 来源',requirements:'unverified'}:undefined
   if(!c) return {research,action:'prepare',courseVersion:0}
-  const history=historyReader(sql,q.topic,now,allowed,q.preview)
-  const nodes=ordered(c.nodes).map(n=>({...n,...understanding(history(n.name),now),
+  const sorted=ordered(c.nodes)
+  const states=judgments(sql,q,sorted,now,history,reuse)
+  const nodes=sorted.map((n,i)=>({...n,...states[i],
     ...(q.exam?{scopeEvidence:!research && sources[n.source]?.usable && sources[n.source].document==='syllabus'?'located':'provisional'}:{})}))
   const ready=new Set(),choices=[]
   for(const n of nodes) {
@@ -121,7 +141,12 @@ export function guidance(sql,q,allowed,services,now=Date.now()) {
   if(q.exam && report) for(const r of report.items) if(r.located)
     for(const part of r.parts) nodes.find(n=>n.name===part.node).scopeEvidence='located'
   const queue=priorities(choices,report)
-  const next=choices.find(n=>n.name===queue[0]?.node)
+  // Keep tomorrow's exercise out of today's teaching queue.
+  const upcoming=nodes.filter(n=>n.reviewAt && n.requires.every(k=>ready.has(k)))
+    .sort((a,b)=>a.reviewAt.localeCompare(b.reviewAt))[0]
+  const due=upcoming?.reviewAt
+  const next=choices.find(n=>n.name===queue[0]?.node) ??
+    (services?.prepareAhead && Date.parse(due)<=now+day?upcoming:undefined)
   const dayKey=new Date(now-new Date(now).getTimezoneOffset()*60000).toISOString().slice(0,10)
   const tasks=q.today && services?services.daily.find({category:'task',day:dayKey,limit:20}).items??[]:[]
   const hints=q.today && services?services.profile.forQuestion('安排今天的学习',q.topic)
@@ -132,9 +157,8 @@ export function guidance(sql,q,allowed,services,now=Date.now()) {
   const minutes=q.minutes??(/没空|没时间/.test(time)?0:Math.floor(available))
   const low=q.energy?q.energy==='low':hints.some(x=>x.facet==='精力' && /很累|有点累|疲惫|没什么精神/.test(x.statement))
   const budget=Math.min(minutes,low?8:tasks.length>=3?12:25)
-  const action=!next?'rest':!budget?'rest':next.due && ['demonstrated','retained'].includes(next.state)?'recall':
+  const action=!next?'rest':!budget?'rest':['demonstrated','retained'].includes(next.state)?'recall':
     ({unknown:'diagnose',checkReason:'explain',checkStep:'selfCheck',checkBoundary:'boundary',guided:'fadeHints',rebuild:'workedExample',checkTransfer:'variation'})[next.state]
-  const due=nodes.filter(n=>n.reviewAt).map(n=>n.reviewAt).sort()[0]
   const lesson=teaching(action,budget)
   if(action==='variation' && budget>10 && next.requires.length)
     lesson.combineWith=next.requires.slice(0,3)
@@ -142,7 +166,7 @@ export function guidance(sql,q,allowed,services,now=Date.now()) {
     ...(report?{coverage:report}:{}),queue,
     sources:sources.sort((a,b)=>Number(b.usable)-Number(a.usable) ||
       ['primary','reference','lead','recheck'].indexOf(a.tier)-['primary','reference','lead','recheck'].indexOf(b.tier)),
-    nodes,action,teaching:lesson,next:next?.name,minutes:action==='rest'?0:budget,nextReview:due,
+    nodes,action,teaching:lesson,next:next?.name,minutes:action==='rest'?0:budget,nextReview:due,reviewNode:upcoming?.name,
     ...(q.today && services?{dueTasks:tasks.length,hints}:{}),
-    route:nodes.map(n=>n.name),intervalDays:due?Math.max(1,Math.ceil((Date.parse(due)-now)/day)):1}
+    route:nodes.map(n=>n.name),intervalDays:upcoming?.review.days??1}
 }

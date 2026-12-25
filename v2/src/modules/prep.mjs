@@ -31,10 +31,10 @@ export function preparation({sql,transaction,view},catalog,policy,api) {
     // No answers, raw history, references or schedule leave the workspace.
     const packet={node:lesson.node,action:lesson.action,goal:lesson.goal,
       error:lesson.evidence?.error??lesson.preparation.prior?.kind,help:lesson.evidence?.assistance,
-      combineWith:lesson.combineWith}
+      review:lesson.review?.instruction,combineWith:lesson.combineWith}
     const key=hash(JSON.stringify([packet,lesson.version,lesson.evidence,lesson.missing,
-      lesson.preparation.requirements,lesson.preparation.prior]))
-    return {version:progress.version,key,packet,next:progress.nextExercise}
+      lesson.preparation.requirements,lesson.preparation.prior,lesson.reviewAt]))
+    return {version:progress.version,key,packet,next:progress.nextExercise,release:Date.parse(lesson.reviewAt)||0}
   }
   function valid(row) {
     if(!row || row.epoch!==policy.guard.epoch() || row.expires<=Date.now()) return
@@ -48,7 +48,8 @@ export function preparation({sql,transaction,view},catalog,policy,api) {
       const c=context(topic)
       if(!c) return {status:'skip'}
       const old=get(topic)
-      if(old?.signature===c.key && old.epoch===policy.guard.epoch()) return {status:old.state}
+      if(old?.signature===c.key && old.epoch===policy.guard.epoch())
+        return {status:old.state==='ready' && c.release>now?'waiting':old.state}
       if(sql("SELECT 1 FROM lesson_jobs WHERE state IN ('queued','running') LIMIT 1").get()) return {status:'busy'}
       const token=randomUUID()
       sql("INSERT OR REPLACE INTO lesson_jobs VALUES(?,?,?,?,?,?,'queued',NULL)")
@@ -99,7 +100,7 @@ export function preparation({sql,transaction,view},catalog,policy,api) {
         }
       }
       sql('UPDATE lesson_jobs SET state=?,result=?,expires=? WHERE token=?')
-        .run(state,body,Date.now()+(body?24*hour:5*minute),token)
+        .run(state,body,body?Math.max(Date.now(),c.release)+24*hour:Date.now()+5*minute,token)
       return state
     })
   }
@@ -110,6 +111,7 @@ export function preparation({sql,transaction,view},catalog,policy,api) {
       const c=valid(row)
       if(!c) return {status:'empty'}
       if(row.state!=='ready') return {status:row.state}
+      if(c.release>Date.now()) return {status:'waiting',reviewAt:new Date(c.release).toISOString()}
       const material=JSON.parse(row.result)
       if(expected && (expected.version!==row.version || expected.question!==material.question)) return {status:'empty'}
       const key=digest(material.question)

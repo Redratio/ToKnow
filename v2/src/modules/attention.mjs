@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto'
 import {z} from 'zod'
 import {likelySensitive,recordingIntent} from '../core/privacy.mjs'
+import {guidance} from './course.mjs'
 
 const minute=60000
 const day=1440*minute
@@ -86,7 +87,11 @@ export function attention({sql,transaction,view},policy,progress) {
           suggestion={kind:'task',title:item.title,due:item.due,reason:'今天到期且尚未标记完成，可核对进展'}
         } else {
           if(!safe(item.origin) || !progress.accessible(item.origin,'external',undefined,item.version)) continue
-          suggestion={kind:'review',topic:item.origin,reason:'到了原定复习时间，可以做一道短练习'}
+          const plan=guidance(sql,{topic:item.origin},progress.historyAccess(item.origin,'external'),undefined,now)
+          if(plan.status==='skipped' || (plan.nodes && !plan.queue[0]?.due)) continue
+          const target=plan.queue?.[0]
+          suggestion={kind:'review',topic:item.origin,reason:target?
+            target.node+' · '+target.reason:'到了原定复习时间，可以做一道短练习'}
         }
         sql('INSERT OR REPLACE INTO attention VALUES(?,?,?)').run(item.id,item.version,now)
         sql('UPDATE attention_settings SET last_offer=? WHERE id=1').run(now)

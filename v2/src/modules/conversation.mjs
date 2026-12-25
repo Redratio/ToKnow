@@ -1,5 +1,6 @@
 import {z} from 'zod'
 import {guideInput,guidance,acceptable} from './course.mjs'
+import {historyReader} from './steps.mjs'
 import {prepareLesson,material} from './lesson.mjs'
 import {query} from './contracts.mjs'
 import {planCurrent} from './plans.mjs'
@@ -43,14 +44,16 @@ export function conversation({sql,view,transaction},catalog,policy,progress,plan
       if(policy.guard.paused() || !allowed(q.topic) ||
         (topicUid!==undefined && (!state(q) || catalog.find('learning',q.topic)?.uid!==topicUid))) return blocked
       if(q.lesson?.mode==='prepared') return services.prep.read(q.topic)
-      const permitted=v=>allowed(q.topic,v)
+      const permitted=progress.historyAccess(q.topic,'external')
       if(q.preview) {
         if(q.draft || q.lesson?.mode!=='practice' ||
           sql('SELECT max(version) v FROM revisions WHERE topic=?').get(q.topic).v!==q.preview.expectedVersion)
           return {status:'refresh'}
         if(!acceptable(sql,{...q.preview,topic:q.topic},permitted)) return {status:'verify_course'}
       }
-      const plan=guidance(sql,q,permitted,topicUid===undefined?services:undefined)
+      const now=Date.now()
+      const history=historyReader(sql,q.topic,now,permitted,q.preview)
+      const plan=guidance(sql,q,permitted,topicUid===undefined?services:undefined,now,history,!services.prepareAhead)
       if(!q.lesson || plan.status || !plan.nodes) return plan
       const current=!q.preview && q.lesson.mode!=='explain' && resume({topic:q.topic})
       const due=plan.nodes.find(n=>n.name===plan.next && n.due)
@@ -58,7 +61,7 @@ export function conversation({sql,view,transaction},catalog,policy,progress,plan
         return {status:'resume_draft',version:current.version,exercise:current.nextExercise,
           needsCheck:current.needsCheck,due:due?.name,minutes:plan.minutes}
       if(q.lesson.mode==='review' && !due) return {status:'rest',nextReview:plan.nextReview}
-      const lesson=prepareLesson(sql,catalog,policy,q,plan,permitted)
+      const lesson=prepareLesson(sql,catalog,policy,q,plan,permitted,history)
       if(current?.inProgress && lesson.status==='ready') lesson.returnToDraft=current.draftVersion??current.version
       return lesson
     })

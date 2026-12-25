@@ -1,14 +1,17 @@
 // Each slot has its own sparse index. The historical payload remains canonical.
 const slots=['assessment','steps[0]','steps[1]','steps[2]']
-const historySQL=`SELECT r.version,r.payload,r.created_at,
+const historySQL=`SELECT r.version,r.part,r.exercise,r.basis,r.help,r.created_at,
+  r.source_id LIKE 'codex:%' OR EXISTS(SELECT 1 FROM learning_receipts WHERE revision=r.seq) AS needsSource,
   (SELECT t.happened FROM event_times t JOIN objects o ON o.id=t.object_id
     WHERE o.kind='learning' AND o.origin=r.topic AND t.version=r.version AND t.current=1
-    AND t.basis='explicit' AND t.ends IS NULL AND t.happened<=?) AS happened
-  FROM (${slots.map(key=>`SELECT version,payload,created_at,topic FROM revisions
+    AND t.basis='explicit' AND t.ends IS NULL) AS happened
+  FROM (${slots.map(key=>`SELECT seq,source_id,version,created_at,topic,json_extract(payload,'$.${key}') part,
+    json_extract(payload,'$.exercise') exercise,json_extract(payload,'$.basis') basis,
+    json_extract(payload,'$.assistance') help FROM revisions
     WHERE topic=? AND json_type(payload,'$.${key}')='object'
     AND json_extract(payload,'$.${key}.node')=?
     AND json_extract(payload,'$.${key}.blockedBy') IS NULL`).join(' UNION ALL ')}) r
-  ORDER BY r.version DESC LIMIT 12`
+  ORDER BY r.version DESC`
 
 export function assessments(item) {
   return item.assessment?[item.assessment,...item.steps??[]]:[]
@@ -45,28 +48,42 @@ export function validSteps(item,nodes) {
 }
 
 export function historyReader(sql,topic,now,allowed,preview) {
-  const cache=new Map()
+  const cache=new Map(),byVersion=new Map(),replaced=new Map()
+  const permissions=new Map()
+  let reusable=!preview
   function rows(node) {
     if(!cache.has(node)) {
-      const data=sql(historySQL).all(now,...slots.flatMap(()=>[topic,node]))
-      if(preview && assessments(preview).some(a=>a.node===node && !a.blockedBy))
-        data.unshift({preview:true,version:preview.expectedVersion+1,payload:JSON.stringify(preview),happened:now})
-      cache.set(node,data.slice(0,12).filter(r=>r.preview || allowed(r.version)).map(r=>{
-        const item=JSON.parse(r.payload)
-        const part=assessments(item).find(a=>a.node===node)
-        return {...r,part,help:part.assistance??item.assistance,basis:item.basis}
-      }))
+      const data=[]
+      const part=preview && assessments(preview).find(a=>a.node===node && !a.blockedBy)
+      if(part) data.push({preview:true,version:preview.expectedVersion+1,part,happened:now,
+        exercise:preview.exercise,basis:preview.basis,help:part.assistance??preview.assistance})
+      // Stream only this node's indexed assessments. Never discard a still-valid
+      // explanation just because many routine attempts followed it.
+      for(const r of sql(historySQL).iterate(...slots.flatMap(()=>[topic,node]))) {
+        if(r.needsSource || r.happened>now || Date.parse(r.created_at)>now) reusable=false
+        if(r.happened>now) r.happened=null
+        if(!permissions.has(r.version)) permissions.set(r.version,allowed(r.version,r.needsSource))
+        if(!permissions.get(r.version)) continue
+        r.part=JSON.parse(r.part)
+        r.help=r.part.assistance??r.help
+        data.push(r)
+      }
+      cache.set(node,data)
+      byVersion.set(node,new Map(data.map(r=>[r.version,r])))
+      replaced.set(node,new Set(data.filter(r=>r.part.replaces && r.basis!=='inference').map(r=>r.part.replaces)))
     }
     return cache.get(node)
   }
   function supported(r) {
     return r.part.combines?.every(name=>{
-      const history=rows(name)
-      const other=history.find(x=>x.version===r.version)
+      rows(name)
+      const other=byVersion.get(name).get(r.version)
       return other?.basis==='observed' && other.help==='none' && other.part.result==='correct' &&
-        !history.some(x=>x.part.replaces===r.version && x.basis!=='inference') && supported(other)
+        !replaced.get(name).has(r.version) && supported(other)
     })
     ??true
   }
-  return node=>rows(node).map(r=>({...r,combined:supported(r)}))
+  const read=node=>rows(node).map(r=>({...r,combined:supported(r)}))
+  read.reusable=()=>reusable
+  return read
 }

@@ -52,9 +52,10 @@ export function services(db) {
   const time=eventTime(db,registry,policy.guard)
   const agenda=daily(db,registry,policy)
   const persona=profile(db,registry,policy,ledger,messages)
-  const conversations=scope=>conversation(db,registry,policy,progress,schedule.public,time,context,scope,
-    {daily:agenda,profile:persona,get prep(){return prep}})
-  const prep=preparation(db,registry,policy,conversations())
+  const buildConversation=(scope,prepareAhead)=>conversation(db,registry,policy,progress,schedule.public,time,context,scope,
+    {daily:agenda,profile:persona,prepareAhead,get prep(){return prep}})
+  const conversations=scope=>buildConversation(scope,false)
+  const prep=preparation(db,registry,policy,buildConversation(undefined,true))
   return {
     ...progress.public,...messages.public,access:policy.public,
     daily:agenda,

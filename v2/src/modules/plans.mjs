@@ -53,10 +53,10 @@ export function plans({sql,transaction,view},catalog,policy) {
         plan:safe(unpack(r)),due:r.due,pending:pending?{...pending,plan:safe(pending.plan)}:null}
     })
   }
-  function commit(obj,old,next,confirmed) {
+  function commit(obj,old,next,confirmed,reviewAt) {
     const revision=(old?.revision??0)+1
     const baseline=confirmed?JSON.stringify(next):old.baseline
-    const due=Date.now()+next.intervalDays*day
+    const due=reviewAt??Date.now()+next.intervalDays*day
     sql('INSERT OR REPLACE INTO study_plans VALUES(?,?,?,?,?,?,?,?,NULL)').run(obj.id,revision,obj.version,
       JSON.stringify(next.route),JSON.stringify(next.resources),next.intervalDays,due,baseline)
     sql('INSERT INTO plan_history VALUES(?,?,?)').run(obj.id,revision,JSON.stringify({plan:next,confirmed,sourceVersion:obj.version,due}))
@@ -65,20 +65,20 @@ export function plans({sql,transaction,view},catalog,policy) {
   function propose(inputData,allowed=()=>true) {
     return transaction(()=>allowed()?applyProposal(inputData):{status:'skipped'})
   }
-  function applyProposal(inputData) {
+  function applyProposal(inputData,reviewAt) {
     const q=input.parse(inputData)
       const obj=eligible(q.topic,'learning')
       if(!obj || obj.version!==q.sourceVersion || q.plan.resources.some(x=>!usable(obj,x))) return {status:'stale_evidence'}
       if(!policy.canStore('learning',obj.origin)) return {status:'skipped'}
       const old=row(obj.id)
       if((old?.revision??0)!==q.expectedVersion) return {status:'conflict'}
-      if(!old) return commit(obj,null,q.plan,true)
+      if(!old) return commit(obj,null,q.plan,true,reviewAt)
       if(old.pending) return {status:'review_required',revision:old.revision}
       const why=reasons(JSON.parse(old.baseline),q.plan)
-      if(!why.length) return commit(obj,old,q.plan,false)
+      if(!why.length) return commit(obj,old,q.plan,false,reviewAt)
       const versions=q.plan.resources.map(x=>catalog.byId(x).version)
       sql('UPDATE study_plans SET pending=?,revision=revision+1 WHERE topic=?')
-        .run(JSON.stringify({plan:q.plan,reasons:why,version:obj.version,versions}),obj.id)
+        .run(JSON.stringify({plan:q.plan,reasons:why,version:obj.version,versions,reviewAt}),obj.id)
       return {status:'review_required',reasons:why,revision:old.revision+1}
   }
   function decide(topic,revision,accept,allowed=()=>true) {
@@ -95,7 +95,7 @@ export function plans({sql,transaction,view},catalog,policy) {
       const p=JSON.parse(old.pending)
       if(!planCurrent(sql,obj,p.version) || !policy.canStore('learning',obj.origin) ||
           p.plan.resources.some((x,i)=>!usable(obj,x) || eligible(x,'resource')?.version!==p.versions[i])) return {status:'stale_evidence'}
-      return commit(obj,old,p.plan,true)
+      return commit(obj,old,p.plan,true,p.reviewAt)
     })
   }
   // Evidence of needing help shortens the next interval. No automatic mastery
@@ -103,10 +103,11 @@ export function plans({sql,transaction,view},catalog,policy) {
   function onProgress(item,adaptive) {
     const obj=catalog.find('learning',item.topic)
     const old=row(obj.id)
-    // An unconfirmed interval derived from an older answer cannot survive a correction.
-    if(adaptive?.route && old?.pending && item.basis==='correction') {
+    // Refresh only automatic frequency proposals when new evidence arrives.
+    if(adaptive?.route && old?.pending) {
       const p=JSON.parse(old.pending)
-      if(p.reasons.length===1 && p.reasons[0]==='frequency' && JSON.stringify(p.plan.route)===old.route &&
+      if((p.reviewAt!==undefined || item.basis==='correction') &&
+        p.reasons.length===1 && p.reasons[0]==='frequency' && JSON.stringify(p.plan.route)===old.route &&
         JSON.stringify(p.plan.resources)===old.resources) {
         sql('UPDATE study_plans SET pending=NULL WHERE topic=?').run(obj.id)
         old.pending=null
@@ -116,7 +117,8 @@ export function plans({sql,transaction,view},catalog,policy) {
       const prior=old?unpack(old):null
       const resources=prior?.resources.filter(uid=>usable(obj,uid))??[]
       return applyProposal({topic:obj.uid,expectedVersion:old?.revision??0,sourceVersion:obj.version,
-        plan:{route:item.course || !prior?adaptive.route:prior.route,resources,intervalDays:adaptive.intervalDays}})
+        plan:{route:item.course || !prior?adaptive.route:prior.route,resources,intervalDays:adaptive.intervalDays}},
+        adaptive.nextReview?Date.parse(adaptive.nextReview):undefined)
     }
     if(item.assessment || item.course) return
     if(!old || old.pending || item.basis==='inference') return

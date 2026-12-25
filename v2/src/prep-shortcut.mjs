@@ -5,6 +5,7 @@ const commands=new Map([
 export const prepCommand=input=>commands.get(input.trim().replace(/[。！!]$/u,''))
 export function prepMessage(status) {
   return ({
+    waiting:'复习题已备好，间隔还没到。可以问“我该复习什么”。',
     queued:'已排队，检查订阅额度后再备课。',running:'正在备课。',ready:'已备好，可以说“做备好的题”。',
     quota:'额度不足或无法确认，本次跳过备课。',busy:'已有其他备课任务，稍后再试。',
     invalid:'题目没有通过检查，已丢弃。',failed:'这次备课未成功。',empty:'还没有可用的预备题。'

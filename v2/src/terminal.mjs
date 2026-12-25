@@ -45,7 +45,7 @@ if (mode==='codex') {
       return (await rl.question('只允许这次操作吗？输入 y 确认 ')).trim().toLowerCase()==='y'
     }})
   console.log('ToKnow · 日常笔记、待办与学习。'+(archive?'本机保存对话原文。':'不另存对话原文。')+' 输入 /exit 退出。')
-  console.log('“帮我备课”可用订阅提前准备一道题，“做备好的题”直接开始。'+(values.prepare?'本次保存学习进度后用 /exit 退出会尝试备课。':''))
+  console.log('“我该复习什么”看时机和原因。“帮我备课”用订阅准备一道题，“做备好的题”直接开始。'+(values.prepare?'本次保存学习进度后用 /exit 退出会尝试备课。':''))
   if(values.topic) console.log('本次只接续指定的已有主题。找不到该主题时不读取或保存学习进度。')
   if(values.topic) console.log('“我复习到哪了”回顾进度，“只看题目”重做，“接着上次那题”继续。用“保存草稿：…”记下思路。')
   console.log('输入 /教材 导入，或用 /换版 关联改名的新文件。路径不会作为聊天消息发送。')

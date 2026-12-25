@@ -1,6 +1,5 @@
 import {z} from 'zod'
 import {likelySensitive,recordingIntent} from '../core/privacy.mjs'
-import {historyReader} from './steps.mjs'
 import {task} from './understanding.mjs'
 import {preparationPlan} from './coverage.mjs'
 import {prepareRefs,studySources} from './citations.mjs'
@@ -42,7 +41,7 @@ function locations(sql,policy,topic,v) {
   })
 }
 
-export function prepareLesson(sql,catalog,policy,q,plan,allowed) {
+export function prepareLesson(sql,catalog,policy,q,plan,allowed,history) {
   if(q.draft) return {status:'save_course_first'}
   const {mode,candidate}=q.lesson
   const version=sql('SELECT max(version) AS v FROM revisions WHERE topic=?').get(q.topic).v
@@ -52,7 +51,7 @@ export function prepareLesson(sql,catalog,policy,q,plan,allowed) {
   if(q.lesson.focus && (!explain || !focus)) return {status:'verify_focus'}
   if(!focus || (!explain && plan.action==='rest')) return {status:'rest',nextReview:plan.nextReview}
   const action=explain?'teach':plan.action
-  const rows=historyReader(sql,q.topic,Date.now(),allowed,q.preview)(focus.name)
+  const rows=history(focus.name)
   const recent=rows.find(r=>r.version===focus.evidence?.[0])
   if(candidate) {
     const c=candidate,issues=[]
@@ -64,7 +63,7 @@ export function prepareLesson(sql,catalog,policy,q,plan,allowed) {
     if(plan.teaching.format==='oneQuestion' && (c.question.match(/[?？]+/gu)?.length??0)>1)
       issues.push('single_question')
     if(!['selfCheck','explain'].includes(action) && rows.some(r=>{
-      const old=JSON.parse(r.payload).exercise
+      const old=r.exercise
       return old && task(old)===task(c.question)
     })) issues.push('repeat_or_number_swap')
     if(/(?:参考答案|正确答案|标准答案|答案|解析|解答)\s*(?:为|是|[:：])/u.test(c.question))
@@ -85,17 +84,22 @@ export function prepareLesson(sql,catalog,policy,q,plan,allowed) {
   const evidence=recent && {...(recent.version>version?{preview:true}:{version:recent.version}),basis:recent.basis,result:recent.part.result,
     assistance:recent.help,error:recent.part.error,
     ...(action!=='recall' && recent.part.support && safe(recent.part.support)?{support:recent.part.support}:{})}
-  const original=recent && JSON.parse(recent.payload).exercise
+  const original=recent?.exercise
   const previous=rows.find(r=>r.version===focus.priorError?.version)
   const prior=previous && {kind:focus.priorError.error,occurrences:focus.priorError.occurrences,
     ...(previous.preview?{preview:true}:{version:previous.version}),
     ...(action!=='recall' && previous.part.support?{support:previous.part.support}:{})}
   const saved=explain && recent?.part.explanation && !recent.preview &&
     !sql('SELECT 1 FROM study_refs WHERE topic=? AND progress=? LIMIT 1').get(q.topic,recent.version)
-  const avoid=action==='recall'?rows.map(r=>JSON.parse(r.payload).exercise)
-    .filter(s=>s && safe(s)).slice(0,4).map(s=>s.slice(0,200)):undefined
+  const avoid=[]
+  if(action==='recall') for(const row of rows) {
+    if(row.exercise && safe(row.exercise)) avoid.push(row.exercise.slice(0,200))
+    if(avoid.length===4) break
+  }
   return {status:'ready',version,node:focus.name,action,minutes:plan.minutes,
+    ...(action==='recall'?{review:focus.review,reviewAt:focus.reviewAt}:{}),
     preparation:{...preparationPlan(focus,plan.coverage,recent,action),
+      ...(action==='recall'?{check:focus.review.instruction}:{}),
       ...(prior?{prior,contrast:'改变一个前提，让旧推理与正确推理得出不同预测。先听判断，不能把旧错当成当前结论。'}:{}),
       ...(recent?.part.assistedAt && action!=='recall'?{withdraw:recent.part.assistedAt}:{}),
       ...(saved?{explanation:recent.part.explanation}:{})},

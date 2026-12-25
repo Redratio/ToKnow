@@ -1,17 +1,25 @@
 // A reasoning sample can come from ordinary dialogue. Transfer additionally
 // needs a new task and an explicit description of what changed.
 const day=86400000
+// A step is earned only at the scheduled delay. Early drills cannot move the anchor.
+const intervals=[1,2,4,8,16,32,60]
+const recallStyles=[
+  ['reconstruct','不提示方法，换情境让本人重建关键关系并说明理由。'],
+  ['contrast','只改一个适用前提，先判断原方法是否仍成立，再解释。'],
+  ['select','混入一个看似可用的条件，让本人选择方法并排除干扰。'],
+  ['reverse','交换已知量与目标，要求独立求解并用另一种方式自检。']
+]
 export const task=s=>s.normalize('NFKC').toLowerCase().replace(/\d+(?:\.\d+)?/g,'#')
   .replace(/[\s。？！.,，、：:；;!?*_]/gu,'')
 
 export function understanding(rows,now) {
   const excluded=new Set(),events=[]
   for(const r of rows) {
-    const p=JSON.parse(r.payload),a=r.part??p.assessment
+    const p=r.part?r:JSON.parse(r.payload),a=r.part??p.assessment
     if(p.basis==='inference' || a.blockedBy) continue
     if(a.replaces) excluded.add(a.replaces)
     if(excluded.has(r.version)) continue
-    const help=a.assistance??p.assistance
+    const help=a.assistance??p.assistance??r.help
     const independent=p.basis==='observed' && help==='none' && a.result==='correct' && r.combined!==false
     // SQLite and Date.now() can disagree slightly at the instant of insertion.
     events.push({version:r.version,at:Math.min(now,r.happened??Date.parse(r.created_at)),independent,
@@ -25,16 +33,21 @@ export function understanding(rows,now) {
   const priorError=lastMistake && {error:lastMistake.error,version:lastMistake.version,
     occurrences:mistakes.filter(e=>e.error===lastMistake.error).length}
   const proof=[],missing=[]
-  let explanation,transfer,retention
+  let explanation,transfer,retention,streak=0,recovering=false
+  const interval=()=>intervals[Math.min(intervals.length-1,Math.max(0,streak-Number(recovering)))]
   const seen=new Set()
   for(const e of events.toReversed()) {
     const novel=e.task && !seen.has(e.task)
     if(e.task) seen.add(e.task)
     if(e.error==='concept' || e.error==='boundary' || (e.result==='incorrect' && e.error!=='slip')) {
+      recovering ||= !!transfer
+      streak=0
       explanation=transfer=retention=undefined
       continue
     }
     if(e.help==='solution' || e.help==='hint') {
+      recovering ||= !!transfer
+      streak=0
       transfer=retention=undefined
       if(e.help==='solution') explanation=undefined
     }
@@ -42,7 +55,10 @@ export function understanding(rows,now) {
     if(e.probe==='explain' && !explanation) explanation=e
     if(e.probe==='transfer' && e.change && novel && explanation && !transfer)
       transfer=e
-    if(e.probe==='recall' && novel && transfer && e.at-(retention??transfer).at>=day) retention=e
+    if(e.probe==='recall' && novel && transfer && e.at-(retention??transfer).at>=interval()*day) {
+      retention=e
+      streak++
+    }
   }
   for(const [key,e] of Object.entries({explain:explanation,transfer,recall:retention})) {
     if(e) proof.push({probe:key,version:e.version,...(e.combines?{combines:e.combines}:{})})
@@ -57,9 +73,18 @@ export function understanding(rows,now) {
   else if(!transfer) state='checkTransfer'
   else state=retention?'retained':'demonstrated'
   const anchor=state==='retained'?retention:state==='demonstrated'?transfer:last
-  const due=anchor.at+day*(state==='retained'?4:1)
+  const established=state==='retained'||state==='demonstrated'
+  const days=established?interval():1
+  const due=anchor.at+day*days
+  // Use past mistakes as a hypothesis for the next check, never as a new failure.
+  const [strategy,instruction]=recovering && streak===0 && priorError?.error==='boundary'?recallStyles[1]:
+    recovering && streak===0 && priorError?.error==='concept'?
+      ['counterexample','换情境，让本人先作预测，再解释能区分两种理解的现象。']:
+      recallStyles[streak%recallStyles.length]
+  const review={days,anchor:anchor.version,streak,recovering:recovering && streak<2,
+    ...(established?{strategy,instruction}:{})}
   return {state,proof,missing,lastHelp:last.help,...(priorError?{priorError}:{}),evidence:[...new Set([last.version,...proof.map(p=>p.version)])],
-    reviewAt:new Date(due).toISOString(),due:now>=due}
+    review,reviewAt:new Date(due).toISOString(),due:now>=due}
 }
 
 const prompts={

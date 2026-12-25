@@ -48,6 +48,12 @@ export function learning({sql,transaction,view},catalog,canDerive,policy,onProgr
     // Pausing future recording does not revoke a completed earlier turn.
     return !!catalog.find('turn',row.source_id) && policy.canUse('turn',row.source_id,channel,agent)
   }
+  // Only for indexed rows from the same read snapshot. Direct revisions have
+  // no additional per-turn grants. Receipts and Codex turns always get the full check.
+  function historyAccess(topic,channel,agent) {
+    const permitted=policy.canUse('learning',topic,channel,agent)
+    return (version,needsSource)=>permitted && (needsSource===0 || accessible(topic,channel,agent,version))
+  }
   function write(input,channel,agent) {
     if (input?.policy === 'skip') return {status:'skipped'}
     const item = change.parse(input)
@@ -104,7 +110,7 @@ export function learning({sql,transaction,view},catalog,canDerive,policy,onProgr
       publishLearning(catalog,item,version+1)
       storeRefs(sql,item.topic,version+1,refs)
       const adaptive=(item.course || item.assessment) && guidance(sql,{topic:item.topic},
-        v=>accessible(item.topic,channel??'local',agent,v))
+        historyAccess(item.topic,channel??'local',agent))
       if(!item.inProgress) onProgress(item,adaptive)
       return {status:'saved',version:version+1}
     })
@@ -127,5 +133,5 @@ export function learning({sql,transaction,view},catalog,canDerive,policy,onProgr
       save:input=>bound && (!selected || input?.topic!==selected)?{status:'skipped'}:write(input,channel,agent)
     })
   }
-  return {accessible,public:{save:input=>write(input),resume,forAssistant}}
+  return {accessible,historyAccess,public:{save:input=>write(input),resume,forAssistant}}
 }

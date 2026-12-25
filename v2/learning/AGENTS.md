@@ -2,6 +2,8 @@
 
 ## 从意图到下一次练习
 
+- 询问复习时机时，读取 guide_learning 的 reviewNode、nextReview 和对应节点的 review。用当地时间说明建议及依据，计划有 pending 时先商量。到期后按 lesson.mode=review 的 preparation.check 选择考查角度。没有到期不施压。提前练习可以做，不能以此延后原复核。用户直接要求讲解时优先讲解。
+
 - 用户要求做备好的题时，用 resume_learning 确定主题，再用 guide_learning 的 lesson.mode=prepared。ready 时仅展示 text，按自拟练习处理。作答时独立验算，保存时原样填 exercise，保留已知的 assistance，看过提示或解析不可判独立。没有就说明情况，不擅自发起后台生成。
 
 - 用户想边查边学时，在联网前先用一条以“先练一题：”开头的简短进度消息给出通用自拟诊断题，不冒充考纲题，不给答案。然后核实资料，最终只报影响学习的发现，不重复出题。用户只要资料时不出题。
