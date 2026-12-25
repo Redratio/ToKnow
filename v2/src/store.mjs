@@ -21,6 +21,7 @@ import { contextService } from './modules/context.mjs'
 import { conversation } from './modules/conversation.mjs'
 import { daily } from './modules/daily.mjs'
 import { attention } from './modules/attention.mjs'
+import { preparation } from './modules/prep.mjs'
 export { change,query } from './modules/contracts.mjs'
 
 // Version 3 held the canonical data but no object IDs. Stream it without loading images.
@@ -42,7 +43,7 @@ export function services(db) {
   const policy=access(db,registry)
   const messages=archiveModule(db,registry,policy)
   const schedule=plans(db,registry,policy)
-  const progress=learning(db,registry,messages.canDerive,policy,schedule.onProgress)
+  const progress=learning(db,registry,messages.canDerive,policy,schedule.onProgress,topic=>prep.read(topic))
   const dates=timeline(db,registry)
   const ledger=memory(db,registry,policy)
   const claims=ledger.public
@@ -51,11 +52,14 @@ export function services(db) {
   const time=eventTime(db,registry,policy.guard)
   const agenda=daily(db,registry,policy)
   const persona=profile(db,registry,policy,ledger,messages)
+  const conversations=scope=>conversation(db,registry,policy,progress,schedule.public,time,context,scope,
+    {daily:agenda,profile:persona,get prep(){return prep}})
+  const prep=preparation(db,registry,policy,conversations())
   return {
     ...progress.public,...messages.public,access:policy.public,
     daily:agenda,
     attention:attention(db,policy,progress),
-    conversation:scope=>conversation(db,registry,policy,progress,schedule.public,time,context,scope,{daily:agenda,profile:persona}),
+    conversation:conversations,prep,
     objects:registry.public,relations:relations(db,registry,policy),
     resources:resources(db,registry,policy),documents:documents(db,registry),...queries(db),
     library:library(db,registry,policy,progress),

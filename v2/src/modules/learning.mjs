@@ -2,6 +2,7 @@ import { change,query } from './contracts.mjs'
 import {acceptable,guidance} from './course.mjs'
 import { containsSecret,likelySensitive,recordingIntent } from '../core/privacy.mjs'
 import { hash } from './chapters.mjs'
+import { digest } from './prep.mjs'
 import { prepareRefs,storeRefs,studySources } from './citations.mjs'
 
 export const learningText=({topic,attempt,nextExercise,exercise})=>[topic,attempt,nextExercise,exercise].filter(Boolean).join('\n')
@@ -10,7 +11,7 @@ export function publishLearning(catalog,item,version,at) {
   catalog.publish({kind:'learning',origin:topic,alias:topic,version,source:sourceId,
     action:'learning.'+basis,at,text:learningText(item)})
 }
-export function learning({sql,transaction,view},catalog,canDerive,policy,onProgress) {
+export function learning({sql,transaction,view},catalog,canDerive,policy,onProgress,prepared) {
   function resume(input,external=false,agent) {
     const {topic} = query.parse(input)
     const row = topic
@@ -70,7 +71,17 @@ export function learning({sql,transaction,view},catalog,canDerive,policy,onProgr
       if (!version && item.basis === 'correction') return {status:'missing_original'}
       if(!acceptable(sql,item,v=>accessible(item.topic,channel??'local',agent,v))) return {status:'verify_course'}
       const inherit=!version || !channel || accessible(item.topic,channel,agent,version)
-      if(item.inProgress && (!inherit || !version || item.nextExercise!==previous.nextExercise ||
+      if(item.exercise && item.assessment && item.basis!=='correction') {
+        const shown=sql('SELECT help FROM lesson_help WHERE topic=? AND digest=?').get(item.topic,digest(item.exercise))
+        if(shown && [item.assistance,item.assessment.assistance,...(item.steps??[]).map(a=>a.assistance)]
+          .some(h=>h && h!==shown.help && h!=='solution')) return {status:'verify_course'}
+      }
+      if(item.inProgress && inherit && version && item.nextExercise!==previous.nextExercise) {
+        const lesson=prepared?.(item.topic)
+        if(previous.inProgress || lesson?.status!=='ready' || lesson.version!==version ||
+          lesson.text!==item.nextExercise || lesson.assistance!==item.assistance) return {status:'verify_course'}
+      }
+      if(item.inProgress && (!inherit || !version ||
           item.course || item.assessment || item.exercise || item.citations ||
           !['observed','self_report'].includes(item.basis))) return {status:'verify_course'}
       if(item.returnToDraft && (!inherit || !previous.inProgress || item.inProgress || !item.assessment ||

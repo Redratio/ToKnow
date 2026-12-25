@@ -13,7 +13,7 @@ export const material=z.object({uid:z.string().uuid(),version:positive,section:p
   offset:z.number().int().nonnegative().safe().optional(),
   quote:z.string().min(1).max(800).refine(x=>x.isWellFormed() && !!x.trim())}).strict()
 export const lessonInput=z.object({
-  mode:z.enum(['practice','explain','review']),focus:name.optional(),
+  mode:z.enum(['practice','explain','review','prepared']),focus:name.optional(),
   candidate:z.object({version:positive,node:name,action:name,question:text,
     change:text.refine(s=>s.length<=180).optional(),materials:z.array(material).min(1).max(4).optional()
   }).strict().optional()

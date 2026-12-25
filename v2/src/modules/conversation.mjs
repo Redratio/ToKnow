@@ -42,6 +42,7 @@ export function conversation({sql,view,transaction},catalog,policy,progress,plan
     return view(()=>{
       if(policy.guard.paused() || !allowed(q.topic) ||
         (topicUid!==undefined && (!state(q) || catalog.find('learning',q.topic)?.uid!==topicUid))) return blocked
+      if(q.lesson?.mode==='prepared') return services.prep.read(q.topic)
       const permitted=v=>allowed(q.topic,v)
       if(q.preview) {
         if(q.draft || q.lesson?.mode!=='practice' ||

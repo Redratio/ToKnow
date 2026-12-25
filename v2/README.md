@@ -1,5 +1,7 @@
 # ToKnow v2 · 第二阶段
 
+[提前准备下一题](dev-notes/preparation.md) 在已有课程中说“帮我备课”，下次说“做备好的题”。`npm.cmd run chat -- --prepare` 可开启本次退出时自动备课，会使用订阅额度。
+
 [考纲漏项与预备讲解](dev-notes/coverage.md) 在终端问“我还有哪些盲区”，查看已有证据、未练项目和下一步。
 
 [备考体验](dev-notes/exam-journey.md) 终端可问“我复习到哪了”，到期复习与原题草稿可以分别接续。

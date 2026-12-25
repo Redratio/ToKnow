@@ -11,7 +11,7 @@ const groups={
   daily:['daily_entries','reminders','attention','attention_settings'],resources:['resources','books','book_topics','book_sections'],
   evidence:['links','claims','claim_evidence'],
   topics:['topic_entries','chronology','event_times'],
-  plans:['study_plans','plan_history'],
+  plans:['study_plans','plan_history','lesson_jobs','lesson_help','lesson_spend'],
   privacy:['policy_clock','recording_pause','privacy_labels','consents','withdrawals','hidden'],
   operations:['checkpoints','delivery_leases','delivery_issues','access_rules']
 }

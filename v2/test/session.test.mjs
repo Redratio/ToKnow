@@ -10,6 +10,7 @@ import { describeUpdate } from '../src/confirmation.mjs'
 import { openStore } from '../src/store.mjs'
 import { first,corrected } from './fixture.mjs'
 import { operation } from '../src/modules/approval.mjs'
+import { runPrep } from '../src/prep-worker.mjs'
 
 test('local practice restores a draft or shows only the question without spending a turn',async t=>{
   const {session,runs,store}=await simulation(t)
@@ -103,7 +104,7 @@ test('research can show one early exercise while keeping the final answer distin
   assert.equal((await session.ask('查资料同时练习')).text,'范围待核实')
 })
 
-async function simulation(t,{onTurn,confirm,topic,confirmSensitive,infer,onReply,onStage,research,onWarmup}={}) {
+async function simulation(t,{onTurn,confirm,topic,confirmSensitive,infer,onReply,onStage,research,onWarmup,prepare,autoPrepare}={}) {
   const root=mkdtempSync(join(tmpdir(),'toknow-session-'))
   const store=openStore(root,'learning')
   store.save(first)
@@ -138,7 +139,7 @@ async function simulation(t,{onTurn,confirm,topic,confirmSensitive,infer,onReply
       async close(){run.closed=true}
     }
   }
-  const session=await chat({dataDir:root,dir:root,transport,archive:true,confirm,topic,confirmSensitive,infer,onReply,onStage,research,onWarmup})
+  const session=await chat({dataDir:root,dir:root,transport,archive:true,confirm,topic,confirmSensitive,infer,onReply,onStage,research,onWarmup,prepare,autoPrepare})
   t.after(async()=>{
     await session.close()
     store.close()
@@ -515,6 +516,49 @@ test('failed connection rejects promptly, ignores late messages and never replay
   assert.equal(store.search({kind:'turn',text:'旧回复'}).items.length,0)
   await session.close()
   await assert.rejects(session.ask('已关闭'),/关闭/)
+})
+
+test('opt-in exit only prepares the last approved successful update once',async t=>{
+  const {requestId,sourceId,policy,...args}=corrected
+  const calls=[]
+  const {session}=await simulation(t,{autoPrepare:true,confirm:()=>true,
+    prepare:async(db,root,workspace,topic)=>{calls.push(topic);return 'queued'},
+    onTurn:async({form,send,answer,turnId,store})=>{
+      assert.equal((await form()).action,'accept')
+      const result=store.forAssistant('external').save(operation(args))
+      send('item/completed',{turnId,item:{id:'call1',type:'mcpToolCall',tool:'save_learning',
+        status:'completed',server:'toknow',arguments:args,
+        result:{content:[{type:'text',text:JSON.stringify(result)}]}}})
+      answer('已经更新')
+    }})
+  assert.equal(await session.finishStudy(),undefined)
+  await session.ask('我看了解析才完成')
+  assert.equal(calls.length,0)
+  assert.match(await session.finishStudy(),/已排队/)
+  assert.equal(await session.finishStudy(),undefined)
+  assert.deepEqual(calls,[args.topic])
+})
+
+test('prepared exercise follows the answer into chat without revealing the solution',async t=>{
+  const topic='国家电网二批电工类考试',name='合成知识点'
+  const {session,store,runs}=await simulation(t,{topic,prepare:async(db,root,workspace,name)=>{
+    const job=db.prep.enqueue(name)
+    return runPrep(db.prep,job.token,async()=>({available:new Set(['gpt-6.1-sol']),
+      rate:{limitId:'codex',primary:{usedPercent:5},secondary:{usedPercent:10}}}),
+      async()=>({question:'预备题面？',hint:'合成提示',secondHint:'深入思考',solution:'隐藏解析',change:'改变条件'}))
+  }})
+  store.save(operation({topic,expectedVersion:0,basis:'observed',assistance:'hint',
+    course:{scope:'合成',nodes:[{name}],sources:[]},attempt:'合成依据',exercise:'原题',
+    assessment:{node:name,result:'correct',support:'合成依据'},nextExercise:'常规题'}))
+  assert.match((await session.ask('帮我备课')).text,/已备好/)
+  await session.ask('做备好的题')
+  await session.ask('备课提示')
+  assert.equal(runs.length,0)
+  await session.ask('我的思路是先验证条件')
+  const injected=JSON.stringify(runs[0].injections)
+  assert.match(injected,/预备题面.*hint/)
+  assert.doesNotMatch(injected,/隐藏解析|深入思考/)
+  assert.equal(await session.finishStudy(),undefined)
 })
 
 test('only confirmed and successfully written progress binds to the actual archived turn',async t=>{

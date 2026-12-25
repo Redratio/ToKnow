@@ -32,7 +32,7 @@ export function studySummary(current,plan) {
 }
 
 // Only explicit, verbatim requests belong here. Leave interpretation to the conversation.
-export async function practiceShortcut(store,text,topic,confirm,active) {
+export async function practiceShortcut(store,text,topic,confirm,active,prepared) {
   const input=text.trim()
   const save=/^保存草稿[：:]\s*([\s\S]+)$/u.exec(input)
   const overview=/^(?:(?:我)?(?:复习|学)到哪(?:里|儿)?了|我还有哪些盲区|还有哪些没练过)[?？。]?$/u.test(input)
@@ -44,7 +44,8 @@ export async function practiceShortcut(store,text,topic,confirm,active) {
   if(overview) {
     const plan=api.guide({topic:current.topic,exam:/国家电网|国网/.test(current.topic)})
     if(plan.status==='skipped') return {text:'没有可接续的题目。'}
-    return {topic:current.topic,text:studySummary(current,plan)}
+    const ready=store.prep.read(current.topic).status==='ready'
+    return {topic:current.topic,text:studySummary(current,plan)+(ready?'\n已准备一道练习，说“做备好的题”就能开始。':'')}
   }
   const refs=current.sources?.filter(s=>s.role==='nextExercise')??[]
   const changed=refs.some(s=>s.needsCheck || s.review?.decision==='superseded' || s.replacement)
@@ -53,8 +54,10 @@ export async function practiceShortcut(store,text,topic,confirm,active) {
   else if(save) {
     const attempt=save[1].trim()
     if(!attempt || attempt.length>2000) return {text:'草稿需在 1 到 2000 个字符之间，未保存。'}
+    const item=prepared && store.prep.read(current.topic,'question',prepared)
+    if(prepared && (prepared.topic!==current.topic || item.status!=='ready')) return {text:'预备题已失效，未保存草稿。'}
     const q={topic:current.topic,expectedVersion:current.version,inProgress:true,attempt,
-      assistance:current.inProgress?current.assistance:'unknown',basis:'observed',nextExercise:current.nextExercise}
+      assistance:item?.assistance??(current.inProgress?current.assistance:'unknown'),basis:'observed',nextExercise:item?.text??current.nextExercise}
     const epoch=store.access.epoch()
     if(!confirm || await confirm(q)!==true) return {text:'未保存草稿。'}
     if(!active() || epoch!==store.access.epoch()) return {text:'权限或会话已改变，未保存草稿。'}

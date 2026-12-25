@@ -2,6 +2,8 @@
 
 ## 从意图到下一次练习
 
+- 用户要求做备好的题时，用 resume_learning 确定主题，再用 guide_learning 的 lesson.mode=prepared。ready 时仅展示 text，按自拟练习处理。作答时独立验算，保存时原样填 exercise，保留已知的 assistance，看过提示或解析不可判独立。没有就说明情况，不擅自发起后台生成。
+
 - 用户想边查边学时，在联网前先用一条以“先练一题：”开头的简短进度消息给出通用自拟诊断题，不冒充考纲题，不给答案。然后核实资料，最终只报影响学习的发现，不重复出题。用户只要资料时不出题。
 - 核实考纲后，按实际读到的条目填 course.requirements，每项 name、source（考纲来源下标）、locator（页码或节）、nodes（对应的课程节点名）。暂未纳入课程的条目保留空数组，不得把没读到的范围补齐。guide_learning 的 coverage.unmapped 是路线漏项，untested 是尚无证据，provisional 仅作线索。先修未满足先补先修，新增大块课程前商量。不要让本人维护映射。
 - 主动使用 lesson 的 preparation 准备讲解和一道练习。prior 仅表示历史错误，不代表现在仍会错。沿用本人已经做对的推理，设计能区分两个解释的反例。记录帮助时用对应 assessment 或 steps 的 assistedAt 写具体帮在哪一步。未知草稿不推断用过提示，明确全程独立且没有相反记录才能标 none。
