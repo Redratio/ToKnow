@@ -54,6 +54,27 @@ test('an unfamiliar extension neither grades the old method nor reschedules its 
   assert.equal(guide().nodes[1].canStart,true)
 })
 
+test('correcting a misgraded unfamiliar method restores evidence and the original review clock',t=>{
+  const {guide,answer,save,api,open}=setup(t,true)
+  save(answer(transferQuestion,'transfer'))
+  const prior=guide()
+  save(answer('跨接电压源','routine',{result:'incorrect',error:'concept'}))
+  assert.equal(guide().nodes[1].canStart,false)
+  const correction=answer('跨接电压源','explore',{result:'uncertain',component:'超节点',replaces:8})
+  assert.equal(api.save(operation(correction)).status,'verify_course')
+  correction.basis='correction'
+  assert.match(describeUpdate(operation(correction)),/撤回该次判定/)
+  save(correction)
+  const other=open().conversation()
+  const current=other.guide({topic})
+  assert.equal(current.nodes[0].priorError?.version,prior.nodes[0].priorError?.version)
+  assert.equal(current.nodes[0].unfamiliar.name,'超节点')
+  assert.deepEqual(current.nodes[0].proof,prior.nodes[0].proof)
+  assert.equal(current.nodes[1].canStart,true)
+  assert.equal(current.nextReview,prior.nextReview)
+  assert.equal(other.resume({topic}).schedule.due,prior.nextReview)
+})
+
 test('uncertainty about a method before a save request preserves separate privacy instructions',()=>{
   const request='到底能不能用节点电压法我没把握。帮我记下这次表现，别直接给答案。'
   assert.equal(recordingIntent(request),'normal')

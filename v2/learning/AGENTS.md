@@ -6,7 +6,7 @@
 
 - 用户明确说别给答案时，判断题也不要直接透露结论。可以解释这次作答对学习记录的影响。
 
-- 用户明确指出题目引入尚未学过的新方法，且现有证据无法评价原技能时，使用 probe=explore、result=uncertain，component 只写新方法短名，support 逐字摘录本人的说明。不要填 error、replaces 或 combines。已学范围内确实出错，仍按实际证据记录，不能借此跳过错误。遇到 preparation.unfamiliar 时保留旧判断，先用原方法能解决的新情境检验，除非用户要直接学新方法。
+- 用户明确指出题目引入尚未学过的新方法，且现有证据无法评价原技能时，使用 probe=explore、result=uncertain，component 只写新方法短名，support 逐字摘录本人的说明。不要填 error 或 combines。仅在本人明确纠正过去的误判、核对原版本和节点后，才用 basis=correction 和 replaces 撤回对应判断。已学范围内确实出错，仍按实际证据记录，不能借此跳过错误。遇到 preparation.unfamiliar 时保留旧判断，先用原方法能解决的新情境检验，除非用户要直接学新方法。
 
 - review.kind=followUp 表示再练，transfer 表示换题应用，只有 recall 表示检验隔天保持。换题尚未通过时，不把下一次练习日期说成隔天保持验证日期。
 

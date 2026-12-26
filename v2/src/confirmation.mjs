@@ -66,7 +66,7 @@ export function describeUpdate(q) {
       (a.replaces?'，更正记录 '+a.replaces:''))
     if(a.component) lines.push((a.probe==='explore'?'新方法  ':'只检验局部步骤  ')+quote(a.component))
     if(a.probe) lines.push('核查  '+({routine:'常规作答',explain:'原理解释',transfer:'迁移应用',recall:'延迟回忆',
-      explore:'未学过的新方法，本次不改变已有判断'})[a.probe])
+      explore:a.replaces?'未学过的新方法，撤回该次判定，按其余证据重新判断':'未学过的新方法，本次不改变已有判断'})[a.probe])
     if(a.support) lines.push('作答依据  '+quote(a.support))
     if(a.change) lines.push('变化条件  '+quote(a.change))
     if(a.error) lines.push('待核查错因  '+({slip:'步骤失误',concept:'概念理解',boundary:'适用条件'})[a.error])
