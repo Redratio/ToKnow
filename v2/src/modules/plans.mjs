@@ -13,7 +13,9 @@ const day=86400000
 export function planCurrent(sql,obj,version) {
   if(version===obj.version) return true
   return version<obj.version && !sql(`SELECT 1 FROM revisions WHERE topic=? AND version>? AND version<=?
-    AND json_type(payload,'$.inProgress') IS NOT 'true' LIMIT 1`).get(obj.origin,version,obj.version)
+    AND json_type(payload,'$.inProgress') IS NOT 'true'
+    AND (json_type(payload,'$.continueWith') IS NULL OR json_type(payload,'$.assessment') IS NOT NULL
+         OR json_type(payload,'$.course') IS NOT NULL) LIMIT 1`).get(obj.origin,version,obj.version)
 }
 function reasons(base,next) {
   const out=[]
@@ -145,7 +147,7 @@ export function plans({sql,transaction,view},catalog,policy) {
     const source=old.pending?JSON.parse(old.pending):sql(
       "SELECT json_extract(snapshot,'$.reviewAt') AS reviewAt,source_version AS version FROM plan_history h JOIN study_plans p USING(topic,revision) WHERE topic=?"
     ).get(obj.id)
-    if(source?.reviewAt==null || source.version!==obj.version) return
+    if(source?.reviewAt==null || !planCurrent(sql,obj,source.version)) return
     const plan=recompute()
     if(!plan.nextReview || Date.parse(plan.nextReview)===source.reviewAt && plan.intervalDays===old.interval_days) return
     onProgress({topic:obj.origin},plan)

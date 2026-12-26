@@ -78,6 +78,16 @@ test('a newer database is never silently downgraded',t=>{
     assert.equal(db.prepare('SELECT count(*) n FROM revisions').get().n,1)
   } finally { db.close() }
 })
+test('v21 gets a sparse index for explicit learning choices without inferring one',t=>{
+  const ctx=setup(t)
+  const old=legacy(ctx.root,21)
+  old.close()
+  const store=ctx.store()
+  assert.equal(store.save(first).status,'saved')
+  assert.equal(store.resume({topic:first.topic}).selectedFocus,undefined)
+  const plan=ctx.inspect().prepare("EXPLAIN QUERY PLAN SELECT version,json_extract(payload,'$.continueWith') node FROM revisions WHERE topic=? AND json_type(payload,'$.continueWith') IS NOT NULL ORDER BY version DESC LIMIT 1").all(first.topic)
+  assert.ok(plan.some(r=>r.detail.includes('learning_focus_versions')))
+})
 test('probe database v1 upgrade preserves existing raw text and progress',t=>{
   const ctx=setup(t)
   const turn={policy:'record',sourceId:'turn-1',conversationId:'prior',user:'问题',assistant:'答复'}

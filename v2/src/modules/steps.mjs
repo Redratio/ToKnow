@@ -17,8 +17,18 @@ export function assessments(item) {
   return item.assessment?[item.assessment,...item.steps??[]]:[]
 }
 
+// A formula repeated inside a longer quote is not a second independent error.
+export function overlappingErrors(item) {
+  const failed=assessments(item).filter(a=>a.support && !a.blockedBy &&
+    ['incorrect','partial'].includes(a.result))
+  const parts=failed.map(a=>a.support.normalize('NFKC').replace(/\s+/gu,''))
+  return failed.some((a,i)=>failed.slice(0,i).some((b,j)=>
+    (a.difficulty && a.difficulty===b.difficulty || a.error && a.error===b.error) &&
+    (parts[i].includes(parts[j]) || parts[j].includes(parts[i]))))
+}
+
 export function validSteps(item,nodes) {
-  if(item.steps && (!item.assessment || !item.exercise)) return false
+  if(item.steps && (!item.assessment || !item.exercise || overlappingErrors(item))) return false
   const parts=assessments(item)
   if(item.steps && item.assistance!=='none' &&
     parts.every(a=>a.blockedBy || a.assistance==='none')) return false

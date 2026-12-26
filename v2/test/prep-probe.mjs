@@ -21,8 +21,15 @@ try {
     assessment:{node:'线性电路的节点电压法',component:'欧姆定律求支路电流',result:'correct',probe:'explain',support:'电阻加倍时电流减半'}}:
     {topic,expectedVersion:0,basis:'observed',assistance:'hint',
     course:{scope:'合成试学',nodes:[{name}],sources:[]},attempt:'流入取正，流出取负。',exercise:'节点电流的符号如何规定？',
-    assessment:{node:name,result:'correct',support:'流入取正',assistedAt:'选择正方向'},
+    assessment:{node:name,result:'correct',support:'流入取正',assistedAt:'选择正方向',
+      ...(process.argv.includes('--direction')?{difficulty:'direction'}:{})},
     nextExercise:'求第三条支路的电流。'}
+  if(process.argv.includes('--early')){
+    const target='线性电路的节点电压法'
+    start.course.nodes.push({name:target,requires:[name]})
+    start.continueWith=target
+    delete start.nextExercise
+  }
   assert.equal(db.save(operation(start)).status,'saved')
   assert.equal(await launchPrep(db,dir,workspace,topic,s=>console.log('stage',s)),'queued')
   db.close()

@@ -22,6 +22,7 @@ export function reviewSummary(current,plan) {
 // The saved route can be a small trial. Never convert it into an exam coverage percentage.
 export function studySummary(current,plan) {
   const lines=[current.topic]
+  if(plan.continuation) lines.push('接着学「'+plan.continuation.node+'」。想按原顺序学，可以说“回到原路线”。')
   if(current.inProgress) lines.push('有一道题没做完，想从断点继续可以说“接着上次那题”。')
   const nodes=plan.nodes??[]
   const groups=[
@@ -44,7 +45,8 @@ export function studySummary(current,plan) {
     if(next.component?.independent) lines.push('已独立完成局部步骤 · '+next.component.name)
     const why=next.state==='guided' && next.lastHelp==='hint'?
       '上次用过提示。'+(next.review?.nextCheck??'这次先独立试。'):
-      next.review?.nextCheck??plan.queue?.[0]?.reason
+      next.review?.nextCheck??plan.queue?.find(x=>x.node===next.name)?.reason??
+        (next.waitingFor?.length?'在同一道题里核对「'+next.waitingFor[0]+'」。':undefined)
     lines.push((next.due?'到期复习':'下一步')+' · '+next.name+(why?'。'+why:''))
   }
   if(!nodes.length && !current.inProgress) lines.push('有练习记录，尚无分知识点的判断。')
@@ -87,17 +89,40 @@ export function readinessSummary(plan,name) {
 }
 
 // Only explicit, verbatim requests belong here. Leave interpretation to the conversation.
+function lastAssessment(entry) {
+  if(!entry) return '最近十条进度中没有可查看的作答判断。'
+  const lines=['最近可查看的作答判断 · 第 '+entry.version+' 条']
+  for(const step of [entry.assessment,...entry.steps??[]]) {
+    if(step.blockedBy) {
+      lines.push(step.node+' · 受「'+step.blockedBy+'」影响，本次不另判对错。')
+      continue
+    }
+    const result=step.probe==='explore'?'尚未学过，本次不计对错':
+      ({correct:'正确',partial:'部分正确',incorrect:'错误',uncertain:'待核实'})[step.result]
+    const help=({none:'无提示',hint:'用过提示',solution:'看过解析',unknown:'帮助情况未知'})[step.assistance??entry.assistance]
+    lines.push(step.node+(step.component?'（'+step.component+'）':'')+' · '+result+'，'+help+
+      (step.replaces?'，更正第 '+step.replaces+' 条':''))
+    if(step.support) lines.push('依据 · “'+step.support+'”')
+  }
+  return lines.join('\n')
+}
+
 export async function practiceShortcut(store,text,topic,confirm,active,prepared) {
   const input=text.trim()
   const save=/^保存草稿[：:]\s*([\s\S]+)$/u.exec(input)
+  const audit=/^(?:上次怎么判的|上次怎么判断的|核对上次作答|查看上次判断)[?？。]?$/u.test(input)
   const review=/^(?:我该复习什么|今天复习什么|下次什么时候复习|为什么现在复习)[?？。]?$/u.test(input)
   const gate=/^(?:我)?(?:现在)?(?:能不能|能|可以)(?:开始|接着)?(?:学习|学)([^，。！？?,!]{1,80}?)了?吗[?？。]?$/u.exec(input)
   const overview=/^(?:(?:我)?(?:复习|学)到哪(?:里|儿)?了|我还有哪些盲区|还有哪些没练过)[?？。]?$/u.test(input)
-  if(!save && !overview && !review && !gate && !/^(?:只看题目|只看题面|接着上次那题|继续上次那题)[。！!]?$/u.test(input)) return
+  if(!audit && !save && !overview && !review && !gate && !/^(?:只看题目|只看题面|接着上次那题|继续上次那题)[。！!]?$/u.test(input)) return
   if(save && !topic) return {text:'请先打开要接着做的题目。'}
   const api=store.conversation()
   const current=api.resume(topic?{topic}:{})
   if(!current.version) return gate?undefined:{text:'没有可接续的题目。'}
+  if(audit) {
+    const recent=api.review({topic:current.topic,limit:10}).entries?.find(r=>r.assessment)
+    return {topic:current.topic,text:lastAssessment(recent)}
+  }
   if(overview || review || gate) {
     const plan=api.guide({topic:current.topic,exam:/国家电网|国网/.test(current.topic)})
     if(plan.status==='skipped') return {text:'没有可接续的题目。'}

@@ -141,6 +141,7 @@ export function conversation({sql,view,transaction},catalog,policy,progress,plan
         const evidence=studySources(sql,policy,q.topic,row.version,true,true,q.material,matches)
         if((q.material && !evidence.sources) || (q.needsCheck && !evidence.needsCheck)) continue
         entries.push({version:row.version,historical:row.version!==obj.version,
+          ...(item.continueWith!==undefined?{continueWith:item.continueWith}:{}),
           ...(item.inProgress?{inProgress:true,nextExercise:item.nextExercise}:{}),
           ...(item.returnToDraft && allowed(q.topic,item.returnToDraft)?{returnToDraft:item.returnToDraft}:{}),
           ...(item.assessment?{assessment:item.assessment}:{}),

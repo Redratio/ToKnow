@@ -44,7 +44,8 @@ export async function runPrep(prep,token,inspect=account,generate=structuredTurn
     const scope=packet.probe==='transfer'
       ?'迁移只在已学方法内改变一个因素，如表示、方向或已知与未知。不要引入需要新定理或额外解法的条件。':''
     const target=packet.difficulty?'让题目必须用到 difficulty 中的判断，不在题面点破错因。':''
-    const output=await generate({instruction:instruction+scope+target,packet,schema,model,effort,timeout:135000})
+    const integrate=packet.prerequisite?'在新知识点的一道入门题里自然嵌入 prerequisite 的一个判断，不能单独考先修或要求额外的新方法。':''
+    const output=await generate({instruction:instruction+scope+target+integrate,packet,schema,model,effort,timeout:135000})
     return prep.finish(token,output)
   } catch(error) {
     onStage(['EPERM','ENOENT','EACCES','EBUSY','ENOTEMPTY'].includes(error?.code)?error.code:'unavailable')

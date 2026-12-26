@@ -32,10 +32,11 @@ export function preparation({sql,transaction,view},catalog,policy,api) {
     const skill=lesson.preparation.bridge && lesson.preparation.component?.name
     const packet={node:lesson.node,action:lesson.action,goal:lesson.goal,probe:lesson.targetProbe,
       bridge:lesson.preparation.bridge,
+      prerequisite:lesson.preparation.integrate?.node,
       difficulty:({polarity:'改变正负端，检验极性与电位差',direction:'换参考方向核对实际方向',
         units:'变换量纲相同的单位',reference:'更换参考点，区分绝对量与差值',
         condition:'改变一个适用前提',balance:'检查流入、流出和积累的关系',
-        sign:'核对代数符号',knownUnknown:'交换已知量和待求量'})[lesson.difficulty],
+        sign:'核对代数符号',knownUnknown:'交换已知量和待求量'})[lesson.difficulty??lesson.preparation.integrate?.difficulty],
       component:skill && skill.length<=40 && !progress.attempt.includes(skill) && !progress.exercise?.includes(skill)
         && !/[\p{Cc}@=：:]/u.test(skill)?skill:undefined,
       error:lesson.evidence?.error??lesson.preparation.prior?.kind,help:lesson.evidence?.assistance,

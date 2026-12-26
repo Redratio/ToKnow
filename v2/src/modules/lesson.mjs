@@ -63,7 +63,7 @@ export function prepareLesson(sql,catalog,policy,q,plan,allowed,history) {
   const {mode,candidate}=q.lesson
   const version=sql('SELECT max(version) AS v FROM revisions WHERE topic=?').get(q.topic).v
   const explain=mode==='explain'
-  const focus=explain && q.lesson.focus?plan.nodes.find(n=>n.name===q.lesson.focus):
+  const focus=explain && (q.lesson.focus || plan.continuation)?plan.nodes.find(n=>n.name===(q.lesson.focus??plan.continuation.node)):
     (explain?plan.nodes.find(n=>n.evidence?.[0]===version):undefined)??plan.nodes.find(n=>n.name===plan.next)
   if(q.lesson.focus && (!['practice','explain'].includes(mode) || focus?.name!==q.lesson.focus)) return {status:'verify_focus'}
   if(!focus || (!explain && plan.action==='rest')) return {status:'rest',nextReview:plan.nextReview}
@@ -122,11 +122,13 @@ export function prepareLesson(sql,catalog,policy,q,plan,allowed,history) {
     focus.missing.includes('transfer')?'transfer':undefined):
     ({variation:'transfer',explain:'explain',recall:'recall'})[action]
   return {status:'ready',version,node:focus.name,action,minutes:plan.minutes,
+    ...(plan.continuation?.node===focus.name?{continuation:plan.continuation}:{}),
     ...(focus.difficulty?{difficulty:focus.difficulty}:{}),
     ...(probe?{targetProbe:probe}:{}),
     ...(action==='recall'?{review:focus.review,reviewAt:focus.reviewAt}:{}),
     preparation:{...preparationPlan(focus,plan.coverage,recent,action),
       ...(prerequisite?{integrate:{node:prerequisite.name,missing:prerequisite.missing,
+        ...(prerequisite.difficulty?{difficulty:prerequisite.difficulty}:{}),
         check:prerequisite.review?.nextCheck??'请本人独立说明用到的先修关系。',
         instruction:'直接进入所选主题，把一处先修判断嵌进同一个任务。分步取证，前步卡住时只补这一处。'}}:{}),
       ...(probe==='transfer'?{compare:transferContext(sql,q.topic,focus,rows)}:{}),

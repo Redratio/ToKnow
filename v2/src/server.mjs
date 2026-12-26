@@ -3,6 +3,7 @@ import { ZodError } from 'zod'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { openStore, change, query } from './store.mjs'
 import { snapshot,operation } from './modules/approval.mjs'
+import { overlappingErrors } from './modules/steps.mjs'
 import { wantsPrivacy } from './dialogue.mjs'
 import { likelySensitive } from './core/privacy.mjs'
 import { reviewInput,planInput,dateInput,decisionInput,citationInput,editExerciseInput } from './modules/conversation.mjs'
@@ -58,7 +59,7 @@ server.registerTool('resume_learning',{
 if (shared) {
   server.registerTool('save_learning',{
     description:'保存明确的学习进展。先读版本。course 为确认的课程结构并创建复习计划。assessment 为本题知识点和作答判断，更正用 replaces。综合题追加 steps 最多三步，每步独立摘录 support，受阻用 uncertain 和 blockedBy，迁移可用 combines 指明依赖的前步。exercise 是本题，nextExercise 是下一题。citations 传 read_material 核实的 uid、version、section、逐字 quote 和可选绝对 offset。role 指对应题目或 concept。kind 区分教材原题 original、改编 adapted、参考 reference。verify_material 或 verify_course 表示未保存，先核对。禁止私密、停记内容。',
-    inputSchema:conversation?snapshot:snapshot.omit({exercise:true,citations:true,course:true,assessment:true,steps:true,inProgress:true,returnToDraft:true})
+    inputSchema:conversation?snapshot:snapshot.omit({exercise:true,citations:true,course:true,assessment:true,steps:true,inProgress:true,returnToDraft:true,continueWith:true})
       .extend({nextExercise:change.shape.attempt}),
     annotations:{idempotentHint:true,destructiveHint:false}
   },reply(args=>{
@@ -66,7 +67,9 @@ if (shared) {
     const result=store().save(operation(args))
     if(result.status==='verify_course' && args.assessment) {
       const parts=[args.assessment,...args.steps??[]]
-      const check=parts.some(a=>a.support && !args.attempt.includes(a.support))?
+      const check=overlappingErrors(args)?
+        '同一处错误不能重复归因。只评价最早出错的一步，受影响的后步用 uncertain 和 blockedBy。确有第二处错误才引用独立依据。':
+        parts.some(a=>a.support && !args.attempt.includes(a.support))?
         'support 必须逐字连续出现在 attempt 中。保留原作答，不补写证据。':
         !args.steps?'核对课程节点原名。单知识点只在顶层填 assistance，省略 combines 和 blockedBy。recall 必须有 exercise，transfer 另需 change。':
         '核对课程节点和各步独立依据，combines 只能用于迁移并引用前步。'

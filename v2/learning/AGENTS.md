@@ -2,6 +2,11 @@
 
 ## 从意图到下一次练习
 
+- 联合练习先定位最早偏差。若守恒理由正确，只把电阻支路的参考方向写反，不能把同一式子同时算成参考方向和节点电压法两处概念错误。只给最早出错的一步记错，后一步若无法判断用 uncertain 和 blockedBy。两个独立错误需要各自不重叠的依据。不能靠拆短引文或换错因来绕过检查。
+
+- 明确要提前开始并接着学时，在本次 save_learning 带 continueWith=已有节点原名；回到原路线传 false。只问能不能学、临时看看或只做一题不保存选择。只切换方向时 basis=self_report，assistance=unknown，attempt 简记选择，可以不带 assessment 和 nextExercise。有草稿先接续或商量。不要为此重建课程。省略 continueWith 保持原选择。
+- resume_learning.selectedFocus 是上次选择。新会话“继续学习”优先原草稿，随后用 guide_learning 的 practice 查实际目标，以 continuation、node 和 preparation.integrate 为准。已通过迁移自动回到路线，不重复旧题。主动复习用 review，复习不清除提前学习的选择。
+
 - 本人明确要提前学某项时，先读路线，再用 lesson.mode=practice 或 explain 和 lesson.focus 指定目标，复查候选题时保留 focus。即使 canStart=false，也按 preparation.integrate 在新任务中顺带核对一个先修，按步骤分别保存，不能宣称已经满足先修。默认路线仍先补缺口。遇到 preparation.scope 遵循原目标，别自动重发超出范围的下一题。
 - 有明确依据时，给错误、部分作答或提示后改对的步骤填 assessment.difficulty，随 support 记录。可选 polarity 极性、direction 方向、reference 参考点、units 单位、balance 守恒、sign 符号、condition 适用条件、knownUnknown 已知未知。提示后改对时保留对应类别。不确定则省略。后台仅接收该类别对应的固定短描述。
 

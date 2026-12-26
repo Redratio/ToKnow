@@ -51,6 +51,7 @@ export function describeUpdate(q) {
     '题目  '+quote(q.nextExercise),'停在这里  '+quote(q.attempt),
     q.assistance==='none'?'此前未用提示':help[q.assistance]].join('\n')
   const lines=[title+'保存进度（'+basis[q.basis]+'，'+help[q.assistance]+'）']
+  if(q.continueWith!==undefined) lines.push(q.continueWith?'下次接着学  '+quote(q.continueWith):'下次按原路线学习')
   if(q.returnToDraft) lines.push('复习后回到原草稿 · 版本 '+q.returnToDraft)
   if(q.course) {
     lines.push('学习范围  '+quote(q.course.scope))

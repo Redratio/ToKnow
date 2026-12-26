@@ -1,5 +1,5 @@
 import { change,query } from './contracts.mjs'
-import {acceptable,guidance} from './course.mjs'
+import {acceptable,guidance,selectedFocus} from './course.mjs'
 import { containsSecret,likelySensitive,recordingIntent } from '../core/privacy.mjs'
 import { hash } from './chapters.mjs'
 import { digest } from './prep.mjs'
@@ -19,14 +19,16 @@ export function learning({sql,transaction,view},catalog,canDerive,policy,onProgr
       : sql('SELECT * FROM revisions ORDER BY seq DESC LIMIT 1').get()
     if (!row || !policy.guard.visible(catalog.find('learning',row.topic)?.id)) return {version:0}
     const {basis,attempt,assistance,nextExercise,exercise,inProgress,returnToDraft} = JSON.parse(row.payload)
+    const pick=selectedFocus(sql,row.topic,historyAccess(row.topic,external?'external':'local',agent))
+    const selection=pick?{selectedFocus:pick}:{}
     if(returnToDraft && accessible(row.topic,external?'external':'local',agent,returnToDraft)) {
       const draft=JSON.parse(sql('SELECT payload FROM revisions WHERE topic=? AND version=?').get(row.topic,returnToDraft).payload)
       if(draft.inProgress && draft.nextExercise===nextExercise)
-        return {topic:row.topic,version:row.version,draftVersion:returnToDraft,inProgress:true,nextExercise,
+        return {topic:row.topic,...selection,version:row.version,draftVersion:returnToDraft,inProgress:true,nextExercise,
           basis:draft.basis,attempt:draft.attempt,assistance:draft.assistance,updated:row.created_at,
           ...studySources(sql,policy,row.topic,row.version,external)}
     }
-    return {topic:row.topic, version:row.version, basis, attempt, assistance, nextExercise, updated:row.created_at,
+    return {topic:row.topic,...selection,version:row.version, basis, attempt, assistance, nextExercise, updated:row.created_at,
       ...(inProgress?{inProgress}:{}),...(exercise?{exercise}:{}),...studySources(sql,policy,row.topic,row.version,external)}
   }
 
@@ -57,7 +59,7 @@ export function learning({sql,transaction,view},catalog,canDerive,policy,onProgr
   function write(input,channel,agent) {
     if (input?.policy === 'skip') return {status:'skipped'}
     const item = change.parse(input)
-    if(!item.nextExercise && (!item.assessment || item.inProgress || item.returnToDraft ||
+    if(!item.nextExercise && ((!item.assessment && item.continueWith===undefined) || item.inProgress || item.returnToDraft ||
         item.citations?.some(c=>c.role==='nextExercise'))) return {status:'verify_course'}
     if([item.topic,item.attempt,item.nextExercise].some(containsSecret)) return {status:'skipped'}
     if(item.exercise && (recordingIntent(item.exercise)!=='normal' || likelySensitive(item.exercise))) return {status:'skipped'}
@@ -77,6 +79,7 @@ export function learning({sql,transaction,view},catalog,canDerive,policy,onProgr
       const {version}=previous
       if (version !== item.expectedVersion) return {status:'conflict',version}
       if (!version && item.basis === 'correction') return {status:'missing_original'}
+      if(previous.inProgress && item.continueWith!==undefined && (!item.assessment || item.exercise!==previous.nextExercise)) return {status:'verify_course'}
       if(!acceptable(sql,item,v=>accessible(item.topic,channel??'local',agent,v))) return {status:'verify_course'}
       const inherit=!version || !channel || accessible(item.topic,channel,agent,version)
       if(item.exercise && item.assessment && item.basis!=='correction') {
@@ -113,7 +116,7 @@ export function learning({sql,transaction,view},catalog,canDerive,policy,onProgr
       storeRefs(sql,item.topic,version+1,refs)
       const adaptive=(item.course || item.assessment) && guidance(sql,{topic:item.topic},
         historyAccess(item.topic,channel??'local',agent))
-      if(!item.inProgress) onProgress(item,adaptive)
+      if(!item.inProgress && (item.continueWith===undefined || adaptive)) onProgress(item,adaptive)
       return {status:'saved',version:version+1}
     })
   }

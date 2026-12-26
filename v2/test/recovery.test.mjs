@@ -35,6 +35,85 @@ function setup(t,explained=false) {
   return {db,open,api,guide,brief,ask,answer,save}
 }
 
+test('early study survives reopen, a one-off detour and review without changing the timetable',async t=>{
+  const {api,open,guide,save,answer,db}=setup(t,true)
+  const pick={topic,expectedVersion:6,continueWith:next,basis:'self_report',assistance:'unknown',attempt:'先学节点电压法'}
+  const before=api.resume({topic}).schedule
+  assert.equal(api.save(operation({...pick,basis:'inference'})).status,'verify_course')
+  assert.equal(api.save(operation({...pick,continueWith:'无此节点'})).status,'verify_course')
+  assert.equal(api.guide({topic,lesson:{mode:'practice',focus:next}}).node,next)
+  assert.equal(guide().next,node)
+  assert.match(describeUpdate(operation(pick)),/下次接着学/)
+  save(pick)
+  const other=open(),fresh=other.conversation()
+  assert.deepEqual(fresh.resume({topic}).schedule,before)
+  assert.equal(fresh.resume({topic}).selectedFocus.node,next)
+  const read=(mode,focus)=>fresh.guide({topic,lesson:{mode,focus}})
+  assert.equal(read('practice').preparation.integrate.node,node)
+  assert.equal(read('explain').node,next)
+  assert.equal(read('practice',node).node,node)
+  assert.equal(read('practice').node,next)
+  const summary=(await practiceShortcut(other,'我学到哪了',topic)).text
+  assert.match(summary,/接着学/)
+  assert.doesNotMatch(summary,/节点电压法。已有原理解释/)
+  assert.equal(db.prep.claim(db.prep.enqueue(topic).token).prerequisite,node)
+  t.mock.method(Date,'now',()=>Date.parse(before.due)+100)
+  assert.equal(read('review').node,node)
+  save(answer('独立复练','routine'))
+  assert.equal(read('practice').node,next)
+  assert.equal(fresh.save(operation({...pick,continueWith:false})).status,'conflict')
+  save({...pick,expectedVersion:8,continueWith:false,attempt:'回到原路线'})
+  assert.equal(read('practice').node,node)
+  assert.equal(fresh.resume({topic}).selectedFocus,undefined)
+})
+
+test('an early selection releases the route after full transfer without fabricating prerequisite mastery',t=>{
+  const {guide,save,answer,brief}=setup(t,true)
+  save({...answer('独立完成新方法','explain',{node:next}),continueWith:next})
+  assert.equal(brief().action,'variation')
+  save(answer('新方法不同条件','transfer',{node:next}))
+  assert.equal(guide().nodes[1].state,'demonstrated')
+  assert.equal(guide().nodes[1].canStart,false)
+  assert.equal(guide().continuation,undefined)
+  assert.equal(brief().node,node)
+})
+
+test('a saved early goal yields to drafts and expires on course replacement',t=>{
+  const {api,guide,save,answer,brief}=setup(t,true)
+  save({...answer('一次提前尝试','routine',{node:next}),continueWith:next,nextExercise:'新题'})
+  save({topic,expectedVersion:7,inProgress:true,attempt:'还没写完',basis:'observed',assistance:'none',nextExercise:'新题'})
+  assert.equal(brief().status,'resume_draft')
+  const reset={topic,expectedVersion:8,attempt:'回到原路线',basis:'self_report',assistance:'unknown',continueWith:false}
+  assert.equal(api.save(operation(reset)).status,'verify_course')
+  save(answer('新题','explain',{node:next}))
+  assert.equal(guide().continuation.node,next)
+  assert.equal(brief().action,'variation')
+  assert.equal(brief().preparation.integrate.node,node)
+  save({...answer('另一次','routine'),course:{scope:'另一版',nodes:[{name:node},{name:next,requires:[node]}],sources:[]}})
+  assert.equal(guide().continuation,undefined)
+  assert.equal(api.resume({topic}).selectedFocus,undefined)
+})
+
+test('the same reversed branch cannot be counted as two independent misconceptions',async t=>{
+  const {api,answer,save,guide,brief,open}=setup(t,true)
+  const fragment='(12-UA)/3+UA/6=0'
+  const attempt='稳态电荷不积累。'+fragment+'，用高电位减低电位。'
+  const fault={result:'partial',difficulty:'direction',error:'concept'}
+  const q={...answer('列式','explain',{...fault,support:attempt}),attempt,continueWith:next,
+    steps:[{node:next,...fault,support:fragment}]}
+  assert.equal(api.save(operation(q)).status,'verify_course')
+  const {topic:_,continueWith:__,...preview}=q
+  assert.equal(api.guide({topic,preview,lesson:{mode:'practice'}}).status,'verify_course')
+  save({...q,steps:[{node:next,result:'uncertain',blockedBy:node}]})
+  assert.equal(guide().nodes[1].state,'unknown')
+  assert.equal(brief().preparation.integrate.difficulty,'direction')
+  const receipt=await practiceShortcut(open(),'上次怎么判的？',topic)
+  assert.match(receipt.text,/部分正确，无提示/)
+  assert.match(receipt.text,/不另判对错/)
+  assert.ok(receipt.text.includes(fragment))
+  assert.equal(api.resume({topic}).version,7)
+})
+
 test('start the next topic early, embed one prerequisite and recheck only the missed step',async t=>{
   const {api,guide,answer,save,brief,db,ask}=setup(t,true)
   assert.match(await ask(),/边学/)

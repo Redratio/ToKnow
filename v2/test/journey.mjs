@@ -10,7 +10,7 @@ import {operation} from '../src/modules/approval.mjs'
 import assert from 'node:assert/strict'
 import {openStore} from '../src/store.mjs'
 import {workspace} from '../src/paths.mjs'
-import {checkpoint} from './recovery-fixture.mjs'
+import {checkpoint,next as earlyTarget} from './recovery-fixture.mjs'
 
 if(!process.stdin.isTTY || process.argv[2]!=='--use-subscription') throw Error('Interactive subscription opt-in required')
 const dataDir=mkdtempSync(join(tmpdir(),'tk-journey-'))
@@ -24,7 +24,8 @@ const transfer=process.argv.includes('--transfer')
 const recheck=process.argv.includes('--recheck')
 const extension=recheck || process.argv.includes('--extension')
 const component=extension || process.argv.includes('--component')
-const recovery=transfer || process.argv.includes('--recovery')
+const early=process.argv.includes('--early')
+const recovery=early || transfer || process.argv.includes('--recovery')
 let session
 const start=()=>chat({dir,dataDir,archive:false,autoPrepare:component && !extension,research:process.argv.includes('--research'),
   onStage:s=>console.log(s),
@@ -67,7 +68,10 @@ try {
       }
     } else console.log('/prepare 模拟开启退出备课并重开，在临时库查询结果')
   }
-  if(recovery) checkpoint(api,transfer)
+  if(recovery) checkpoint(api,transfer || early)
+  if(early) assert.equal(api.save(operation({topic,expectedVersion:6,basis:'self_report',assistance:'unknown',
+    attempt:'提前学节点电压法，穿插补电流参考方向。',continueWith:earlyTarget,
+    nextExercise:'节点 B 保持 +12 V。A 经 3 Ω 接 B，经 6 Ω 接地，无其他支路。两条支路均从 A 流出为正。列 A 的节点电流方程并说明理由，无须求解。'})).status,'saved')
   if(process.argv.includes('--gaps')) {
     const node='节点电流守恒',exercise='只有三条支路，2A流入，5A流出，求另一条支路沿流出方向的电流。'
     const course={scope:'2026届本科'+topic+'（合成试学，非官方）',sources:[],

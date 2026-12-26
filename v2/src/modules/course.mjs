@@ -65,10 +65,19 @@ export const guideInput=z.object({topic:line.refine(s=>s.length<=120),draft:cour
 export function latestCourse(sql,topic) {
   return sql("SELECT version,json_extract(payload,'$.course') data FROM revisions WHERE topic=? AND json_type(payload,'$.course')='object' ORDER BY version DESC LIMIT 1").get(topic)
 }
+export function selectedFocus(sql,topic,allowed,current) {
+  const pick=sql("SELECT version,json_extract(payload,'$.continueWith') node FROM revisions WHERE topic=? AND json_type(payload,'$.continueWith') IS NOT NULL ORDER BY version DESC LIMIT 1").get(topic)
+  if(!pick?.node || !allowed(pick.version)) return
+  const course=current??sql("SELECT version FROM revisions WHERE topic=? AND json_type(payload,'$.course')='object' ORDER BY version DESC LIMIT 1").get(topic)
+  if(course && pick.version>=course.version && allowed(course.version)) return {node:pick.node,version:pick.version}
+}
 export function acceptable(sql,item,allowed) {
-  if(!item.assessment) return !item.steps
+  if(!item.assessment && item.continueWith===undefined) return !item.steps
   const current=latestCourse(sql,item.topic)
   const c=item.course??(current && allowed(current.version) && JSON.parse(current.data))
+  if(item.continueWith!==undefined && (!c || item.basis==='inference' || item.inProgress || item.returnToDraft ||
+      (item.continueWith!==false && !c.nodes.some(n=>n.name===item.continueWith)))) return false
+  if(!item.assessment) return !item.steps
   if(!c || !validSteps(item,c.nodes)) return false
   for(const a of assessments(item)) if(a.replaces) {
     const row=sql("SELECT payload FROM revisions WHERE topic=? AND version=?").get(item.topic,a.replaces)
@@ -159,7 +168,12 @@ export function guidance(sql,q,allowed,services,now=Date.now(),history=historyRe
   const upcoming=nodes.filter(n=>n.reviewAt && n.canStart && !n.reviewFirst)
     .sort((a,b)=>a.reviewAt.localeCompare(b.reviewAt))[0]
   const due=upcoming?.reviewAt
-  const requested=q.lesson?.mode==='practice' && q.lesson.focus?nodes.find(n=>n.name===q.lesson.focus):undefined
+  // A selection only applies to the course revision where it was made. Do not
+  // fall back to an older preference when the latest decision is inaccessible.
+  const pick=!q.draft && current && selectedFocus(sql,q.topic,allowed,current)
+  const selected=pick && nodes.find(n=>n.name===pick.node)
+  const continuing=selected && !['demonstrated','retained'].includes(selected.state)?selected:undefined
+  const requested=q.lesson?.mode==='review'?undefined:q.lesson?.focus?nodes.find(n=>n.name===q.lesson.focus):continuing
   const next=requested ?? choices.find(n=>n.name===queue[0]?.node) ??
     (services?.prepareAhead && Date.parse(due)<=now+day?upcoming:undefined)
   const dayKey=new Date(now-new Date(now).getTimezoneOffset()*60000).toISOString().slice(0,10)
@@ -172,12 +186,13 @@ export function guidance(sql,q,allowed,services,now=Date.now(),history=historyRe
   const minutes=q.minutes??(/没空|没时间/.test(time)?0:Math.floor(available))
   const low=q.energy?q.energy==='low':hints.some(x=>x.facet==='精力' && /很累|有点累|疲惫|没什么精神/.test(x.statement))
   const budget=Math.min(minutes,low?8:tasks.length>=3?12:25)
-  const action=!next?'rest':!budget?'rest':requested?.waitingFor?'diagnose':['demonstrated','retained'].includes(next.state)?'recall':
+  const action=!next?'rest':!budget?'rest':['demonstrated','retained'].includes(next.state)?'recall':
     ({unknown:'diagnose',checkReason:'explain',checkStep:'selfCheck',checkBoundary:'boundary',guided:'fadeHints',rebuild:'workedExample',checkTransfer:'variation'})[next.state]
   const lesson=teaching(action,budget)
   if(action==='variation' && budget>10 && next.requires.length)
     lesson.combineWith=next.requires.slice(0,3)
   return {courseVersion:q.draft?null:current.version,scope,research,
+    ...(continuing?{continuation:{node:continuing.name,version:pick.version}}:{}),
     ...(report?{coverage:report}:{}),queue,
     sources:sources.sort((a,b)=>Number(b.usable)-Number(a.usable) ||
       ['primary','reference','lead','recheck'].indexOf(a.tier)-['primary','reference','lead','recheck'].indexOf(b.tier)),

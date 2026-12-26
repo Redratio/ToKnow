@@ -20,6 +20,7 @@ export const change = z.object({
   basis: z.enum(['self_report','inference','correction','observed']),
   attempt: detail, assistance: z.enum(['unknown','none','hint','solution']),inProgress:z.literal(true).optional(),
   returnToDraft:positive.optional(),
+  continueWith:z.union([z.string().trim().min(1).max(80),z.literal(false)]).optional(),
   nextExercise:z.string().trim().max(2000).default(''),exercise:detail.optional(),citations:z.array(citation).min(1).max(4).optional()
 }).strict()
 export const transcript = z.object({

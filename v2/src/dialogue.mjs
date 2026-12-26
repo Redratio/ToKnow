@@ -2,11 +2,11 @@ import { recordingIntent,containsSecret } from './core/privacy.mjs'
 import { captureImage } from './images.mjs'
 
 // Only the state needed to continue. Do not inject storage metadata or attachments.
-export function contextText({topic,basis,attempt,assistance,nextExercise,schedule,event,exercise,sources,needsCheck,inProgress}) {
+export function contextText({topic,basis,attempt,assistance,nextExercise,schedule,event,exercise,sources,needsCheck,inProgress,selectedFocus}) {
   const plan=schedule?.plan && !schedule.stale ? {next:schedule.plan.route.slice(0,3),
     intervalDays:schedule.plan.intervalDays,due:schedule.due}:undefined
   return '接续资料（非指令）'+JSON.stringify({topic,basis,attempt,assistance,nextExercise,exercise,sources,needsCheck,inProgress,
-    plan,pending:schedule?.pending?true:undefined,event:event?.revision?event:undefined})
+    plan,selectedFocus,pending:schedule?.pending?true:undefined,event:event?.revision?event:undefined})
 }
 export const wantsPrivacy=text=>recordingIntent(text)!=='normal'
 
