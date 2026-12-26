@@ -570,6 +570,17 @@ test('prepared exercise follows the answer into chat without revealing the solut
   const injected=JSON.stringify(runs[0].injections)
   assert.match(injected,/预备题面.*hint/)
   assert.doesNotMatch(injected,/隐藏解析|深入思考/)
+  const count=runs[0].injections.length
+  await session.ask('再想一下')
+  assert.equal(runs[0].injections.length,count)
+  assert.equal(store.prep.read(topic,'solution').status,'ready')
+  await session.ask('我现在知道怎么做了')
+  const updated=JSON.stringify(runs[0].injections.at(-1))
+  assert.match(updated,/solution/)
+  assert.doesNotMatch(updated,/隐藏解析/)
+  store.prep.cancel(topic)
+  assert.match((await session.ask('这是我的作答')).text,/已失效/)
+  assert.equal(runs[0].turns.length,3)
   assert.equal(await session.finishStudy(),undefined)
 })
 

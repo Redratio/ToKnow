@@ -25,4 +25,6 @@ Codex 会话可以通过 guide_learning 的 lesson.mode=prepared 取题，不启
 
 `node --test test/prep.test.mjs test/session.test.mjs` 使用合成数据和替代生成器。覆盖分级帮助、重开、草稿、过期、撤权、任务去重、作答上下文与退出触发。
 
-`node test/prep-probe.mjs --use-subscription` 使用隔离工作区和真实订阅，可能消耗额度。本轮观察到 queued → running → quota，额度窗口已用 12% 和 90%。退出码 2 表示额度保护跳过。真实生成、题目难度、提示是否过早揭底和解析正确性仍待验证。
+`node test/prep-probe.mjs --use-subscription` 使用隔离工作区和真实订阅，可能消耗额度。首次观察到 queued → running → quota，额度窗口已用 12% 和 90%。退出码 2 表示额度保护跳过。额度恢复后的结果见[真实订阅试学](preparation-live.md)。
+
+补充更新：已独立完成局部题时，后台可以使用短技能名和衔接要求。它不会收到前台用于对照的历史题面。遇到刚刚声明没学过的方法，暂缓自动备课，优先在前台澄清或换题。

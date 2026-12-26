@@ -2,7 +2,16 @@ const commands=new Map([
   ['帮我备课','launch'],['做备好的题','question'],['备课提示','hint'],
   ['再给一点备课提示','secondHint'],['查看备课解析','solution'],['取消备课','cancel']
 ])
-export const prepCommand=input=>commands.get(input.trim().replace(/[。！!]$/u,''))
+export function prepCommand(input,active) {
+  const text=input.trim().replace(/[。！!]$/u,'')
+  const command=commands.get(text)
+  if(command || !active) return command
+  if(/^(?:只看题面|只看题目|重看题目|再看一下题面)$/u.test(text)) return 'repeat'
+  if(/^(?:提示|给(?:我)?(?:个|一点|点|一个)提示)$/u.test(text)) return 'hint'
+  if(/^(?:再给(?:我)?(?:个|一点|点|一个)提示|再提示一下)$/u.test(text)) return 'secondHint'
+  if(/^(?:看解析|查看解析|看完整解析|给我完整解析)$/u.test(text)) return 'solution'
+}
+export const tryPrepared=input=>/^(?:继续学习|接着练|继续练习|来一道练习|再来一道题)[。！!]?$/u.test(input.trim())
 export function prepMessage(status) {
   return ({
     waiting:'复习题已备好，间隔还没到。可以问“我该复习什么”。',
@@ -17,10 +26,10 @@ export async function prepShortcut(store,command,topic,active,launch) {
   if(command==='launch') return {text:prepMessage(await launch(topic))}
   if(command==='cancel') return {text:store.prep.cancel(topic)?'已取消，不再接收本次结果。':'没有待取消的备课。'}
   if(command!=='question' && active?.topic!==topic) return {text:'请先说“做备好的题”。'}
-  const item=store.prep.read(topic,command,command==='question'?undefined:active)
+  const item=store.prep.read(topic,command==='repeat'?'question':command,command==='question'?undefined:active)
   if(item.status!=='ready') return {text:prepMessage(item.status)}
-  const tip=command==='question'?'\n需要帮助可以说“备课提示”。':command==='hint'?'\n还可以说“再给一点备课提示”。':
-    command==='secondHint'?'\n需要完整解答可以说“查看备课解析”。':''
+  const tip=command==='question'?'\n需要帮助可以说“给点提示”。':command==='hint'?'\n还可以说“再给一点提示”。':
+    command==='secondHint'?'\n需要完整解答可以说“查看解析”。':''
   return {topic,active:{topic,version:item.version,question:active && command!=='question'?active.question:item.text},
     text:topic+' · '+item.node+'\n'+item.text+tip}
 }

@@ -49,7 +49,7 @@ export const assessment=z.object({node:name,result:z.enum(['correct','partial','
     .refine(s=>recordingIntent(s)==='normal' && !likelySensitive(s)).optional(),
   assistance:z.enum(['none','hint','solution','unknown']).optional(),blockedBy:name.optional(),
   combines:z.array(name).min(1).max(3).optional(),
-  probe:z.enum(['routine','explain','transfer','recall']).optional(),
+  probe:z.enum(['routine','explain','transfer','recall','explore']).optional(),
   support:line.optional(),change:line.optional(),error:z.enum(['slip','concept','boundary']).optional(),
   replaces:z.number().int().positive().safe().optional()}).strict()
 const sample=z.string().trim().min(1).max(2000).refine(s=>recordingIntent(s)==='normal' && !likelySensitive(s))

@@ -38,7 +38,7 @@ test('reopen, reveal in stages, keep help even after cancelling, reject independ
   const other=openStore(root,'learning')
   try {
     const q={topic,lesson:{mode:'prepared'}}
-    assert.deepEqual(other.conversation().guide(q),{node:name,version:1,status:'ready',text:output.question,assistance:'none'})
+    assert.deepEqual(other.conversation().guide(q),{node:name,version:1,status:'ready',text:output.question,assistance:'none',targetProbe:'explain'})
     assert.equal(other.conversation({topicUid:crypto.randomUUID()}).guide(q).status,'skipped')
     assert.equal(other.prep.read(topic,'hint').text,output.hint)
     assert.equal(other.prep.read(topic,'secondHint').assistance,'hint')
@@ -134,4 +134,30 @@ test('local practice and hints, approved draft preserves question and help, no m
     await session.ask('/pause')
     assert.doesNotMatch((await session.ask('做备好的题')).text,/新的验证练习/)
   } finally {await session.close()}
+})
+test('ordinary practice opens a ready question, status and rereading keep assistance attached',async t=>{
+  const {root,prep,token}=fixture(t)
+  assert.equal(await runPrep(prep,token,account,async()=>output),'ready')
+  const session=await chat({dataDir:root,transport:()=>assert.fail('unexpected generation')})
+  try {
+    assert.match((await session.ask('继续学习')).text,/新的验证练习/)
+    assert.match((await session.ask('给点提示')).text,/合成提示甲/)
+    await session.ask('我该复习什么')
+    assert.match((await session.ask('只看题面')).text,/新的验证练习/)
+    assert.match((await session.ask('再给一点提示')).text,/合成提示乙/)
+    assert.equal(prep.read(topic).assistance,'hint')
+    assert.match((await session.ask('查看解析')).text,/合成解析/)
+    assert.equal(prep.read(topic).assistance,'solution')
+  } finally {await session.close()}
+})
+test('background input uses the skill label, not the component answer or supporting quotation',async t=>{
+  const {db,prep}=fixture(t)
+  const component='欧姆定律求支路电流'
+  const update=operation({...input,course:undefined,expectedVersion:1,assistance:'none',assessment:{
+    node:name,result:'correct',probe:'explain',component,support:'合成依据'}})
+  assert.equal(db.save(update).status,'saved')
+  const packet=prep.claim(prep.enqueue(topic).token)
+  assert.equal(packet.component,component)
+  assert.equal(packet.probe,'explain')
+  assert.doesNotMatch(JSON.stringify(packet),/合成依据|合成步骤|国家电网|原始题目|常规题/)
 })

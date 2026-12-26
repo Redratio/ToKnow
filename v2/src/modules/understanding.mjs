@@ -26,20 +26,29 @@ export function understanding(rows,now) {
       task:task(p.exercise??''),help,...a})
   }
   events.sort((a,b)=>b.at-a.at || b.version-a.version)
-  const last=events[0]
-  if(!last) return {state:'unknown',missing:['explain','transfer']}
+  // A new method outside what was taught is a coverage gap, not a failed recall.
+  const last=events.find(e=>e.probe!=='explore')
+  const latest=events[0]
+  const gap=latest?.probe==='explore'?{unfamiliar:{name:latest.component,version:latest.version}}:{}
+  if(!last) return {state:'unknown',missing:['explain','transfer'],...gap}
   const mistakes=events.filter(e=>e.error && e.error!=='slip')
   const lastMistake=mistakes[0]
   const priorError=lastMistake && {error:lastMistake.error,version:lastMistake.version,
     occurrences:mistakes.filter(e=>e.error===lastMistake.error).length}
   const proof=[],missing=[]
-  let explanation,transfer,retention,streak=0,recovering=false
+  let explanation,transfer,retention,followUp,recheck,streak=0,recovering=false
   const interval=()=>intervals[Math.min(intervals.length-1,Math.max(0,streak-Number(recovering)))]
   const seen=new Set(),assisted=new Set()
   for(const e of events.toReversed()) {
     const novel=e.task && !seen.has(e.task)
     if(e.task) seen.add(e.task)
     if(e.task && ['hint','solution'].includes(e.help)) assisted.add(e.task)
+    if(e.probe==='explore') continue
+    // Repeated successes on isolated drills must not keep moving a pending
+    // whole-task check into tomorrow. A new difficulty still merits follow-up.
+    if(!followUp || !e.component || !e.independent) followUp=e
+    if(!e.component && !e.independent && e.probe==='transfer' &&
+        (e.result==='partial' || e.result==='incorrect' || ['hint','solution'].includes(e.help))) recheck=e.version
     if(e.error==='concept' || e.error==='boundary' || (e.result==='incorrect' && e.error!=='slip')) {
       recovering ||= !!transfer
       streak=0
@@ -53,9 +62,14 @@ export function understanding(rows,now) {
       if(e.help==='solution') explanation=undefined
     }
     if(!e.independent || !e.support || e.component) continue
-    if(e.probe==='explain' && !explanation && !assisted.has(e.task)) explanation=e
-    if(e.probe==='transfer' && e.change && novel && explanation && !transfer)
+    if(e.probe==='explain' && !explanation && !assisted.has(e.task)) {
+      explanation=e
+      recheck=undefined
+    }
+    if(e.probe==='transfer' && e.change && novel && explanation && !transfer) {
       transfer=e
+      recheck=undefined
+    }
     if(e.probe==='recall' && novel && transfer && e.at-(retention??transfer).at>=interval()*day) {
       retention=e
       streak++
@@ -74,7 +88,7 @@ export function understanding(rows,now) {
   else if(!explanation) state='checkReason'
   else if(!transfer) state='checkTransfer'
   else state=retention?'retained':'demonstrated'
-  const anchor=state==='retained'?retention:state==='demonstrated'?transfer:last
+  const anchor=state==='retained'?retention:state==='demonstrated'?transfer:followUp
   const established=state==='retained'||state==='demonstrated'
   const days=established?interval():1
   const due=anchor.at+day*days
@@ -84,6 +98,8 @@ export function understanding(rows,now) {
       ['counterexample','换情境，让本人先作预测，再解释能区分两种理解的现象。']:
       recallStyles[streak%recallStyles.length]
   const review={days,anchor:anchor.version,streak,recovering:recovering && streak<2,
+    kind:established?'recall':state==='checkTransfer'?'transfer':'followUp',
+    ...(state==='checkTransfer'?{nextCheck:'先换个情境独立应用，通过后再安排隔天复核。'}:{}),
     ...(last.component && last.independent && !established?
       {nextCheck:explanation?'这次只验证了局部步骤。把它放回一道完整变式，独立应用。':
         '这次只验证了局部步骤。回到完整任务，独立解释各步如何衔接。'}:{}),
@@ -94,7 +110,8 @@ export function understanding(rows,now) {
     ...(established?{strategy,instruction}:{})}
   const component=last.component && {name:last.component,version:last.version,result:last.result,
     independent:last.independent && !!last.support}
-  return {state,proof,missing,lastHelp:last.help,...(component?{component}:{}),...(priorError?{priorError}:{}),evidence:[...new Set([last.version,...proof.map(p=>p.version)])],
+  return {state,proof,missing,...gap,lastHelp:last.help,...(component?{component}:{}),...(priorError?{priorError}:{}),evidence:[...new Set([last.version,...proof.map(p=>p.version)])],
+    ...(explanation && !transfer && recheck?{recheck}:{}),
     review,reviewAt:new Date(due).toISOString(),due:now>=due}
 }
 

@@ -4,7 +4,8 @@ const localTime=new Intl.DateTimeFormat('zh-CN',{month:'long',day:'numeric',hour
 export function reviewSummary(current,plan) {
   const focus=plan.nodes?.find(n=>n.name===plan.reviewNode)
   if(!focus) return '还没有可安排复习的作答依据。'
-  const lines=[(focus.due?'现在可以复习':'下次建议复习 · '+localTime.format(new Date(focus.reviewAt)))+' · '+focus.name]
+  const label=focus.review.kind==='recall'?'复习':focus.review.kind==='transfer'?'换题验证':'复练'
+  const lines=[(focus.due?'现在可以'+label:'下次建议'+label+' · '+localTime.format(new Date(focus.reviewAt)))+' · '+focus.name]
   const review=focus.review
   if(review.instruction) {
     lines.push(review.recovering?'上次复习需要回补，先用较短间隔再核对。':
@@ -39,6 +40,7 @@ export function studySummary(current,plan) {
   if(plan.coverage?.untested.length) lines.push('已纳入但尚未验证 · '+plan.coverage.untested.slice(0,2).join('、'))
   if(plan.coverage?.provisional.length) lines.push('有 '+plan.coverage.provisional.length+' 条范围依据待核对。')
   if(next) {
+    if(next.unfamiliar) lines.push('上次遇到还没学过的「'+next.unfamiliar.name+'」，先在已学范围内验证。')
     if(next.component?.independent) lines.push('已独立完成局部步骤 · '+next.component.name)
     const why=next.state==='guided' && next.lastHelp==='hint'?
       '上次用过提示。'+(next.review?.nextCheck??'这次先独立试。'):

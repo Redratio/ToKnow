@@ -35,6 +35,33 @@ function setup(t,explained=false) {
   return {db,open,api,guide,brief,ask,answer,save}
 }
 
+test('an unfamiliar extension neither grades the old method nor reschedules its review',t=>{
+  const {api,guide,answer,save,brief,db}=setup(t,true)
+  const prior=guide()
+  const q={...answer('新问题','explore',{component:'超节点',result:'uncertain'}),assistance:'hint'}
+  for(const change of [{component:undefined},{result:'correct'},{error:'concept'}]){
+    assert.equal(api.save(operation({...q,assessment:{...q.assessment,...change}})).status,'verify_course')
+  }
+  assert.match(describeUpdate(operation(q)),/未学过/)
+  save(q)
+  assert.deepEqual(guide().nodes[0].proof,prior.nodes[0].proof)
+  assert.equal(guide().nextReview,prior.nextReview)
+  assert.equal(guide().action,'variation')
+  assert.equal(brief().preparation.unfamiliar.name,'超节点')
+  assert.equal(db.prep.enqueue(topic).status,'skip')
+  save(answer(transferQuestion,'transfer'))
+  assert.equal(guide().nodes[0].unfamiliar,undefined)
+  assert.equal(guide().nodes[1].canStart,true)
+})
+
+test('uncertainty about a method before a save request preserves separate privacy instructions',()=>{
+  const request='到底能不能用节点电压法我没把握。帮我记下这次表现，别直接给答案。'
+  assert.equal(recordingIntent(request),'normal')
+  assert.equal(recordingIntent(request+'这句话别记录。'),'once')
+  for(const s of ['不。保存','能不能不要记录','能不能用存档法我没把握。请保存','不要保存。'+request,'/pause '+request])
+    assert.equal(recordingIntent(s),'pause')
+})
+
 test('stop without another exercise, reopen at the new node and revisit the prerequisite when due',async t=>{
   const {open,api,guide,brief,ask,answer,save}=setup(t)
   assert.equal(brief().targetProbe,'explain')
@@ -106,7 +133,11 @@ test('omitting the next exercise cannot manufacture a draft or lose a required r
 test('an isolated subskill can neither establish whole-task mastery nor postpone a due review',async t=>{
   const {api,answer,save,brief,guide,db}=setup(t,true)
   const component='局部步骤'
+  const pending=guide().nextReview
   save(answer('局部变式','transfer',{component}))
+  assert.equal(guide().nodes[0].review.anchor,6)
+  assert.equal(guide().nextReview,pending)
+  assert.equal(api.resume({topic}).schedule.due,pending)
   assert.equal(guide().nodes[1].canStart,false)
   assert.equal(brief().preparation.component.independent,true)
   assert.match(brief().preparation.check,/完整变式/)
@@ -121,6 +152,28 @@ test('an isolated subskill can neither establish whole-task mastery nor postpone
   assert.equal(guide().action,'recall')
   assert.equal(guide().nodes[0].review.streak,0)
   assert.equal(Date.parse(guide().nextReview),due)
+})
+test('a routine success after a short drill retains the unresolved transfer target across sessions',t=>{
+  const {save,answer,brief,open,guide,db}=setup(t,true)
+  assert.deepEqual(brief().preparation.compare.baseline,{version:6,exercise:question})
+  assert.equal(brief().preparation.compare.recheck,undefined)
+  save(answer(transferQuestion,'transfer',{result:'partial'}))
+  save({...answer(transferQuestion,'transfer'),assistance:'hint'})
+  assert.equal(brief().preparation.compare.recheck.version,8)
+  const due=guide().nextReview
+  save(answer('局部练习','transfer',{component:'方向'}))
+  assert.equal(guide().nextReview,due)
+  save(answer('更简单的完整练习','routine'))
+  const reopened=open().conversation().guide({topic,lesson:{mode:'practice'}})
+  const {baseline,recheck}=reopened.preparation.compare
+  assert.deepEqual(baseline,{version:6,exercise:question})
+  assert.deepEqual(recheck,{version:8,exercise:transferQuestion})
+  const packet=db.prep.claim(db.prep.enqueue(topic).token)
+  assert.ok(packet?.node)
+  assert.doesNotMatch(JSON.stringify(packet),/合成作答依据|封闭区域|流入/)
+  save(answer('另一种表示下重建方向与净流入','transfer'))
+  assert.equal(guide().nodes[0].recheck,undefined)
+  assert.equal(guide().nodes[1].canStart,true)
 })
 test('partial first attempt, prompted correction, isolated drill and full explanation have separate effects',t=>{
   const {answer,save,guide,brief}=setup(t,true)

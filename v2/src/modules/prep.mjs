@@ -25,11 +25,15 @@ export function preparation({sql,transaction,view},catalog,policy,api) {
         ![undefined,'ordinary'].includes(policy.guard.level(obj.id))) return
     const progress=api.resume({topic})
     if(!progress.version || progress.inProgress || progress.needsCheck || progress.schedule?.pending) return
-    const lesson=api.guide({topic,lesson:{mode:'practice'}})
-    if(lesson.status!=='ready' || lesson.materials?.length ||
+    const lesson=api.guide({topic,minutes:8,lesson:{mode:'practice'}})
+    if(lesson.status!=='ready' || lesson.materials?.length || lesson.preparation?.unfamiliar ||
       progress.sources?.length || lesson.action==='rest') return
     // No answers, raw history, references or schedule leave the workspace.
-    const packet={node:lesson.node,action:lesson.action,goal:lesson.goal,
+    const skill=lesson.preparation.bridge && lesson.preparation.component?.name
+    const packet={node:lesson.node,action:lesson.action,goal:lesson.goal,probe:lesson.targetProbe,
+      bridge:lesson.preparation.bridge,
+      component:skill && skill.length<=40 && !progress.attempt.includes(skill) && !progress.exercise?.includes(skill)
+        && !/[\p{Cc}@=：:]/u.test(skill)?skill:undefined,
       error:lesson.evidence?.error??lesson.preparation.prior?.kind,help:lesson.evidence?.assistance,
       review:lesson.review?.instruction??lesson.preparation.check,combineWith:lesson.combineWith}
     const key=hash(JSON.stringify([packet,lesson.version,lesson.evidence,lesson.missing,
@@ -119,7 +123,8 @@ export function preparation({sql,transaction,view},catalog,policy,api) {
         ON CONFLICT(topic,digest) DO UPDATE SET help=excluded.help WHERE lesson_help.help!='solution'`)
         .run(topic,row.version,key,part==='solution'?'solution':'hint')
       const assistance=sql('SELECT help FROM lesson_help WHERE topic=? AND digest=?').get(topic,key)?.help??'none'
-      return {status:'ready',node:c.packet.node,version:c.version,assistance,text:material[part]}
+      return {status:'ready',node:c.packet.node,version:c.version,assistance,text:material[part],
+        ...(c.packet.probe?{targetProbe:c.packet.probe}:{})}
     })
   }
   return {enqueue,claim,spend,finish,read,cancel:topic=>transaction(()=>sql('DELETE FROM lesson_jobs WHERE topic=?').run(topic).changes)}
