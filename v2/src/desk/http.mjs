@@ -1,0 +1,40 @@
+import {createServer} from 'node:http'
+import {randomBytes} from 'node:crypto'
+import {readFileSync} from 'node:fs'
+
+export async function serve(service){
+  const key=randomBytes(32).toString('base64url')
+  const assets=new Map(Object.entries({'/':'index.html','/app.js':'app.js','/style.css':'style.css',
+    '/icons.js':'../../node_modules/lucide/dist/umd/lucide.min.js',
+    '/md.js':'../../node_modules/markdown-it/dist/browser/markdown-it.umd.min.js'
+  }).map(([route,file])=>[route,readFileSync(new URL(file,import.meta.url))]))
+  let host
+  const server=createServer(async(req,res)=>{
+    res.setHeader('Cache-Control','no-store')
+    res.setHeader('Referrer-Policy','no-referrer')
+    res.setHeader('X-Content-Type-Options','nosniff')
+    res.setHeader('Content-Security-Policy',"default-src 'none'; frame-ancestors 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'")
+    const send=(status,content,type='application/json')=>{res.writeHead(status,{'Content-Type':type+'; charset=utf-8'});res.end(content)}
+    if(req.headers.host!==host) return send(403,'{}')
+    if(req.method==='GET' && assets.has(req.url))
+      return send(200,assets.get(req.url),req.url==='/'?'text/html':req.url.endsWith('.css')?'text/css':'text/javascript')
+    if(req.method!=='POST' || req.headers.origin!=='http://'+host ||
+       req.headers.authorization!=='Bearer '+key || req.headers['content-type']!=='application/json')
+      return send(403,'{}')
+    try {
+      const chunks=[]
+      let bytes=0
+      for await(const chunk of req){
+        bytes+=chunk.length
+        if(bytes>100000) return send(413,'{}')
+        chunks.push(chunk)
+      }
+      const body=JSON.parse(Buffer.concat(chunks).toString())
+      const result=await service.handle(req.url.slice(1),body)
+      send(200,JSON.stringify(result))
+    } catch {send(400,JSON.stringify({error:'操作未完成，请核对输入或刷新。'}))}
+  })
+  await new Promise((resolve,reject)=>server.once('error',reject).listen(0,'127.0.0.1',resolve))
+  host='127.0.0.1:'+server.address().port
+  return {url:'http://'+host+'/#'+key,async close(){server.close();server.closeAllConnections();await service.close()}}
+}

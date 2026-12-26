@@ -214,7 +214,7 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
     } else threadId=await adapter.start(init,dir,{topic:selected??focus,topicUid,
       skipLearning:!selected && !hint.resume})
   }
-  async function ask(text,{sensitive=false}={}) {
+  async function ask(text,{sensitive=false,visibleTopic}={}) {
     if (closed) throw Error('会话已关闭')
     if (busy || !text.trim()) throw Error('等待当前对话完成后再发送非空消息。')
     busy=true
@@ -246,6 +246,7 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
       }
       if(privateMode && /^\/(?:pause|private)$/i.test(text.trim())) return local('已暂停记录。')
       if(privateMode) learned=activePrep=undefined
+      if(!privateMode && !clarify && !selected && visibleTopic) localTopic=visibleTopic
       if(!privateMode && !clarify) {
         const schedule=await agenda.handle(text)
         if(schedule) return local(schedule)
@@ -388,7 +389,12 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
     if(last.epoch!==store.access.epoch() || store.conversation().resume({topic:last.topic}).version!==last.version) return
     return prepMessage(await launch(last.topic))
   }
-  return {ask,finishStudy,async close(){
+  function preparedQuestion(topic){
+    if(closed || privateMode || activePrep?.topic!==topic || !activePrep) return
+    const item=store.prep.read(topic,'question',activePrep)
+    if(item.status==='ready') return item
+  }
+  return {ask,finishStudy,preparedQuestion,releaseQuestion(){activePrep=undefined},async close(){
     if(closed) return
     closed=true
     current?.fail(Error('会话已关闭'))

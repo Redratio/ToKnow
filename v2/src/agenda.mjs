@@ -18,7 +18,7 @@ export function displayDate(value) {
     .replace(/(\d)(Z|[+-]\d\d:\d\d)$/u,'$1 $2').replace(/Z$/u,'UTC')
 }
 const titleOf=item=>item.title.replace(/[\p{Cc}\u2028-\u202e\u2066-\u2069]/gu,' ')
-function line(item,day) {
+export function agendaLine(item,day) {
   const {due,remindAt,reminder}=item
   const events=[]
   function add(when,label) {
@@ -54,7 +54,7 @@ export function agendaShortcuts(store,confirm,active,notify) {
       const {items}=store.localDaily.agenda(day)
       if(!items) return '当前无法读取日程。'
       if(!items.length) return day+' 没有安排在这天的未完成待办或提醒。'
-      const rows=items.map(item=>line(item,day)).sort((a,b)=>a.key.localeCompare(b.key))
+      const rows=items.map(item=>agendaLine(item,day)).sort((a,b)=>a.key.localeCompare(b.key))
       visible={rows,epoch:store.access.epoch(),expires:Date.now()+10*60000}
       return [day+' · 未完成 '+rows.length+' 项',...rows.map((r,i)=>(i+1)+'. '+r.text),
         '可以说“完成第1项”或“第1项改到明天”。'].join('\n')

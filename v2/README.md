@@ -1,5 +1,7 @@
 # ToKnow v2 · 第二阶段
 
+[打开日用工作区](dev-notes/desk.md)　双击 [ToKnow.cmd](ToKnow.cmd) 使用正式库，或 [ToKnow-Demo.cmd](ToKnow-Demo.cmd) 在临时库体验。
+
 [轻量日程](dev-notes/agenda.md) 在终端说“今天有什么安排”，可直接查看、完成、改期和撤销。
 
 [提前学习的跨会话接续](dev-notes/early-continuation.md) 记录如何切换学习顺序、穿插先修和核对上次判断。

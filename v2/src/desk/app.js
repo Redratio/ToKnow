@@ -1,0 +1,217 @@
+const $=id=>document.getElementById(id)
+const node=(tag,text,cls)=>{const el=document.createElement(tag);if(text!=null) el.textContent=text;if(cls)el.className=cls;return el}
+const button=(text,click,cls)=>{const b=node('button',text,cls);b.onclick=click;return b}
+const icon=name=>{const i=node('i');i.dataset.lucide=name;return i}
+const paint=()=>lucide.createIcons()
+const md=window.markdownit({html:false,breaks:true}).disable(['image','link','autolink'])
+const key=location.hash.slice(1)||sessionStorage.getItem('desk')
+if(key)sessionStorage.setItem('desk',key)
+history.replaceState(null,'','/')
+function iso(d=new Date()){return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
+let day=iso(),study,paused,busy=false,stamp=0,demo=false
+async function api(action,data={}){
+  const r=await fetch('/'+action,{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify(data)})
+  if(!r.ok) throw Error('本机连接不可用，请重新打开 ToKnow。')
+  return r.json()
+}
+function notice(s=''){$('notice').textContent=s}
+window.onunhandledrejection=e=>{notice(e.reason?.message??'操作未完成。')}
+const modal=$('modal'),content=$('content'),text=$('text')
+function open(title,...body){
+  $('heading').textContent=title
+  content.replaceChildren(...body)
+  if(!modal.open)modal.showModal()
+}
+$('close').onclick=()=>modal.close()
+modal.addEventListener('close',()=>{if(!busy)text.focus()})
+function confirmAction(title,message,label='确认'){
+  return new Promise(resolve=>{
+    let yes=false
+    open(title,node('pre',message),button(label,()=>{yes=true;modal.close()},'primary'),button('取消',()=>modal.close()))
+    modal.addEventListener('close',()=>resolve(yes),{once:true})
+  })
+}
+function field(label,type,value){
+  const wrap=node('label',label),input=node('input')
+  input.type=type;input.value=value??'';wrap.append(input);return [wrap,input]
+}
+function status(result){
+  return result.error??({conflict:'记录已变化，请重新查看。',skipped:'当前权限不允许这次操作。',duplicate:'已有同样的待办。',invalid_request:'请核对日期或提醒时间。',clarify_reminder:'提醒和截止时间不同，请在对话里说明要改哪一个。',unchanged:'内容没有变化。'})[result.status]??'未保存，请核对内容。'
+}
+function updateButtons(){
+  $('save').hidden=paused||!study?.question||study.needsCheck
+  $('go').hidden=paused||!study||!!study.question&&!study.prepared
+  $('go').firstChild.textContent=study?.prepared?'做备好的题 ':'继续学习 '
+  $('check').hidden=paused||!study?.assessed
+  for(const id of ['send','save','pause','go','check','reuse','find']) $(id).disabled=busy
+  $('find').hidden=paused
+  $('plus').hidden=paused
+}
+async function refresh(agendaOnly=false){
+  const turn=++stamp
+  const r=await api(agendaOnly?'agenda':'home',{day})
+  if(turn!==stamp)return
+  if(agendaOnly && paused===r.paused)return drawAgenda(r)
+  if(agendaOnly)return refresh()
+  if(r.paused || paused!==undefined && paused!==r.paused){
+    $('messages').replaceChildren()
+    $('receipt').replaceChildren()
+    content.replaceChildren()
+    notice()
+  }
+  study=r.study;paused=r.paused;demo=r.demo
+  $('mode').textContent=paused?'已停记':demo?'本机演示':'本机记录'
+  $('pause').querySelector('span').textContent=paused?'恢复记录':'停记'
+  $('pause').setAttribute('aria-label',paused?'恢复记录':'暂停记录')
+  $('topic').textContent=paused?'隐私模式':study?.topic??'ToKnow'
+  $('title').textContent=paused?'已暂停记录':study?.node??(study?.question?'接着上次的练习':'想从哪里开始？')
+  $('question').textContent=paused?'本轮对话仍会发送给模型。恢复记录后再读取本机进度。':
+    study?.needsCheck?'这道题的教材依据有变化，继续前请先核对。':
+    study?.question??(study?'上次没有留下题面，可以从这个知识点继续。':'直接说想做的事，或在右侧记下待办。')
+  $('draftBlock').hidden=!study?.draft
+  $('draft').textContent=study?.draft??''
+  $('help').textContent=demo?'演示仅支持本机操作':paused?'停记中 · 发送给模型':'Enter 发送 · Shift + Enter 换行'
+  updateButtons()
+  drawAgenda(r)
+}
+function drawAgenda(r){
+  const d=new Date(day+'T12:00:00')
+  $('number').textContent=day.slice(-2)
+  $('weekday').textContent=d.toLocaleDateString('zh-CN',{weekday:'long'})
+  $('month').textContent=day.slice(0,7).replace('-',' / ')
+  $('day').value=day
+  $('items').replaceChildren()
+  if(!r.tasks?.length)$('items').append(node('small',paused?'停记期间隐藏日程':'这一天没有未完成的事项。'))
+  for(const t of r.tasks??[]){
+    const row=node('div',null,'row')
+    const done=button('',()=>complete(t))
+    done.setAttribute('aria-label','完成 '+t.title);done.append(icon('circle'))
+    const label=button(t.title,()=>taskDialog(t),'itemText')
+    label.append(node('small',t.description));label.title='调整日期'
+    row.append(done,label);$('items').append(row)
+  }
+  paint()
+}
+function navigate(value){day=value;$('receipt').replaceChildren();refresh(true)}
+for(const [id,offset] of [['prev',-1],['next',1]])$(id).onclick=()=>{
+  const d=new Date(day+'T12:00:00');d.setDate(d.getDate()+offset);navigate(iso(d))
+}
+$('today').onclick=()=>navigate(iso())
+$('calendar').onclick=()=>$('day').showPicker()
+$('day').onchange=e=>{if(e.target.value)navigate(e.target.value)}
+async function complete(t){
+  if(t.remindAt && !await confirmAction('完成待办',t.title+'\n将取消提醒。撤销完成不会重新开启提醒。','完成'))return
+  const r=await api('edit',{uid:t.uid,version:t.version,done:true})
+  await refresh(true)
+  const box=$('receipt')
+  if(r.status!=='saved'){box.textContent=status(r);return}
+  box.replaceChildren('已完成 · '+t.title,button('撤销',async()=>{
+    const undo=await api('edit',{uid:t.uid,version:r.version,done:false})
+    box.textContent=undo.status==='saved'?'已重新打开':status(undo)
+    await refresh(true)
+  }))
+}
+function taskDialog(item){
+  const [name,title]=field('待办','text','')
+  const [date,input]=field('截止日期','date',item?.due?.slice(0,10)??day)
+  const [clock,time]=field('截止时间（可选，不发送提醒）','time','')
+  const error=node('span','','warn')
+  const submit=button(item?'确认改期':'添加',async()=>{
+    if(!input.value||!item&&!title.value.trim()){error.textContent='请填写待办和日期。';return}
+    const r=item?await api('edit',{uid:item.uid,version:item.version,day:input.value}):
+      await api('add',{title:title.value,day:input.value,time:time.value||undefined})
+    if(r.status!=='saved'){error.textContent=status(r);return}
+    modal.close();day=input.value
+    $('receipt').textContent=r.background==='unavailable'?'已保存，提醒后台未启动。':item?'已改期':'已添加'
+    await refresh(true)
+  },'primary')
+  open(item?'调整日期':'添加待办',item?node('strong',item.title):name,date,
+    item?node('small',item.remindAt?'同步改动同一时刻的提醒。分开设置的提醒请在对话里调整。':'保留原来的截止时刻。'):clock,error,submit)
+  ;(item?input:title).focus()
+  title.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)submit.click()}
+}
+$('plus').onclick=()=>taskDialog()
+function put(value){text.value=value;text.dispatchEvent(new Event('input'));text.focus()}
+$('reuse').onclick=()=>{if(text.value.trim()){notice('输入框里还有内容，请先保存或发送。');return}put(study.draft)}
+text.oninput=()=>{text.rows=Math.min(8,Math.max(2,text.value.split('\n').length+Math.floor(text.value.length/55)))}
+$('save').onclick=async()=>{
+  if(!text.value.trim()){notice('先写下你的思路。');text.focus();return}
+  const attempt=text.value
+  const r=await api('draft',{topic:study.topic,version:study.version,question:study.question,attempt})
+  if(r.status==='saved'){if(text.value===attempt)put('');notice('已存到本机，下次可以接着写。');await refresh()}
+  else notice(status(r))
+}
+function message(value,mine=false,local=false){
+  const block=node('article')
+  if(mine || local){block.textContent=value;block.className=mine?'mine':'plain'}
+  else block.innerHTML=md.render(value)
+  $('messages').append(block);$('feed').scrollTop=$('feed').scrollHeight
+  return block
+}
+async function ask(value,fromInput=false){
+  if(busy||!value.trim())return
+  busy=true;updateButtons();notice('正在处理…')
+  const change=['/pause','/resume'].includes(value)
+  const sent=change?null:message(value,true)
+  if(fromInput)put('')
+  try {
+    let r=await api('ask',{text:value,...(study?{topic:study.topic,version:study.version}:{})})
+    while(r.approval){
+      const {id,message}=r.approval
+      const yes=await confirmAction('请核对本次操作',message,'允许这一次')
+      r=await api('answer',{id,yes})
+    }
+    if(r.error){sent?.remove();if(fromInput&&!text.value)put(value);notice(r.error);return}
+    if(change||r.privateMode!==paused&&!r.once)$('messages').replaceChildren()
+    if(!change)message(r.text,false,r.local)
+    notice(r.once?'本轮未记录':!r.local&&!r.privateMode&&!['saved','duplicate'].includes(r.archive)?'本轮原文未归档。':'')
+    await refresh()
+  } catch {
+    notice('连接中断，请核对是否已保存。')
+  } finally {busy=false;updateButtons();text.focus()}
+}
+$('send').onclick=()=>ask(text.value,true)
+text.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('send').click()}}
+$('pause').onclick=()=>ask(paused?'/resume':'/pause')
+$('go').onclick=()=>ask(study.prepared?'做备好的题':'继续学习')
+$('check').onclick=()=>ask('上次怎么判的？')
+$('focus').onclick=()=>{
+  const focus=document.body.classList.toggle('focus')
+  $('focus').querySelector('span').textContent=focus?'展开日程':'专注'
+  $('focus').title=focus?'展开日程':'收起日程'
+  if(!matchMedia('(max-width:740px)').matches)text.focus()
+}
+function search(){
+  if(paused||busy||modal.open)return
+  const [label,input]=field('在已记录的对话中查找','search','')
+  input.placeholder='输入当时说过的词'
+  const hits=node('div',null,'hits')
+  let seq=0
+  async function run(before){
+    const id=++seq
+    hits.replaceChildren()
+    if(!input.value.trim())return
+    const page=await api('search',{text:input.value,before})
+    if(id!==seq)return
+    if(!page.items?.length)hits.textContent='没有找到可查看的原话。'
+    for(const h of page.items??[]){
+      const result=button(h.snippet,async()=>{
+      const r=await api('read',{uid:h.uid})
+      if(r.user==null){hits.textContent='原文当前不可用。';return}
+      hits.replaceChildren(button('← 返回结果',()=>run(before)),node('small','我'),node('pre',r.user))
+      if(r.assistant)hits.append(node('small','ToKnow'),node('pre',r.assistant))
+      })
+      result.prepend(node('small',new Date(h.recordedAt).toLocaleString('zh-CN')))
+      hits.append(result)
+    }
+    if(page.before)hits.append(button('更多结果',()=>run(page.before)))
+  }
+  open('查原话',label,hits);input.focus()
+  let timer
+  input.oninput=()=>{clearTimeout(timer);timer=setTimeout(()=>run(),200)}
+}
+$('find').onclick=search
+window.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();search()}})
+window.addEventListener('focus',()=>{if(!busy&&!modal.open)refresh()})
+window.addEventListener('beforeunload',e=>{if(text.value.trim()||busy){e.preventDefault();e.returnValue=true}})
+refresh()

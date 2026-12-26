@@ -1,0 +1,144 @@
+import {randomUUID} from 'node:crypto'
+import {z} from 'zod'
+import {openStore} from '../store.mjs'
+import {workspace} from '../paths.mjs'
+import {chat} from '../chat.mjs'
+import {describeUpdate} from '../confirmation.mjs'
+import {agendaLine} from '../agenda.mjs'
+import {withWorker} from '../background.mjs'
+import {inferPreference} from '../semantic.mjs'
+import {operation} from '../modules/approval.mjs'
+import {likelySensitive,recordingIntent} from '../core/privacy.mjs'
+
+const day=z.string().date()
+const uid=z.string().uuid()
+const version=z.number().int().positive()
+const line=z.string().trim().min(1)
+const allowed=text=>recordingIntent(text)==='normal'&&!likelySensitive(text)
+const schema={
+  home:z.object({day}),
+  agenda:z.object({day}),
+  add:z.object({day,title:line.max(180),time:z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional()}),
+  edit:z.object({uid,version,done:z.boolean().optional(),day:day.optional()}).refine(x=>('done' in x)!==('day' in x)),
+  search:z.object({text:line.max(256).refine(allowed),before:version.optional()}),
+  read:z.object({uid}),
+  draft:z.object({topic:line.max(120),version,question:line.max(2000),attempt:line.max(2000).refine(allowed)}),
+  ask:z.object({text:line.max(16000),topic:line.max(120).optional(),version:version.optional()}),
+  answer:z.object({id:uid,yes:z.boolean()})
+}
+function dated(day,time){
+  if(!time) return day
+  const stamp=day+'T'+time+':00',d=new Date(stamp),offset=-d.getTimezoneOffset()
+  if(d.getHours()!==Number(time.slice(0,2))) throw Error('Invalid clock time')
+  return stamp+(offset>=0?'+':'-')+[Math.floor(Math.abs(offset)/60),Math.abs(offset)%60].map(x=>String(x).padStart(2,'0')).join(':')
+}
+
+// One browser conversation. Resolve approvals in the same turn, never by repeating a write.
+export function desk(dataDir,{demo=false,transport}={}){
+  const store=openStore(dataDir,workspace)
+  const api=store.conversation()
+  let session,pending,deliver,busy=false,closed=false
+  function confirm(message){
+    if(closed || pending || !deliver) return false
+    return new Promise(resolve=>{
+      const id=randomUUID()
+      const timer=setTimeout(()=>{if(pending?.id===id) pending.accept(false)},120000)
+      pending={id,accept(value){clearTimeout(timer);pending=undefined;resolve(value)}}
+      deliver({approval:{id,message}})
+      deliver=undefined
+    })
+  }
+  function turn(run){
+    busy=true
+    return new Promise(ok=>{
+      deliver=ok
+      Promise.resolve().then(run).then(result=>({text:result.text,local:result.local,archive:result.archive,
+        privateMode:result.privateMode,once:result.once}),()=>({error:demo?'演示环境只开放本地操作。':'对话未完成，请检查订阅连接和当前进度。'}))
+        .then(result=>{busy=false;deliver?.(result);deliver=undefined})
+    })
+  }
+  function original(id){
+    const access=store.access.inspect({uid:id})
+    if(!access.visible || access.level!=='ordinary') return
+    const r=store.transcripts.read(id)
+    if(r && allowed(r.user) && allowed(r.assistant)) return {user:r.user,assistant:r.assistant,recordedAt:r.recordedAt}
+  }
+  function agenda(date){
+    const tasks=(store.localDaily.agenda(date).items??[]).map(t=>agendaLine(t,date))
+      .sort((a,b)=>a.key.localeCompare(b.key))
+      .map(({item:t,key,text})=>({uid:t.uid,version:t.version,title:t.title,due:t.due,remindAt:t.remindAt,
+        time:key==='25'?'全天':key,description:text.slice(t.title.length+3)}))
+    return {tasks,demo,paused:store.access.paused()}
+  }
+  async function handle(action,input){
+    if(closed || !Object.hasOwn(schema,action)) throw Error('invalid')
+    const q=schema[action].parse(input)
+    if(action==='answer'){
+      if(!pending || pending.id!==q.id) return {error:'确认已过期，请核对当前进度。'}
+      return new Promise(ok=>{deliver=ok;pending.accept(q.yes)})
+    }
+    const paused=store.access.paused()
+    if(paused && action!=='ask') return {paused,demo}
+    if(action==='agenda')return agenda(q.day)
+    if(action==='home'){
+      const s=api.resume({})
+      const plan=s.version?api.guide({topic:s.topic}):undefined
+      const active=session?.preparedQuestion(s.topic)
+      const study=s.version && plan?.status!=='skipped'?{topic:s.topic,version:s.version,
+        assessed:!!api.review({topic:s.topic,limit:10}).entries?.some(r=>r.assessment),
+        node:active?.node??plan.next,question:active?.text??s.nextExercise,draft:s.inProgress?s.attempt:undefined,needsCheck:s.needsCheck,
+        prepared:!active && !s.inProgress && store.prep.read(s.topic).status==='ready'}:undefined
+      return {study,...agenda(q.day)}
+    }
+    if(action==='search'){
+      const page=store.search({kind:'turn',text:q.text,before:q.before,limit:10})
+      return {before:page.before,items:page.items.flatMap(({uid})=>{
+        const r=original(uid)
+        if(!r) return []
+        const body=r.user+'\n'+r.assistant
+        const pos=Math.max(0,body.toLowerCase().indexOf(q.text.toLowerCase())-35)
+        return [{uid,recordedAt:r.recordedAt,snippet:body.slice(pos,pos+120)}]
+      })}
+    }
+    if(action==='read') return original(q.uid)??{error:'原文当前不可用。'}
+    if(action==='ask' && q.text==='/pause' && !busy && paused) return {local:true,privateMode:true}
+    if(action==='add') return store.localDaily.create({category:'task',title:q.title,due:dated(q.day,q.time)})
+    if(action==='edit'){
+      const item=store.localDaily.lookup(q.uid)
+      if(item?.version!==q.version || item.category!=='task') return {status:'conflict'}
+      const patch=q.day?{due:q.day+(item.due?.slice(10)??'')}:{done:q.done}
+      if(q.day && item.remindAt && item.due!==item.remindAt) return {status:'clarify_reminder'}
+      if(q.day && item.remindAt && Date.parse(patch.due)<=Date.now()) return {status:'invalid_request'}
+      const result=store.localDaily.edit({uid:q.uid,expectedVersion:q.version,...patch})
+      return item.remindAt && !demo?withWorker(store,result,dataDir,workspace):result
+    }
+    if(busy) return {error:'请先处理当前对话。'}
+    if(action==='draft'){
+      const s=api.resume({topic:q.topic})
+      const active=session?.preparedQuestion(q.topic)
+      if((active?.text??s.nextExercise)!==q.question || s.version!==q.version || s.needsCheck) return {status:'conflict'}
+      const result=api.save(operation({topic:s.topic,expectedVersion:s.version,attempt:q.attempt,
+        basis:'observed',inProgress:true,nextExercise:q.question,assistance:active?.assistance??(s.inProgress?s.assistance:'unknown')}))
+      if(result.status==='saved')session?.releaseQuestion()
+      return result
+    }
+    if(action==='ask'){
+      const s=q.topic && !paused?api.resume({topic:q.topic}):undefined
+      if(s && (!s.version || s.version!==q.version)) return {error:'学习进度已变化，请刷新后核对。'}
+      return turn(async()=>{
+        session??=await chat({dataDir,archive:!demo,infer:demo?undefined:inferPreference,
+          ...(demo?{transport:async()=>{throw Error('offline')},prepare:async()=>'skip'}:{transport}),
+          confirm:update=>confirm(describeUpdate(update)),
+          confirmSensitive:()=>confirm('可能含敏感内容。仅本轮发送至当前模型且不记入 ToKnow？')})
+        return session.ask(q.text,{visibleTopic:s?.topic})
+      })
+    }
+  }
+  return {handle,async close(){
+    if(closed)return
+    closed=true
+    pending?.accept(false)
+    await session?.close()
+    store.close()
+  }}
+}
