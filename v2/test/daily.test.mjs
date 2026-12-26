@@ -8,6 +8,7 @@ import {Client} from '@modelcontextprotocol/sdk/client/index.js'
 import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js'
 import {DatabaseSync} from 'node:sqlite'
 import {openStore} from '../src/store.mjs'
+import {agendaShortcuts} from '../src/agenda.mjs'
 import {databaseName,migrationSQL} from '../src/db/database.mjs'
 import {checkDatabase} from '../src/maintenance/check.mjs'
 import {versions} from '../src/maintenance/records.mjs'
@@ -19,6 +20,47 @@ function fixture(t) {
   t.after(()=>{owner.close();rmSync(root,{recursive:true,force:true,maxRetries:5})})
   return {owner,file:join(root,'learning',databaseName),daily:owner.daily,root}
 }
+test('day lookup includes reminders and deadlines once each, across pages and keyword searches',t=>{
+  const {daily}=fixture(t)
+  const today='2031-04-12',tomorrow='2031-04-13'
+  const early=daily.create({...task,due:tomorrow,remindAt:today+'T08:00:00+08:00'})
+  const both=daily.create({...task,title:'收资料',due:today,remindAt:today+'T12:00:00+08:00'})
+  const q={category:'task',day:today,text:'资料',limit:1}
+  const first=daily.find(q)
+  assert.equal(first.items[0].uid,both.uid)
+  const second=daily.find({...q,before:first.before})
+  assert.equal(second.items[0].uid,early.uid)
+  assert.equal(second.before,null)
+  assert.deepEqual(daily.agenda(tomorrow).items.map(x=>x.uid),[early.uid])
+  assert.equal(daily.agenda(today).items.length,2)
+})
+test('local agenda distinguishes two dates, linked reminders and a reminder without a deadline',async t=>{
+  const {daily,owner}=fixture(t)
+  const today='2031-04-12',tomorrow='2031-04-13'
+  t.mock.method(Date,'now',()=>new Date(2031,3,12,6).getTime())
+  const at=today+'T09:00:00+08:00'
+  const first=daily.create({...task,remindAt:at,due:tomorrow})
+  const second=daily.create({...task,title:'领取文件',due:null,remindAt:today+'T10:00:00+08:00'})
+  daily.create({...task,title:'带书',due:today})
+  const approvals=[]
+  const ui=agendaShortcuts(owner,q=>{approvals.push(q);return true},()=>true,async()=>({background:'unavailable'}))
+  const page=await ui.handle('今天有什么安排？')
+  assert.match(page,/1\. 寄资料 · 09:00 提醒，2031-04-13 截止/)
+  assert.match(page,/2\. 领取文件 · 10:00 提醒/)
+  assert.match(page,/3\. 带书 · 当日截止，未定时刻/)
+  assert.match(await ui.handle('第1项改到后天'),/不同/)
+  assert.equal(approvals.length,0)
+  assert.match(await ui.handle('第2项改到明天'),/后台未启动/)
+  assert.equal(daily.lookup(second.uid).due,null)
+  assert.equal(daily.lookup(second.uid).remindAt,tomorrow+'T10:00:00+08:00')
+  assert.match(await ui.handle('撤销刚才的日程修改'),/已撤销/)
+  assert.equal(daily.lookup(second.uid).remindAt,today+'T10:00:00+08:00')
+  await ui.handle('今天的待办')
+  await ui.handle('完成第1项')
+  await ui.handle('撤销刚才的日程修改')
+  assert.equal(daily.lookup(first.uid).done,false)
+  assert.equal(daily.lookup(first.uid).remindAt,null)
+})
 test('daily revisions keep local dates, undo completion and survive index rebuild and export',t=>{
   const {daily,file,owner}=fixture(t)
   const {uid}=daily.create(task)

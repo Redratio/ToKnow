@@ -1,5 +1,7 @@
 # ToKnow · 产品与系统设计总览
 
+[轻量日程与中途切换](../../v2/dev-notes/agenda.md) 记录 v23 的按日查询、终端使用和权限边界。
+
 [提前学习的跨会话接续](../../v2/dev-notes/early-continuation.md) 记录 v22 的接续选择、真实后台备课和重复记错的修正。
 
 [真实订阅备课与跨会话试学](../../v2/dev-notes/preparation-live.md) 记录怎么区分新方法、局部技能和独立迁移。

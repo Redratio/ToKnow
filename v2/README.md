@@ -1,5 +1,7 @@
 # ToKnow v2 · 第二阶段
 
+[轻量日程](dev-notes/agenda.md) 在终端说“今天有什么安排”，可直接查看、完成、改期和撤销。
+
 [提前学习的跨会话接续](dev-notes/early-continuation.md) 记录如何切换学习顺序、穿插先修和核对上次判断。
 
 [真实备课和跨会话试学](dev-notes/preparation-live.md) 从一处提示、局部自检到完整迁移，含隔离复验入口。

@@ -18,9 +18,9 @@ export const findInput=z.object({category,day:day.optional(),text:line.optional(
   state:z.enum(['open','done','all']).optional(),before:number.optional(),limit:number.max(20).default(8)}).strict()
 export const dailyText=q=>q.title+'\n'+q.detail
 
-export function daily({sql,transaction,view},catalog,policy) {
+export function daily({sql,transaction,view},catalog,policy,channel='external') {
   const blocked={status:'skipped'}
-  const readable=origin=>policy.canUse('daily',origin,'external')
+  const readable=origin=>policy.canUse('daily',origin,channel)
   const project=r=>({uid:r.uid,version:r.version,category:r.category,title:r.title,detail:r.detail,
     ...(r.category==='task'?{due:r.due,done:!!r.done,remindAt:r.remindAt,
       reminder:r.remindAt?sql('SELECT sent,failures FROM reminders WHERE object_id=?').get(r.object_id):undefined}:{})})
@@ -74,7 +74,7 @@ export function daily({sql,transaction,view},catalog,policy) {
       return publish(obj.origin,obj.version+1,next)
     })
   }
-  function find(input) {
+  function search(input,calendar=false) {
     const q=findInput.parse(input)
     return view(()=>{
       if(policy.guard.paused()) return blocked
@@ -84,7 +84,14 @@ export function daily({sql,transaction,view},catalog,policy) {
       const filter=["o.kind='daily'",'d.current=1','d.category=?','o.head<?']
       const args=[q.category,q.before??Number.MAX_SAFE_INTEGER]
       if(state!=='all') {filter.push('d.done=?');args.push(Number(state==='done'))}
-      if(q.day) {filter.push('coalesce(d.due,d.remindAt)>=? AND coalesce(d.due,d.remindAt)<?');args.push(q.day,q.day+'T~')}
+      if(q.day) {
+        // Two bounded index ranges. IN collapses a same-day deadline and reminder.
+        filter.push(`d.object_id IN (
+          SELECT object_id FROM daily_entries WHERE current=1 AND due>=? AND due<?
+          UNION ALL
+          SELECT object_id FROM daily_entries WHERE current=1 AND remindAt>=? AND remindAt<?)`)
+        args.push(q.day,q.day+'T~',q.day,q.day+'T~')
+      }
       if(q.text) {
         filter.push('terms MATCH ?','terms.rowid<?')
         args.push(phraseMatch('daily',q.text),q.before??Number.MAX_SAFE_INTEGER)
@@ -94,7 +101,8 @@ export function daily({sql,transaction,view},catalog,policy) {
         q.day?'daily_entries d CROSS JOIN available o ON o.id=d.object_id AND d.version=o.version':
           'available o CROSS JOIN daily_entries d ON d.object_id=o.id AND d.version=o.version'
       const rows=sql(`SELECT d.*,o.uid,o.origin,o.head FROM ${source}
-        WHERE ${filter.join(' AND ')} ORDER BY ${q.text?'terms.rowid':'o.head'} DESC LIMIT ?`).all(...args,q.limit+1)
+        WHERE ${filter.join(' AND ')} ORDER BY ${q.text?'terms.rowid':'o.head'} DESC LIMIT ?`).all(...args,calendar?-1:q.limit+1)
+      if(calendar) return {items:rows.filter(r=>readable(r.origin)&&safe(r.title)&&safe(r.detail)).map(project)}
       const items=rows.slice(0,q.limit).filter(r=>readable(r.origin)&&safe(r.title)&&safe(r.detail)).map(project)
       return {items,before:rows.length>q.limit?rows[q.limit-1].head:null}
     })
@@ -107,5 +115,5 @@ export function daily({sql,transaction,view},catalog,policy) {
       if(row && safe(row.title) && safe(row.detail)) return project({...row,uid})
     })
   }
-  return {find,create,edit,lookup}
+  return {find:input=>search(input),agenda:value=>search({category:'task',day:day.parse(value)},true),create,edit,lookup}
 }

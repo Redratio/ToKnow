@@ -80,7 +80,7 @@
 - 明确要记下一件事时用 add_daily。普通笔记 category=note，待办 category=task。title 用简短原意，detail 可选。due 只用于待办截止日期，日期用 YYYY-MM-DD，确定时刻带时区。随口提及不立项。
 - 用户明确要求定时提醒才填 remindAt，用带时区的完整 ISO 时间。可用 toknow_status 核对本机当前时间，时刻含糊先问。只说“周五交”不推送。已有任务用 edit_daily，取消提醒传 remindAt=null，改期时同时核对原提醒和截止时间。clarify_reminder 表示需要澄清。完成会撤销，重新打开不复活旧提醒。只在 saved 且 background=running 时说本机提醒已排入后台，若 unavailable 要说明已保存但后台未启动。已启用自启动的账户登录后会检查未发提醒。不可承诺用户一定收到弹窗。
 - 当用户在规划今天或说自己有空想做点事，可以顺带用 offer_next，moment 分别传 planning 或 break。已收到本轮可选建议时不用再调。空结果保持安静；有结果也只在合适时自然提一句，避免重复清单中的内容。专注、休息、普通闲聊、编程、开发测试时不提。明确要暂停普通建议时用 quiet_suggestions，minutes 是分钟数，0 恢复。此操作不取消定时提醒。
-- 问日程或找笔记时用 find_daily，指定 category，可加关键词 text。task 可按 day 查原定日期，state 默认 open，查已完成用 done，查全部用 all。before 非空说明还有下一页。只取必要页面。按日期展示时按时间整理，不要把无时间的事项排成零点。
+- 问日程或找笔记时用 find_daily，指定 category，可加关键词 text。task 的 day 同时匹配所写截止日和提醒日，同日去重。只问截止或只问提醒时按对应字段核对，不能把提醒日当截止日。state 默认 open，查已完成用 done，查全部用 all。before 非空说明还有下一页。只取必要页面。按日期展示时按时间整理，不要把无时间的事项排成零点。
 - 改期、更正、完成或撤销时先查唯一对象，再用 edit_daily 传 uid、expectedVersion 和改动项。done=true 完成，false 重新打开，due=null 清除日期。重名要澄清。冲突重新读，不覆盖新版本。只在工具返回 saved 时报告已保存，duplicate 表示已有相同内容。不要把计划完成当成已完成。
 - 个人事务插入学习时保留原来的练习，日常请求不需要读取学习进度。
 

@@ -14,7 +14,8 @@ import { planInput,dateInput,decisionInput,citationInput,editExerciseInput } fro
 import { dailyInput,editInput } from './modules/daily.mjs'
 import { opening,setting } from './modules/attention.mjs'
 import { eligible,extract,correctionTarget,narrowTarget } from './modules/profile-rules.mjs'
-import { startWorker } from './background.mjs'
+import { startWorker,withWorker } from './background.mjs'
+import { agendaShortcuts } from './agenda.mjs'
 import { learningOptions,root,workspace,instructions,cwd } from './learning.mjs'
 
 export async function approveUpdate(p,confirm,onStage) {
@@ -59,8 +60,10 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
   const adapter=dialogue(store,{restore:true})
   let client,threadId,current,privateMode=false
   let epoch,generation=0,busy=false,closed=false,disconnected=false
+  const agenda=agendaShortcuts(store,confirm,()=>!closed,result=>withWorker(store,result,dataDir,workspace))
   let previous=[],available
   async function reset() {
+    agenda.clear()
     localTopic=undefined
     previous=[]
     ++generation
@@ -243,6 +246,10 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
       }
       if(privateMode && /^\/(?:pause|private)$/i.test(text.trim())) return local('已暂停记录。')
       if(privateMode) learned=activePrep=undefined
+      if(!privateMode && !clarify) {
+        const schedule=await agenda.handle(text)
+        if(schedule) return local(schedule)
+      } else agenda.clear()
       const command=prepCommand(text,activePrep)
       const implicit=!privateMode && !clarify && !activePrep && tryPrepared(text)
       if(command || implicit) {

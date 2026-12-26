@@ -60,7 +60,7 @@ export function services(db) {
   const prep=preparation(db,registry,policy,buildConversation(undefined,true))
   return {
     ...progress.public,...messages.public,access:policy.public,
-    daily:agenda,
+    daily:agenda,localDaily:daily(db,registry,policy,'local'),
     attention:attention(db,policy,progress),
     conversation:conversations,prep,
     objects:registry.public,relations:relations(db,registry,policy),

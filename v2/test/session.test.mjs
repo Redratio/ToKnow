@@ -315,6 +315,41 @@ test('approval shows actual changes and keeps embedded prompts on one line',()=>
     current:{route:['切片'],intervalDays:2},next:{route:['借用'],intervalDays:7}}})
   assert.match(decision,/拒绝新方案.*切片.*2 天.*借用.*7 天/s)
 })
+test('interrupt a draft for an offline agenda edit then return without a model turn',async t=>{
+  t.mock.method(Date,'now',()=>new Date(2031,3,12,6).getTime())
+  const {store,session,runs}=await simulation(t,{confirm:()=>true})
+  const {uid}=store.daily.create({category:'task',title:'取书',due:'2031-04-12'})
+  await session.ask('只看题面')
+  await session.ask('保存草稿：先确定电流参考方向')
+  const before=store.resume({})
+  assert.match((await session.ask('今天的日程')).text,/取书/)
+  assert.match((await session.ask('第1项改到明天')).text,/已改到 2031-04-13/)
+  assert.equal(store.daily.lookup(uid).due,'2031-04-13')
+  await session.ask('撤销刚才的日程修改')
+  assert.equal(store.daily.lookup(uid).due,'2031-04-12')
+  await session.ask('今天的日程')
+  store.daily.edit({uid,expectedVersion:3,title:'修改后的事项'})
+  assert.match((await session.ask('完成第1项')).text,/已变化/)
+  assert.equal(store.daily.lookup(uid).done,false)
+  assert.match((await session.ask('接着上次那题')).text,/先确定电流参考方向/)
+  assert.deepEqual(store.resume({}),before)
+  assert.equal(runs.length,0)
+})
+test('local agenda honors send restrictions, revocation during approval and no automatic model context',async t=>{
+  const {store,session,runs}=await simulation(t,{confirm:q=>{
+    store.access.configure({target:{uid:q.uid},expectedVersion:1,allow:{store:true,assist:false,send:false}})
+    return true
+  }})
+  const {uid}=store.daily.create({category:'task',title:'本地事项',due:'2031-04-12'})
+  store.access.configure({target:{uid},expectedVersion:0,allow:{store:true,assist:true,send:false}})
+  assert.equal(store.daily.lookup(uid),undefined)
+  assert.match((await session.ask('2031-04-12的日程')).text,/本地事项/)
+  assert.match((await session.ask('完成第1项')).text,/权限/)
+  assert.doesNotMatch((await session.ask('2031-04-12的日程')).text,/本地事项/)
+  assert.equal(runs.length,0)
+  await session.ask('继续学习')
+  assert.doesNotMatch(JSON.stringify(runs[0].injections),/本地事项/)
+})
 test('daily questions avoid startup learning injection and edit approvals resolve the actual record',async t=>{
   const seen=[]
   const {runs,session}=await simulation(t,{confirm:q=>{seen.push(q);return true},async onTurn({form,answer,store}){

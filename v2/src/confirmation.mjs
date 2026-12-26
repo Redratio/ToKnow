@@ -1,3 +1,5 @@
+import {displayDate} from './agenda.mjs'
+
 // Quote user/model text so it cannot add prompts or terminal controls.
 const quote=value=>JSON.stringify(value).replace(/[\u007f-\u009f\u2028-\u202e\u2066-\u2069]/gu,
   c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'))
@@ -15,8 +17,8 @@ export function describeUpdate(q) {
   if(q.action==='quiet_suggestions') return q.minutes?'普通建议暂停 '+q.minutes+' 分钟，约定提醒照常。':'恢复普通建议'
   if(q.action==='add_daily'||q.action==='edit_daily') {
     const show=item=>[quote(item.title),item.detail&&quote(item.detail),
-      item.category==='task' && (item.done?'已完成':'待办')+' · '+(item.due??'未定日期'),
-      item.category==='task' && (!item.done && item.remindAt?'提醒 '+item.remindAt:'无提醒')].filter(Boolean).join('  ')
+      item.category==='task' && (item.done?'已完成':'待办')+' · '+(item.due?'截止 '+displayDate(item.due):'未定截止日期'),
+      item.category==='task' && (!item.done && item.remindAt?'提醒 '+displayDate(item.remindAt):'无提醒')].filter(Boolean).join('  ')
     if(q.previous) {
       const next={...q.previous,...q}
       if(q.previous.remindAt && q.previous.remindAt===q.previous.due && !('remindAt' in q)) next.remindAt=next.due
