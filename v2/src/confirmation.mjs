@@ -64,6 +64,7 @@ export function describeUpdate(q) {
   for(const a of q.assessment?[q.assessment,...q.steps??[]]:[]) {
     lines.push('本次判断  '+quote(a.node)+' '+({correct:'正确',partial:'部分正确',incorrect:'错误',uncertain:'待核实'})[a.result]+
       (a.replaces?'，更正记录 '+a.replaces:''))
+    if(a.component) lines.push('只检验局部步骤  '+quote(a.component))
     if(a.probe) lines.push('核查  '+({routine:'常规作答',explain:'原理解释',transfer:'迁移应用',recall:'延迟回忆'})[a.probe])
     if(a.support) lines.push('作答依据  '+quote(a.support))
     if(a.change) lines.push('变化条件  '+quote(a.change))
@@ -75,7 +76,7 @@ export function describeUpdate(q) {
     if(a.combines) lines.push('联合应用  '+a.combines.map(quote).join('、'))
   }
   if(q.exercise) lines.push('本次练习  '+quote(q.exercise))
-  lines.push(quote(q.attempt),'下一题  '+quote(q.nextExercise))
+  lines.push(quote(q.attempt),q.nextExercise?'下一题  '+quote(q.nextExercise):'只保存这次判断，下次再安排练习。')
   for(const ref of q.citations??[]) lines.push(({exercise:'本题',nextExercise:'下一题',concept:'知识点'})[ref.role]+
     ' · '+({original:'教材原题',adapted:'改编',reference:'参考'})[ref.kind]+
     ' · 版本 '+ref.version+' 第 '+ref.section+' 段  '+quote(ref.quote))

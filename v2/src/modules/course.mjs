@@ -44,6 +44,7 @@ export const course=z.object({scope:line,sources:z.array(source).max(12),nodes:z
         r.nodes.every(k=>c.nodes.some(n=>n.name===k))))) &&
     new Set(c.sources.map(s=>s.url)).size===c.sources.length,'Invalid prerequisites or sources')
 export const assessment=z.object({node:name,result:z.enum(['correct','partial','incorrect','uncertain']),
+  component:name.optional(),
   assistedAt:line.optional(),explanation:z.string().trim().min(1).max(600)
     .refine(s=>recordingIntent(s)==='normal' && !likelySensitive(s)).optional(),
   assistance:z.enum(['none','hint','solution','unknown']).optional(),blockedBy:name.optional(),
@@ -131,18 +132,30 @@ export function guidance(sql,q,allowed,services,now=Date.now(),history=historyRe
   const states=judgments(sql,q,sorted,now,history,reuse)
   const nodes=sorted.map((n,i)=>({...n,...states[i],
     ...(q.exam?{scopeEvidence:!research && sources[n.source]?.usable && sources[n.source].document==='syllabus'?'located':'provisional'}:{})}))
-  const ready=new Set(),choices=[]
+  const established=new Set(),ready=new Set(),choices=[]
   for(const n of nodes) {
-    if(!n.requires.every(k=>ready.has(k))) continue
-    if(['demonstrated','retained'].includes(n.state) && !n.due) ready.add(n.name)
+    const waiting=n.requires.filter(k=>!established.has(k))
+    n.canStart=!waiting.length
+    if(waiting.length) {
+      n.waitingFor=waiting
+      continue
+    }
+    // Due dates affect priority, not the evidence already earned.
+    const applied=['demonstrated','retained'].includes(n.state)
+    if(applied) established.add(n.name)
+    if(n.requires.some(k=>!ready.has(k))) {
+      n.reviewFirst=true
+      continue
+    }
+    if(applied && !n.due) ready.add(n.name)
     else choices.push(n)
   }
-  const report=coverage(c,sources,nodes,!missing.length && !clarify.length,ready)
+  const report=coverage(c,sources,nodes,!missing.length && !clarify.length,established)
   if(q.exam && report) for(const r of report.items) if(r.located)
     for(const part of r.parts) nodes.find(n=>n.name===part.node).scopeEvidence='located'
   const queue=priorities(choices,report)
   // Keep tomorrow's exercise out of today's teaching queue.
-  const upcoming=nodes.filter(n=>n.reviewAt && n.requires.every(k=>ready.has(k)))
+  const upcoming=nodes.filter(n=>n.reviewAt && n.canStart && !n.reviewFirst)
     .sort((a,b)=>a.reviewAt.localeCompare(b.reviewAt))[0]
   const due=upcoming?.reviewAt
   const next=choices.find(n=>n.name===queue[0]?.node) ??

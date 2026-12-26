@@ -1,5 +1,7 @@
 # ToKnow v2 · 第二阶段
 
+[提示后恢复与转入新知识点](dev-notes/recovery.md) 在已有课程中问“我现在能开始学节点电压法了吗”，核对先修和下一次复习。
+
 [真实订阅跨天试学](dev-notes/subscription-review.md) 在隔离工作区复验主动教学和长期复习。
 
 [长期复习](dev-notes/retention.md) 说“我该复习什么”，查看建议时间、知识点和判断依据。

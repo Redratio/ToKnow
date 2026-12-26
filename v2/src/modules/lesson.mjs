@@ -62,8 +62,9 @@ export function prepareLesson(sql,catalog,policy,q,plan,allowed,history) {
       issues.push('include_context')
     if(plan.teaching.format==='oneQuestion' && (c.question.match(/[?？]+/gu)?.length??0)>1)
       issues.push('single_question')
-    if(!['selfCheck','explain'].includes(action) && rows.some(r=>{
+    if(rows.some(r=>{
       const old=r.exercise
+      if(action==='selfCheck' || (action==='explain' && !focus.component && !['hint','solution'].includes(r.help))) return false
       return old && task(old)===task(c.question)
     })) issues.push('repeat_or_number_swap')
     if(/(?:参考答案|正确答案|标准答案|答案|解析|解答)\s*(?:为|是|[:：])/u.test(c.question))
@@ -96,16 +97,22 @@ export function prepareLesson(sql,catalog,policy,q,plan,allowed,history) {
     if(row.exercise && safe(row.exercise)) avoid.push(row.exercise.slice(0,200))
     if(avoid.length===4) break
   }
+  const probe=action==='fadeHints'?(focus.missing.includes('explain')?'explain':
+    focus.missing.includes('transfer')?'transfer':undefined):
+    ({variation:'transfer',explain:'explain',recall:'recall'})[action]
   return {status:'ready',version,node:focus.name,action,minutes:plan.minutes,
+    ...(probe?{targetProbe:probe}:{}),
     ...(action==='recall'?{review:focus.review,reviewAt:focus.reviewAt}:{}),
     preparation:{...preparationPlan(focus,plan.coverage,recent,action),
+      ...(focus.component && action!=='recall'?{component:focus.component}:{}),
       ...(action==='recall'?{check:focus.review.instruction}:{}),
       ...(prior?{prior,contrast:'改变一个前提，让旧推理与正确推理得出不同预测。先听判断，不能把旧错当成当前结论。'}:{}),
       ...(recent?.part.assistedAt && action!=='recall'?{withdraw:recent.part.assistedAt}:{}),
       ...(saved?{explanation:recent.part.explanation}:{})},
     ...(avoid?.length?{avoidRepeating:avoid}:{}),
     scopeEvidence:focus.scopeEvidence,missing:focus.missing,evidence,materials:refs.slice(0,4),
-    ...(original && safe(original) && ['selfCheck','explain','teach'].includes(action)?{exercise:original}:{}),
+    ...(original && safe(original) && ['selfCheck','explain','teach'].includes(action) &&
+      !(action==='explain' && focus.review?.nextCheck)?{exercise:original}:{}),
     ...(explain?{prompt:'直接讲解。沿用本人已有思路，从最早缺失的理由讲起，说明条件和验证方法，不强制追问。',waitForAnswer:false}
       :{...plan.teaching,goal:goals[action]})}
 }

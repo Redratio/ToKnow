@@ -25,6 +25,7 @@ export function validSteps(item,nodes) {
   const names=new Set(),proof=new Set()
   for(const a of parts) {
     if(!nodes.some(n=>n.name===a.node) || names.has(a.node)) return false
+    if(a.component && (!a.support || a.blockedBy || a.component===a.node || a.combines)) return false
     if(a.support && !item.attempt.includes(a.support)) return false
     if(a.assistedAt && (a.blockedBy || !['hint','solution'].includes(a.assistance??item.assistance))) return false
     if(a.explanation && (!a.support || a.blockedBy || item.basis==='inference')) return false
@@ -78,7 +79,7 @@ export function historyReader(sql,topic,now,allowed,preview) {
     return r.part.combines?.every(name=>{
       rows(name)
       const other=byVersion.get(name).get(r.version)
-      return other?.basis==='observed' && other.help==='none' && other.part.result==='correct' &&
+      return other?.basis==='observed' && !other.part.component && other.help==='none' && other.part.result==='correct' &&
         !replaced.get(name).has(r.version) && supported(other)
     })
     ??true

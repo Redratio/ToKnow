@@ -9,6 +9,7 @@ import {operation} from '../src/modules/approval.mjs'
 import assert from 'node:assert/strict'
 import {openStore} from '../src/store.mjs'
 import {workspace} from '../src/paths.mjs'
+import {checkpoint} from './recovery-fixture.mjs'
 
 if(!process.stdin.isTTY || process.argv[2]!=='--use-subscription') throw Error('Interactive subscription opt-in required')
 const dataDir=mkdtempSync(join(tmpdir(),'tk-journey-'))
@@ -18,17 +19,20 @@ const db=openStore(dataDir,workspace),api=db.conversation()
 const rl=createInterface({input:process.stdin,output:process.stdout})
 const topic='国家电网二批电工类考试'
 const spaced=process.argv.includes('--spaced')
+const transfer=process.argv.includes('--transfer')
+const recovery=transfer || process.argv.includes('--recovery')
 let session
 const start=()=>chat({dir,dataDir,archive:false,research:process.argv.includes('--research'),
   onStage:s=>console.log(s),
   onWarmup:text=>console.log(stripVTControlCharacters(text)),
   confirm:q=>{
-    if(spaced && q.assessment) console.log({probe:q.assessment.probe,result:q.assessment.result,
-      help:q.assistance,stepHelp:q.assessment.assistance,
+    if((spaced || recovery) && q.assessment) console.log({probe:q.assessment.probe,result:q.assessment.result,
+      basis:q.basis,component:!!q.assessment.component,help:q.assistance,stepHelp:q.assessment.assistance,
       evidenceMatches:!!q.assessment.support && q.attempt.includes(q.assessment.support)})
     return !q.action && q.topic===topic && q.expectedVersion===api.resume({topic}).version
   }})
 try {
+  if(recovery) checkpoint(api,transfer)
   if(process.argv.includes('--gaps')) {
     const node='节点电流守恒',exercise='只有三条支路，2A流入，5A流出，求另一条支路沿流出方向的电流。'
     const course={scope:'2026届本科'+topic+'（合成试学，非官方）',sources:[],
@@ -66,15 +70,15 @@ try {
     }
     assert.equal(api.guide({topic,lesson:{mode:'review'}}).action,'recall')
   }
-  console.log(topic,'/new 换会话 /state 查看判断 /exit',spaced?'/advance 将首次复习回填到两天前':'')
+  console.log(topic,'/new 换会话 /state 查看判断 /exit',spaced?'/advance 将首次复习回填到两天前':transfer?'/advance 模拟隔天复核':'')
   while(true) {
     const text=(await rl.question('体验 > ')).trim()
     if(text==='/exit') break
-    if(spaced && text==='/advance') {
+    if((spaced || transfer) && text==='/advance') {
       const {version}=api.resume({topic})
-      if(version!==3) {console.log('需要先完成第一次复习');continue}
+      if(version!==(transfer?7:3)) {console.log('需要先完成本次作答');continue}
       const result=api.annotate({topic,version,expectedRevision:0,basis:'explicit',
-        happened:new Date(Date.now()-51*3600000).toISOString(),description:'隔离试学，模拟两天前'})
+        happened:new Date(Date.now()-(transfer?25:51)*3600000).toISOString(),description:'隔离试学，模拟过去的作答'})
       console.log(result.status)
       await session?.close()
       session=undefined
@@ -87,7 +91,7 @@ try {
     }
     if(text==='/state'){
       const state=api.resume({topic}),plan=api.guide({topic,exam:true})
-      if(spaced) console.log(JSON.stringify({review:plan.nodes[0].review,when:plan.nextReview,
+      if(spaced || recovery) console.log(JSON.stringify({review:plan.nodes[0].review,when:plan.nextReview,proof:plan.nodes[0].proof,
         scheduled:state.schedule.due,pending:state.schedule.pending,help:state.assistance}))
       if(process.argv.includes('--gaps')) console.log(api.guide({topic,lesson:{mode:'explain'}}).preparation)
       console.log(JSON.stringify({v:state.version,draft:state.inProgress,next:state.nextExercise,

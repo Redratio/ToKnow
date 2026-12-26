@@ -476,6 +476,18 @@ test('privacy switches before send and prevents tool approval, injection and arc
   assert.equal(store.recent({kind:'turn'}).items.length,1)
   assert.equal(store.search({kind:'turn',text:'隐私'}).items.length,0)
 })
+test('invalid approvals only report schema field categories, never actual answers',async t=>{
+  const stages=[]
+  const {session}=await simulation(t,{
+    onStage:s=>stages.push(s),confirm:()=>true,
+    onTurn:async({form,answer})=>{
+      assert.equal((await form({},{attempt:'',topic:'private text'})).action,'decline')
+      answer()
+    }})
+  await session.ask('更新')
+  assert.ok(stages.includes('save_invalid_attempt_too_small'))
+  assert.doesNotMatch(JSON.stringify(stages),/private text/)
+})
 test('approval applies to exactly one active thread and turn',async t=>{
   const decisions=[]
   const {session}=await simulation(t,{

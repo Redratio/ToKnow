@@ -39,8 +39,10 @@ export function studySummary(current,plan) {
   if(plan.coverage?.untested.length) lines.push('已纳入但尚未验证 · '+plan.coverage.untested.slice(0,2).join('、'))
   if(plan.coverage?.provisional.length) lines.push('有 '+plan.coverage.provisional.length+' 条范围依据待核对。')
   if(next) {
-    const why=next.state==='guided' && next.lastHelp==='hint'?'上次用过提示，这次先独立试。':
-      plan.queue?.[0]?.reason
+    if(next.component?.independent) lines.push('已独立完成局部步骤 · '+next.component.name)
+    const why=next.state==='guided' && next.lastHelp==='hint'?
+      '上次用过提示。'+(next.review?.nextCheck??'这次先独立试。'):
+      next.review?.nextCheck??plan.queue?.[0]?.reason
     lines.push((next.due?'到期复习':'下一步')+' · '+next.name+(why?'。'+why:''))
   }
   if(!nodes.length && !current.inProgress) lines.push('有练习记录，尚无分知识点的判断。')
@@ -49,25 +51,70 @@ export function studySummary(current,plan) {
   return lines.join('\n')
 }
 
+// The caller must resolve a single saved node. Do not infer prerequisites from a title.
+export function readinessSummary(plan,name) {
+  const nodes=plan.nodes??[]
+  const target=nodes.find(n=>n.name===name)
+  if(!target) return
+  const ancestors=new Set(target.requires)
+  for(const n of nodes.toReversed()) if(ancestors.has(n.name))
+    for(const k of n.requires) ancestors.add(k)
+  const prior=nodes.filter(n=>ancestors.has(n.name))
+  const waiting=prior.filter(n=>n.canStart && !['demonstrated','retained'].includes(n.state))
+  if(waiting.length) {
+    const n=waiting[0]
+    const reason=n.review?.nextCheck??({
+      unknown:'先做一道小题确认起点。',
+      checkStep:'先自查上次出错的步骤，不必整节重学。',
+      checkBoundary:'先判断原方法在什么条件下失效。',
+      rebuild:'先重新讲清关键关系，再独立应用。',
+      checkReason:'需要独立解释理由，只有结果还不够。',
+      checkTransfer:'已能独立解释，还要换个情境独立应用一次。',
+    })[n.state]??'还需要独立作答。'
+    return '建议先核对「'+n.name+'」，再开始「'+target.name+'」。'+reason+
+      (waiting.length>1?'另有 '+(waiting.length-1)+' 项先修待核对。':'')
+  }
+  if(!target.canStart) return
+  const due=prior.find(n=>n.due)
+  if(due) return '可以开始「'+target.name+'」。先修「'+due.name+'」到了复核时间，建议先用一道新题确认。'
+  const provisional=prior.filter(n=>n.state==='demonstrated').sort((a,b)=>a.reviewAt.localeCompare(b.reviewAt))[0]
+  const result='可以开始「'+target.name+'」。'
+  if(provisional) return result+'「'+provisional.name+'」已独立解释并完成变式，'+
+    localTime.format(new Date(provisional.reviewAt))+' 再复核能否保持。'
+  return result+(prior.length?'已完成先修知识的隔天复核。':'课程里没有列出先修要求。')
+}
+
 // Only explicit, verbatim requests belong here. Leave interpretation to the conversation.
 export async function practiceShortcut(store,text,topic,confirm,active,prepared) {
   const input=text.trim()
   const save=/^保存草稿[：:]\s*([\s\S]+)$/u.exec(input)
   const review=/^(?:我该复习什么|今天复习什么|下次什么时候复习|为什么现在复习)[?？。]?$/u.test(input)
+  const gate=/^(?:我)?(?:现在)?(?:能不能|能|可以)(?:开始|接着)?(?:学习|学)([^，。！？?,!]{1,80}?)了?吗[?？。]?$/u.exec(input)
   const overview=/^(?:(?:我)?(?:复习|学)到哪(?:里|儿)?了|我还有哪些盲区|还有哪些没练过)[?？。]?$/u.test(input)
-  if(!save && !overview && !review && !/^(?:只看题目|只看题面|接着上次那题|继续上次那题)[。！!]?$/u.test(input)) return
+  if(!save && !overview && !review && !gate && !/^(?:只看题目|只看题面|接着上次那题|继续上次那题)[。！!]?$/u.test(input)) return
   if(save && !topic) return {text:'请先打开要接着做的题目。'}
   const api=store.conversation()
   const current=api.resume(topic?{topic}:{})
-  if(!current.version) return {text:'没有可接续的题目。'}
-  if(overview || review) {
+  if(!current.version) return gate?undefined:{text:'没有可接续的题目。'}
+  if(overview || review || gate) {
     const plan=api.guide({topic:current.topic,exam:/国家电网|国网/.test(current.topic)})
     if(plan.status==='skipped') return {text:'没有可接续的题目。'}
+    if(gate) {
+      const name=gate[1].trim()
+      const exact=plan.nodes?.find(n=>n.name===name)
+      const matches=exact?[exact]:plan.nodes?.filter(n=>name.length>=2 && n.name.includes(name))
+      if(matches?.length!==1) return
+      const text=readinessSummary(plan,matches[0].name)
+      if(text) return {topic:current.topic,text}
+      return
+    }
     const ready=store.prep.read(current.topic).status==='ready'
     if(review) return {topic:current.topic,text:reviewSummary(current,plan)+
       (ready && plan.reviewNode===plan.next?'\n已备好，说“做备好的题”开始。':'')}
     return {topic:current.topic,text:studySummary(current,plan)+(ready?'\n已准备一道练习，说“做备好的题”就能开始。':'')}
   }
+  if(!current.nextExercise && !prepared) return {topic:current.topic,text:save?
+    '当前没有题面，未保存草稿。':'上次只保存了作答，还没出下一题。可以说“继续学习”。'}
   const refs=current.sources?.filter(s=>s.role==='nextExercise')??[]
   const changed=refs.some(s=>s.needsCheck || s.review?.decision==='superseded' || s.replacement)
   const lines=[current.topic,current.nextExercise]

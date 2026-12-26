@@ -17,13 +17,21 @@ import { eligible,extract,correctionTarget,narrowTarget } from './modules/profil
 import { startWorker } from './background.mjs'
 import { learningOptions,root,workspace,instructions,cwd } from './learning.mjs'
 
-export async function approveUpdate(p,confirm) {
+export async function approveUpdate(p,confirm,onStage) {
   const meta=p._meta
   if (!confirm || p.serverName!=='toknow' || p.mode!=='form' ||
       meta?.codex_approval_kind!=='mcp_tool_call' || meta.tool_name!=='save_learning')
     return {action:'decline'}
   const parsed=snapshot.safeParse(meta.tool_params)
-  if (!parsed.success || await confirm(parsed.data)!==true) return {action:'decline'}
+  if (!parsed.success) {
+    const issue=parsed.error.issues[0]
+    const fields=['topic','attempt','assistance','exercise','nextExercise','expectedVersion','basis','assessment',
+      'node','probe','support','result','error','change','explanation','steps','citations','course']
+    const path=issue.path.filter(x=>fields.includes(x)).join('_')||'request'
+    onStage?.('save_invalid_'+path+'_'+issue.code)
+    return {action:'decline'}
+  }
+  if (await confirm(parsed.data)!==true) return {action:'decline'}
   return {action:'accept',content:{}}
 }
 
@@ -176,7 +184,7 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
             return approved===true && valid()?{action:'accept',content:{}}:{action:'decline'}
           }
         }
-        const answer=await approveUpdate(p,confirm)
+        const answer=await approveUpdate(p,confirm,onStage)
         if (!valid()) return {action:'decline'}
         if (answer.action==='accept') current.approved.add(operation(p._meta.tool_params).requestId)
         return answer

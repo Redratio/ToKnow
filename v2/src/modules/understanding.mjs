@@ -35,10 +35,11 @@ export function understanding(rows,now) {
   const proof=[],missing=[]
   let explanation,transfer,retention,streak=0,recovering=false
   const interval=()=>intervals[Math.min(intervals.length-1,Math.max(0,streak-Number(recovering)))]
-  const seen=new Set()
+  const seen=new Set(),assisted=new Set()
   for(const e of events.toReversed()) {
     const novel=e.task && !seen.has(e.task)
     if(e.task) seen.add(e.task)
+    if(e.task && ['hint','solution'].includes(e.help)) assisted.add(e.task)
     if(e.error==='concept' || e.error==='boundary' || (e.result==='incorrect' && e.error!=='slip')) {
       recovering ||= !!transfer
       streak=0
@@ -51,8 +52,8 @@ export function understanding(rows,now) {
       transfer=retention=undefined
       if(e.help==='solution') explanation=undefined
     }
-    if(!e.independent || !e.support) continue
-    if(e.probe==='explain' && !explanation) explanation=e
+    if(!e.independent || !e.support || e.component) continue
+    if(e.probe==='explain' && !explanation && !assisted.has(e.task)) explanation=e
     if(e.probe==='transfer' && e.change && novel && explanation && !transfer)
       transfer=e
     if(e.probe==='recall' && novel && transfer && e.at-(retention??transfer).at>=interval()*day) {
@@ -68,6 +69,7 @@ export function understanding(rows,now) {
   if(last.error==='slip') state='checkStep'
   else if(last.error==='boundary') state='checkBoundary'
   else if(last.result==='incorrect'||last.help==='solution'||last.error==='concept') state='rebuild'
+  else if(last.result==='partial' && last.help==='none') state='checkStep'
   else if(!last.independent) state='guided'
   else if(!explanation) state='checkReason'
   else if(!transfer) state='checkTransfer'
@@ -82,10 +84,17 @@ export function understanding(rows,now) {
       ['counterexample','换情境，让本人先作预测，再解释能区分两种理解的现象。']:
       recallStyles[streak%recallStyles.length]
   const review={days,anchor:anchor.version,streak,recovering:recovering && streak<2,
+    ...(last.component && last.independent && !established?
+      {nextCheck:explanation?'这次只验证了局部步骤。把它放回一道完整变式，独立应用。':
+        '这次只验证了局部步骤。回到完整任务，独立解释各步如何衔接。'}:{}),
+    ...(state==='checkReason' && assisted.has(last.task)?
+      {nextCheck:'这道题用过帮助。换一题独立解释理由，再判断能否迁移。'}:{}),
     ...(state==='guided' && missing.includes('transfer')?{nextCheck:missing.includes('explain')?
       '先不用提示独立说明理由，再换情境检验能否应用。':'先撤掉提示，换情境独立应用已说明的原理。'}:{}),
     ...(established?{strategy,instruction}:{})}
-  return {state,proof,missing,lastHelp:last.help,...(priorError?{priorError}:{}),evidence:[...new Set([last.version,...proof.map(p=>p.version)])],
+  const component=last.component && {name:last.component,version:last.version,result:last.result,
+    independent:last.independent && !!last.support}
+  return {state,proof,missing,lastHelp:last.help,...(component?{component}:{}),...(priorError?{priorError}:{}),evidence:[...new Set([last.version,...proof.map(p=>p.version)])],
     review,reviewAt:new Date(due).toISOString(),due:now>=due}
 }
 

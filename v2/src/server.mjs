@@ -58,7 +58,8 @@ server.registerTool('resume_learning',{
 if (shared) {
   server.registerTool('save_learning',{
     description:'保存明确的学习进展。先读版本。course 为确认的课程结构并创建复习计划。assessment 为本题知识点和作答判断，更正用 replaces。综合题追加 steps 最多三步，每步独立摘录 support，受阻用 uncertain 和 blockedBy，迁移可用 combines 指明依赖的前步。exercise 是本题，nextExercise 是下一题。citations 传 read_material 核实的 uid、version、section、逐字 quote 和可选绝对 offset。role 指对应题目或 concept。kind 区分教材原题 original、改编 adapted、参考 reference。verify_material 或 verify_course 表示未保存，先核对。禁止私密、停记内容。',
-    inputSchema:conversation?snapshot:snapshot.omit({exercise:true,citations:true,course:true,assessment:true,steps:true,inProgress:true,returnToDraft:true}),
+    inputSchema:conversation?snapshot:snapshot.omit({exercise:true,citations:true,course:true,assessment:true,steps:true,inProgress:true,returnToDraft:true})
+      .extend({nextExercise:change.shape.attempt}),
     annotations:{idempotentHint:true,destructiveHint:false}
   },reply(args=>{
     if ([args.topic,args.attempt,args.nextExercise].some(s=>wantsPrivacy(s)||likelySensitive(s))) return {status:'skipped'}

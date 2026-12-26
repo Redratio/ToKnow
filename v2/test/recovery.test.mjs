@@ -1,81 +1,148 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {existsSync,mkdtempSync,rmSync,mkdirSync} from 'node:fs'
-import {join} from 'node:path'
+import {mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
-import {DatabaseSync} from 'node:sqlite'
-import {databaseName,migrationSQL} from '../src/db/database.mjs'
+import {join} from 'node:path'
 import {openStore} from '../src/store.mjs'
-import {recover,pending} from '../src/recover.mjs'
-import {dispatch} from '../src/notifications.mjs'
+import {operation} from '../src/modules/approval.mjs'
+import {practiceShortcut} from '../src/practice.mjs'
+import {recordingIntent} from '../src/core/privacy.mjs'
+import {learningOpening} from '../src/core/continuity.mjs'
+import {describeUpdate} from '../src/confirmation.mjs'
+import {checkpoint,topic,node,next,question,transferQuestion} from './recovery-fixture.mjs'
 
-const name='login'
-const task={category:'task',title:'样本',remindAt:'2025-01-01T08:00:00+08:00'}
-function fixture(t) {
-  const dir=mkdtempSync(join(tmpdir(),'toknow-recovery-'))
-  t.after(()=>rmSync(dir,{recursive:true,force:true,maxRetries:5}))
-  return dir
-}
-function use(dir,fn) {
-  const db=openStore(dir,name)
-  try {return fn(db)} finally {db.close()}
-}
-test('missing, empty, cancelled and completed queues require no background process',async t=>{
-  const dir=fixture(t)
-  const idle=async()=>assert.equal(await recover(dir,name,{start:assert.fail}),'idle')
-  await idle()
-  assert.equal(existsSync(join(dir,name)),false)
-  use(dir,db=>db.daily.create({...task,remindAt:null}))
-  await idle()
-  for(const change of [{remindAt:null},{done:true}]) {
-    use(dir,db=>{
-      const {uid}=db.daily.create(task)
-      db.daily.edit({uid,expectedVersion:1,...change})
-    })
-    await idle()
+function setup(t,explained=false) {
+  const root=mkdtempSync(join(tmpdir(),'tk-recovery-'))
+  const stores=[]
+  function open(){
+    const store=openStore(root,'learning')
+    stores.push(store)
+    return store
   }
+  const db=open()
+  t.after(()=>{for(const s of stores) s.close();rmSync(root,{recursive:true,force:true,maxRetries:5})})
+  const api=db.conversation()
+  checkpoint(api,explained)
+  const guide=()=>api.guide({topic})
+  const brief=()=>api.guide({topic,lesson:{mode:'practice'}})
+  const ask=async(store=db)=>(await practiceShortcut(store,'我现在能开始学节点电压法了吗？',topic)).text
+  function answer(exercise,probe,extra={}) {
+    const attempt='合成作答依据'
+    return {topic,expectedVersion:api.resume({topic}).version,basis:'observed',assistance:'none',exercise,attempt,
+      assessment:{node,result:'correct',probe,support:attempt,...(probe==='transfer'?{change:'改变条件'}:{}),...extra}}
+  }
+  const save=q=>assert.equal(api.save(operation(q)).status,'saved')
+  return {db,open,api,guide,brief,ask,answer,save}
+}
+
+test('stop without another exercise, reopen at the new node and revisit the prerequisite when due',async t=>{
+  const {open,api,guide,brief,ask,answer,save}=setup(t)
+  assert.equal(brief().targetProbe,'explain')
+  assert.deepEqual(guide().nodes[1].waitingFor,[node])
+  assert.match(await ask(),/说明理由/)
+  save({...answer(question,'explain'),nextExercise:transferQuestion})
+  assert.equal(brief().targetProbe,'transfer')
+  assert.match(await ask(),/换个情境/)
+  const last=answer(transferQuestion,'transfer')
+  const {topic:_,...preview}=last
+  assert.equal(api.guide({topic,preview,lesson:{mode:'practice'}}).node,next)
+  assert.equal(guide().nodes[1].canStart,false)
+  assert.deepEqual(operation(last),operation({...last,nextExercise:''}))
+  assert.match(describeUpdate(operation(last)),/只保存/)
+  save(last)
+  const other=open()
+  assert.match(await ask(other),/^可以开始.*再复核/)
+  assert.match((await practiceShortcut(other,'只看题面',topic)).text,/还没出下一题/)
+  assert.equal(other.conversation().guide({topic}).next,next)
+  const due=Date.parse(guide().nextReview)
+  t.mock.method(Date,'now',()=>due)
+  assert.equal(guide().nodes[1].canStart,true)
+  assert.equal(guide().nodes[1].reviewFirst,true)
+  assert.equal(brief().targetProbe,'recall')
+  assert.match(await ask(other),/先用一道新题/)
+  save(answer('跨天复核','recall'))
+  assert.equal(api.annotate({topic,version:8,expectedRevision:0,happened:new Date(due).toISOString(),
+    basis:'explicit',description:'模拟隔天'}).status,'saved')
+  assert.equal(guide().nodes[0].state,'retained')
+  assert.equal(guide().next,next)
+  assert.match(await ask(other),/已完成先修知识的隔天复核/)
 })
-test('login preflight neither migrates a v12 database nor opens an unrelated database for writing',async t=>{
-  const dir=fixture(t)
-  mkdirSync(join(dir,name))
-  const file=join(dir,name,databaseName)
-  const db=new DatabaseSync(file)
-  try {
-    for(let i=1;i<=12;i++) db.exec(migrationSQL(i))
-    db.exec('PRAGMA user_version=12')
-    assert.equal(pending(dir,name),false)
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version,12)
-    db.exec('PRAGMA application_id=123')
-    await assert.rejects(recover(dir,name),/UNKNOWN_DATABASE/)
-  } finally {db.close()}
+test('old hint or digit swaps cannot establish independent evidence, nor can a bare right answer',async t=>{
+  const {api,brief,answer,save,guide}=setup(t)
+  const original=api.resume({topic}).exercise
+  const repeat=original.replace('4 A','7 A')
+  save(answer(repeat,'explain'))
+  assert.equal(guide().nodes[0].state,'checkReason')
+  assert.equal(brief().exercise,undefined)
+  assert.match(brief().preparation.check,/用过帮助/)
+  const b=brief()
+  assert.ok(api.guide({topic,lesson:{mode:'practice',candidate:{version:b.version,node,action:b.action,
+    question:repeat}}}).issues.includes('repeat_or_number_swap'))
+  save(answer(question,'explain'))
+  save(answer(question.replaceAll('2 A','8 A'),'transfer'))
+  save(answer(transferQuestion,'transfer',{support:undefined}))
+  assert.equal(guide().nodes[1].canStart,false)
+  assert.equal(guide().nodes[0].state,'checkTransfer')
 })
-test('restart restores overdue work once, preserves future alarms and skips delivered ones',async t=>{
-  const dir=fixture(t)
-  const at=Date.parse(task.remindAt)
-  use(dir,db=>{
-    db.daily.create(task)
-    db.daily.create({...task,title:'稍后',remindAt:new Date(at+3600000).toISOString()})
-  })
-  const sent=[]
-  const restart=now=>recover(dir,name,{start:async (root,space)=>{
-    const db=openStore(root,space)
-    try {
-      await dispatch(db.attention,()=>sent.push(now),()=>now)
-      return true
-    } finally {db.close()}
-  }})
-  assert.equal(await restart(at+2000),'running')
-  assert.equal(await restart(at+3000),'running')
-  assert.equal(await restart(at+3600000),'running')
-  assert.equal(await restart(at+3601000),'idle')
-  assert.deepEqual(sent,[at+2000,at+3600000])
+test('error on the new node leaves old proof intact until there is actual counterevidence',async t=>{
+  const {guide,answer,save,ask}=setup(t,true)
+  save(answer(transferQuestion,'transfer'))
+  save(answer('后续题','routine',{node:next,result:'incorrect',error:'concept'}))
+  assert.equal(guide().nodes[0].state,'demonstrated')
+  assert.equal(guide().next,next)
+  save(answer('先修反例','routine',{result:'incorrect',error:'boundary'}))
+  assert.equal(guide().nodes[1].canStart,false)
+  assert.match(await ask(),/失效/)
+  assert.equal(guide().next,node)
 })
-test('temporary startup failures retry with bounds and recheck the queue',async t=>{
-  const dir=fixture(t)
-  const {uid}=use(dir,db=>db.daily.create(task))
-  const delays=[]
-  await assert.rejects(recover(dir,name,{start:async()=>false,sleep:ms=>delays.push(ms)}),/START_FAILED/)
-  assert.deepEqual(delays,[2000,8000,30000])
-  const result=await recover(dir,name,{start:async()=>false,sleep:()=>use(dir,db=>db.daily.edit({uid,expectedVersion:1,done:true}))})
-  assert.equal(result,'idle')
+test('omitting the next exercise cannot manufacture a draft or lose a required reference',t=>{
+  const {api,answer}=setup(t,true)
+  const q=answer(transferQuestion,'transfer')
+  for(const change of [{inProgress:true},{assessment:undefined},{returnToDraft:1},
+    {citations:[{role:'nextExercise',uid:crypto.randomUUID(),version:1,section:1,kind:'reference',quote:'测试'}]}])
+    assert.equal(api.save(operation({...q,...change})).status,'verify_course')
+  assert.equal(api.resume({topic}).version,6)
+})
+test('an isolated subskill can neither establish whole-task mastery nor postpone a due review',async t=>{
+  const {api,answer,save,brief,guide,db}=setup(t,true)
+  const component='局部步骤'
+  save(answer('局部变式','transfer',{component}))
+  assert.equal(guide().nodes[1].canStart,false)
+  assert.equal(brief().preparation.component.independent,true)
+  assert.match(brief().preparation.check,/完整变式/)
+  assert.match((await practiceShortcut(db,'我复习到哪了',topic)).text,/已独立完成局部步骤/)
+  save(answer(transferQuestion,'transfer'))
+  const due=Date.parse(guide().nextReview)
+  t.mock.method(Date,'now',()=>due+100)
+  save(answer('只检验一个步骤','recall',{component}))
+  assert.equal(api.annotate({topic,version:9,expectedRevision:0,happened:new Date(due).toISOString(),
+    basis:'explicit',description:'模拟隔天'}).status,'saved')
+  assert.equal(guide().nodes[0].state,'demonstrated')
+  assert.equal(guide().action,'recall')
+  assert.equal(guide().nodes[0].review.streak,0)
+  assert.equal(Date.parse(guide().nextReview),due)
+})
+test('partial first attempt, prompted correction, isolated drill and full explanation have separate effects',t=>{
+  const {answer,save,guide,brief}=setup(t,true)
+  save(answer(transferQuestion,'transfer'))
+  save(answer('新技能整题','routine',{node:next,result:'partial'}))
+  assert.equal(brief().action,'selfCheck')
+  save({...answer('新技能整题','routine',{node:next,assistedAt:'支路电流'}),assistance:'hint'})
+  assert.equal(brief().action,'fadeHints')
+  const sub=answer('拆出的局部练习','explain',{node:next,component:'支路电流'})
+  assert.match(describeUpdate(operation(sub)),/只检验局部步骤/)
+  save(sub)
+  assert.equal(brief().targetProbe,'explain')
+  assert.equal(brief().exercise,undefined)
+  assert.deepEqual(guide().nodes[1].proof,[])
+  save(answer('完整新题','explain',{node:next}))
+  assert.equal(brief().targetProbe,'transfer')
+  assert.equal(guide().nodes[0].state,'demonstrated')
+})
+test('continuation is not a new subject, and hiding the question does not cancel an explicit save',()=>{
+  assert.deepEqual(learningOpening('继续学习，先来一道小题。'),{resume:true,exercise:true})
+  assert.equal(learningOpening('继续学习电路').topic,'电路')
+  assert.equal(recordingIntent('今天不展示题面。保存后帮我确认进度。'),'normal')
+  assert.equal(recordingIntent('今天不展示题面。保存后帮我确认进度。这句话别记录。'),'once')
+  assert.equal(recordingIntent('今天不展示题面也不要保存。'),'pause')
 })

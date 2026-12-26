@@ -57,6 +57,8 @@ export function learning({sql,transaction,view},catalog,canDerive,policy,onProgr
   function write(input,channel,agent) {
     if (input?.policy === 'skip') return {status:'skipped'}
     const item = change.parse(input)
+    if(!item.nextExercise && (!item.assessment || item.inProgress || item.returnToDraft ||
+        item.citations?.some(c=>c.role==='nextExercise'))) return {status:'verify_course'}
     if([item.topic,item.attempt,item.nextExercise].some(containsSecret)) return {status:'skipped'}
     if(item.exercise && (recordingIntent(item.exercise)!=='normal' || likelySensitive(item.exercise))) return {status:'skipped'}
     const {citations,...progress}=item

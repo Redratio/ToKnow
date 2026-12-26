@@ -5,6 +5,7 @@ const name=z.string().trim().min(1).max(120)
 // Narrow hints for routing only. Free-form requests stay with the assistant.
 export function learningOpening(text) {
   const s=text.trim()
+  if(/^(?:继续|接着)(?:学习|学)(?:吧)?(?=[，,。！!？?]|$)/u.test(s)) return {resume:true,exercise:true}
   if(/^(?:继续|接着)(?:吧|学习|学)?[。！!？?]?$/u.test(s)) return {resume:true}
   if(/^(?:(?:继续|接着|回到)(?:做|练)?)?(?:上一题|下一题|上次那题|上次的练习|上次的进度)(?:吧|[。！!？?，,]|$)/u.test(s))
     return {resume:true,exercise:true}
