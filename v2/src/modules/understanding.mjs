@@ -112,6 +112,7 @@ export function understanding(rows,now) {
     independent:last.independent && !!last.support}
   return {state,proof,missing,...gap,lastHelp:last.help,...(component?{component}:{}),...(priorError?{priorError}:{}),evidence:[...new Set([last.version,...proof.map(p=>p.version)])],
     ...(explanation && !transfer && recheck?{recheck}:{}),
+    difficulty:last.difficulty??(!transfer && recheck?events.find(e=>e.version===recheck)?.difficulty:undefined),
     review,reviewAt:new Date(due).toISOString(),due:now>=due}
 }
 

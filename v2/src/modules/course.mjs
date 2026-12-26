@@ -44,6 +44,7 @@ export const course=z.object({scope:line,sources:z.array(source).max(12),nodes:z
         r.nodes.every(k=>c.nodes.some(n=>n.name===k))))) &&
     new Set(c.sources.map(s=>s.url)).size===c.sources.length,'Invalid prerequisites or sources')
 export const assessment=z.object({node:name,result:z.enum(['correct','partial','incorrect','uncertain']),
+  difficulty:z.enum(['polarity','direction','units','reference','condition','balance','sign','knownUnknown']).optional(),
   component:name.optional(),
   assistedAt:line.optional(),explanation:z.string().trim().min(1).max(600)
     .refine(s=>recordingIntent(s)==='normal' && !likelySensitive(s)).optional(),
@@ -158,7 +159,8 @@ export function guidance(sql,q,allowed,services,now=Date.now(),history=historyRe
   const upcoming=nodes.filter(n=>n.reviewAt && n.canStart && !n.reviewFirst)
     .sort((a,b)=>a.reviewAt.localeCompare(b.reviewAt))[0]
   const due=upcoming?.reviewAt
-  const next=choices.find(n=>n.name===queue[0]?.node) ??
+  const requested=q.lesson?.mode==='practice' && q.lesson.focus?nodes.find(n=>n.name===q.lesson.focus):undefined
+  const next=requested ?? choices.find(n=>n.name===queue[0]?.node) ??
     (services?.prepareAhead && Date.parse(due)<=now+day?upcoming:undefined)
   const dayKey=new Date(now-new Date(now).getTimezoneOffset()*60000).toISOString().slice(0,10)
   const tasks=q.today && services?services.daily.find({category:'task',day:dayKey,limit:20}).items??[]:[]
@@ -170,7 +172,7 @@ export function guidance(sql,q,allowed,services,now=Date.now(),history=historyRe
   const minutes=q.minutes??(/没空|没时间/.test(time)?0:Math.floor(available))
   const low=q.energy?q.energy==='low':hints.some(x=>x.facet==='精力' && /很累|有点累|疲惫|没什么精神/.test(x.statement))
   const budget=Math.min(minutes,low?8:tasks.length>=3?12:25)
-  const action=!next?'rest':!budget?'rest':['demonstrated','retained'].includes(next.state)?'recall':
+  const action=!next?'rest':!budget?'rest':requested?.waitingFor?'diagnose':['demonstrated','retained'].includes(next.state)?'recall':
     ({unknown:'diagnose',checkReason:'explain',checkStep:'selfCheck',checkBoundary:'boundary',guided:'fadeHints',rebuild:'workedExample',checkTransfer:'variation'})[next.state]
   const lesson=teaching(action,budget)
   if(action==='variation' && budget>10 && next.requires.length)

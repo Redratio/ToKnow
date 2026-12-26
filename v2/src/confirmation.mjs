@@ -72,6 +72,7 @@ export function describeUpdate(q) {
     if(a.error) lines.push('待核查错因  '+({slip:'步骤失误',concept:'概念理解',boundary:'适用条件'})[a.error])
     if(a.assistance) lines.push('本步帮助  '+help[a.assistance])
     if(a.assistedAt) lines.push('具体帮助  '+quote(a.assistedAt))
+    if(a.difficulty) lines.push('备课可用错因  '+({polarity:'极性',direction:'方向',units:'单位',reference:'参考点',condition:'适用条件',balance:'守恒',sign:'符号',knownUnknown:'已知与未知'})[a.difficulty])
     if(a.explanation) lines.push('为这次作答准备的讲解  '+quote(a.explanation))
     if(a.blockedBy) lines.push('受前一步影响  '+quote(a.blockedBy))
     if(a.combines) lines.push('联合应用  '+a.combines.map(quote).join('、'))

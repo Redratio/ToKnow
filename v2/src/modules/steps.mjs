@@ -25,6 +25,8 @@ export function validSteps(item,nodes) {
   const names=new Set(),proof=new Set()
   for(const a of parts) {
     if(!nodes.some(n=>n.name===a.node) || names.has(a.node)) return false
+    if(a.difficulty && (!a.support || a.blockedBy || a.probe==='explore' || item.basis==='inference' ||
+      !(a.error || ['partial','incorrect'].includes(a.result) || ['hint','solution'].includes(a.assistance??item.assistance)))) return false
     if(a.component && (!a.support || a.blockedBy || a.component===a.node || a.combines)) return false
     if(a.probe==='explore' && (a.result!=='uncertain' || !a.component || a.error ||
         (a.replaces && item.basis!=='correction'))) return false

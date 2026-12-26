@@ -73,7 +73,7 @@ export function readinessSummary(plan,name) {
       checkReason:'需要独立解释理由，只有结果还不够。',
       checkTransfer:'已能独立解释，还要换个情境独立应用一次。',
     })[n.state]??'还需要独立作答。'
-    return '建议先核对「'+n.name+'」，再开始「'+target.name+'」。'+reason+
+    return '可以边学「'+target.name+'」边核对「'+n.name+'」。'+reason+
       (waiting.length>1?'另有 '+(waiting.length-1)+' 项先修待核对。':'')
   }
   if(!target.canStart) return

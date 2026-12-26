@@ -35,6 +35,29 @@ function setup(t,explained=false) {
   return {db,open,api,guide,brief,ask,answer,save}
 }
 
+test('start the next topic early, embed one prerequisite and recheck only the missed step',async t=>{
+  const {api,guide,answer,save,brief,db,ask}=setup(t,true)
+  assert.match(await ask(),/边学/)
+  const lesson={mode:'practice',focus:next}
+  const selected=api.guide({topic,lesson})
+  assert.equal(selected.node,next)
+  assert.equal(selected.preparation.integrate.node,node)
+  assert.equal(api.guide({topic,lesson:{...lesson,focus:'不存在'}}).status,'verify_focus')
+  assert.equal(api.guide({topic,minutes:3,lesson}).format,'oneQuestion')
+  assert.equal(guide().nodes[1].canStart,false)
+  const first=answer(transferQuestion,'transfer',{result:'partial',difficulty:'direction'})
+  save({...first,steps:[{node:next,result:'uncertain',blockedBy:node}]})
+  assert.equal(guide().nodes[1].state,'unknown')
+  save({...answer(transferQuestion,'transfer',{difficulty:'direction'}),assistance:'hint'})
+  assert.equal(brief().difficulty,'direction')
+  const packet=db.prep.claim(db.prep.enqueue(topic).token)
+  assert.match(packet.difficulty,/参考方向/)
+  assert.doesNotMatch(JSON.stringify(packet),/合成作答依据|封闭区域/)
+  save(answer('反向测量下重建净流入','transfer'))
+  assert.equal(guide().nodes[1].canStart,true)
+  assert.equal(guide().nodes[0].difficulty,undefined)
+})
+
 test('an unfamiliar extension neither grades the old method nor reschedules its review',t=>{
   const {api,guide,answer,save,brief,db}=setup(t,true)
   const prior=guide()
@@ -48,6 +71,7 @@ test('an unfamiliar extension neither grades the old method nor reschedules its 
   assert.equal(guide().nextReview,prior.nextReview)
   assert.equal(guide().action,'variation')
   assert.equal(brief().preparation.unfamiliar.name,'超节点')
+  assert.match(brief().preparation.scope,/原目标/)
   assert.equal(db.prep.enqueue(topic).status,'skip')
   save(answer(transferQuestion,'transfer'))
   assert.equal(guide().nodes[0].unfamiliar,undefined)

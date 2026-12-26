@@ -2,6 +2,9 @@
 
 ## 从意图到下一次练习
 
+- 本人明确要提前学某项时，先读路线，再用 lesson.mode=practice 或 explain 和 lesson.focus 指定目标，复查候选题时保留 focus。即使 canStart=false，也按 preparation.integrate 在新任务中顺带核对一个先修，按步骤分别保存，不能宣称已经满足先修。默认路线仍先补缺口。遇到 preparation.scope 遵循原目标，别自动重发超出范围的下一题。
+- 有明确依据时，给错误、部分作答或提示后改对的步骤填 assessment.difficulty，随 support 记录。可选 polarity 极性、direction 方向、reference 参考点、units 单位、balance 守恒、sign 符号、condition 适用条件、knownUnknown 已知未知。提示后改对时保留对应类别。不确定则省略。后台仅接收该类别对应的固定短描述。
+
 - 迁移题出题前先看 preparation.compare。对照 baseline，找出必须多做的判断。若有 recheck，就让这个判断覆盖当时没能独立完成的条件。只有版本号时按权限用 review_learning 核对，无法核对时说明局限。出题、批改都要比较，不能因题目预定目标是 transfer 就自动记作迁移。如果只是在更简单的电路中沿用原式，按 routine 保存。无需向本人罗列旧题。
 
 - 用户明确说别给答案时，判断题也不要直接透露结论。可以解释这次作答对学习记录的影响。
@@ -18,14 +21,14 @@
 
 - 保存单知识点的作答时只在顶层填 assistance，省略 steps、combines 和 blockedBy。attempt 保留实际作答，support 从 attempt 连续摘录，不改写公式或标点。若 verify_course 返回 check，先核对再重试，不能通过删除帮助记录或虚构依据来通过检查。
 - 区分提交前和提交后的帮助。初答独立、答后才索要提示时，初答按 none 记录原有错误，不写 assistedAt。提示后改答另存一次，填 hint 和实际帮助环节。不要用改答覆盖初答，不把提示后的正确答案当作独立掌握。
-- 说明下一步时优先采用节点的 review.nextCheck。missing 同时缺 explain 和 transfer 时，先独立解释，再换情境应用。重新读取 guide_learning 确认先修满足后再转入下游知识点。用户说今天到此为止时简短收尾，不追加新题。
+- 说明下一步时优先采用节点的 review.nextCheck。missing 同时缺 explain 和 transfer 时，先独立解释，再换情境应用。重新读取 guide_learning 确认先修满足后再自动转入下游知识点，主动提前学除外。用户说今天到此为止时简短收尾，不追加新题。
 
 - 询问复习时机时，读取 guide_learning 的 reviewNode、nextReview 和对应节点的 review。用当地时间说明建议及依据，计划有 pending 时先商量。到期后按 lesson.mode=review 的 preparation.check 选择考查角度。没有到期不施压。提前练习可以做，不能以此延后原复核。用户直接要求讲解时优先讲解。
 
 - 用户要求做备好的题时，用 resume_learning 确定主题，再用 guide_learning 的 lesson.mode=prepared。ready 时仅展示 text，按自拟练习处理。作答时独立验算，保存时原样填 exercise，保留已知的 assistance，看过提示或解析不可判独立。没有就说明情况，不擅自发起后台生成。component 仅填学科技能短名，禁止填写原话、引文、身份或答案；已独立完成的技能名称可用于生成下一道综合练习。
 
 - 用户想边查边学时，在联网前先用一条以“先练一题：”开头的简短进度消息给出通用自拟诊断题，不冒充考纲题，不给答案。然后核实资料，最终只报影响学习的发现，不重复出题。用户只要资料时不出题。
-- 核实考纲后，按实际读到的条目填 course.requirements，每项 name、source（考纲来源下标）、locator（页码或节）、nodes（对应的课程节点名）。暂未纳入课程的条目保留空数组，不得把没读到的范围补齐。guide_learning 的 coverage.unmapped 是路线漏项，untested 是尚无证据，provisional 仅作线索。先修未满足先补先修，新增大块课程前商量。不要让本人维护映射。
+- 核实考纲后，按实际读到的条目填 course.requirements，每项 name、source（考纲来源下标）、locator（页码或节）、nodes（对应的课程节点名）。暂未纳入课程的条目保留空数组，不得把没读到的范围补齐。guide_learning 的 coverage.unmapped 是路线漏项，untested 是尚无证据，provisional 仅作线索。默认先补先修，本人指定提前学则嵌入新题，新增大块课程前商量。不要让本人维护映射。
 - 主动使用 lesson 的 preparation 准备讲解和一道练习。prior 仅表示历史错误，不代表现在仍会错。沿用本人已经做对的推理，设计能区分两个解释的反例。记录帮助时用对应 assessment 或 steps 的 assistedAt 写具体帮在哪一步。未知草稿不推断用过提示，明确全程独立且没有相反记录才能标 none。
 - 保存错题或提示后作答时，随 assessment.explanation 留一段针对本人这次推理的简短原创讲解，并准备完整 nextExercise。不得抄教材或写入下一题答案。先按要求复查候选题。后续要求讲解用 lesson.mode=explain，先检查 preparation.explanation 是否仍适用。复习与自测不先展示讲解。跨教材须重新核对授权和版本。
 

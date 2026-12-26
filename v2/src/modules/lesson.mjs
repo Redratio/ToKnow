@@ -65,9 +65,13 @@ export function prepareLesson(sql,catalog,policy,q,plan,allowed,history) {
   const explain=mode==='explain'
   const focus=explain && q.lesson.focus?plan.nodes.find(n=>n.name===q.lesson.focus):
     (explain?plan.nodes.find(n=>n.evidence?.[0]===version):undefined)??plan.nodes.find(n=>n.name===plan.next)
-  if(q.lesson.focus && (!explain || !focus)) return {status:'verify_focus'}
+  if(q.lesson.focus && (!['practice','explain'].includes(mode) || focus?.name!==q.lesson.focus)) return {status:'verify_focus'}
   if(!focus || (!explain && plan.action==='rest')) return {status:'rest',nextReview:plan.nextReview}
   const action=explain?'teach':plan.action
+  const pending=new Set(focus.waitingFor)
+  if(pending.size) for(const n of plan.nodes.toReversed())
+    if(pending.has(n.name)) for(const k of n.waitingFor??[]) pending.add(k)
+  const prerequisite=plan.nodes.find(n=>pending.has(n.name) && n.canStart)
   const rows=history(focus.name)
   const recent=rows.find(r=>r.version===focus.evidence?.[0])
   if(candidate) {
@@ -118,11 +122,16 @@ export function prepareLesson(sql,catalog,policy,q,plan,allowed,history) {
     focus.missing.includes('transfer')?'transfer':undefined):
     ({variation:'transfer',explain:'explain',recall:'recall'})[action]
   return {status:'ready',version,node:focus.name,action,minutes:plan.minutes,
+    ...(focus.difficulty?{difficulty:focus.difficulty}:{}),
     ...(probe?{targetProbe:probe}:{}),
     ...(action==='recall'?{review:focus.review,reviewAt:focus.reviewAt}:{}),
     preparation:{...preparationPlan(focus,plan.coverage,recent,action),
+      ...(prerequisite?{integrate:{node:prerequisite.name,missing:prerequisite.missing,
+        check:prerequisite.review?.nextCheck??'请本人独立说明用到的先修关系。',
+        instruction:'直接进入所选主题，把一处先修判断嵌进同一个任务。分步取证，前步卡住时只补这一处。'}}:{}),
       ...(probe==='transfer'?{compare:transferContext(sql,q.topic,focus,rows)}:{}),
-      ...(focus.unfamiliar?{unfamiliar:focus.unfamiliar}:{}),
+      ...(focus.unfamiliar?{unfamiliar:focus.unfamiliar,
+        scope:'先回到原目标，换一道不依赖该新方法的题。只有本人主动要求才展开新方法。'}:{}),
       ...(focus.component && action!=='recall'?{component:focus.component}:{}),
       ...(focus.component?.independent && ['explain','variation'].includes(action)?
         {bridge:'把已会的步骤放回最小完整任务，只多一处推理。定量题只留一个未知量，优先列式并解释，不叠加联立求解。'}:{}),
