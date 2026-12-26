@@ -1,11 +1,18 @@
 import {createServer} from 'node:http'
 import {randomBytes} from 'node:crypto'
-import {readFileSync} from 'node:fs'
+import {readFileSync,readdirSync} from 'node:fs'
+import {readFile} from 'node:fs/promises'
 
 export async function serve(service){
   const key=randomBytes(32).toString('base64url')
+  const cmapDir=new URL('../../node_modules/pdfjs-dist/cmaps/',import.meta.url)
+  const pdfAssets=new Map(readdirSync(cmapDir).filter(name=>name.endsWith('.bcmap'))
+    .map(name=>['/cmaps/'+name,new URL(name,cmapDir)]))
+  for(const file of ['pdf.mjs','pdf.worker.mjs'])
+    pdfAssets.set('/'+file,new URL('../build/'+file,cmapDir))
   const assets=new Map(Object.entries({'/':'index.html','/app.js':'app.js','/style.css':'style.css',
     '/icons.js':'../../node_modules/lucide/dist/umd/lucide.min.js',
+    '/media.js':'media.js',
     '/md.js':'../../node_modules/markdown-it/dist/browser/markdown-it.umd.min.js'
   }).map(([route,file])=>[route,readFileSync(new URL(file,import.meta.url))]))
   let host
@@ -13,9 +20,13 @@ export async function serve(service){
     res.setHeader('Cache-Control','no-store')
     res.setHeader('Referrer-Policy','no-referrer')
     res.setHeader('X-Content-Type-Options','nosniff')
-    res.setHeader('Content-Security-Policy',"default-src 'none'; frame-ancestors 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'")
+    res.setHeader('Content-Security-Policy',"default-src 'none'; frame-ancestors 'none'; script-src 'self'; worker-src 'self'; img-src data: blob:; connect-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'")
     const send=(status,content,type='application/json')=>{res.writeHead(status,{'Content-Type':type+'; charset=utf-8'});res.end(content)}
     if(req.headers.host!==host) return send(403,'{}')
+    if(req.method==='GET' && pdfAssets.has(req.url)){
+      try{return send(200,await readFile(pdfAssets.get(req.url)),req.url.endsWith('.mjs')?'text/javascript':'application/octet-stream')}
+      catch{return send(404,'{}')}
+    }
     if(req.method==='GET' && assets.has(req.url))
       return send(200,assets.get(req.url),req.url==='/'?'text/html':req.url.endsWith('.css')?'text/css':'text/javascript')
     if(req.method!=='POST' || req.headers.origin!=='http://'+host ||
@@ -26,7 +37,7 @@ export async function serve(service){
       let bytes=0
       for await(const chunk of req){
         bytes+=chunk.length
-        if(bytes>100000) return send(413,'{}')
+        if(bytes>(req.url==='/ask'?45*1024*1024:100000)) return send(413,'{}')
         chunks.push(chunk)
       }
       const body=JSON.parse(Buffer.concat(chunks).toString())

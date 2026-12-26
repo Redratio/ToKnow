@@ -32,6 +32,12 @@ test('browser entry limits access to known assets and same-origin requests with 
     assert.match(get.headers.get('content-security-policy'),/frame-ancestors 'none'/)
     assert.ok(!(await get.text()).includes(hash.slice(1)))
     assert.equal((await fetch(origin+'/service.mjs')).status,403)
+    for(const file of ['pdf.mjs','pdf.worker.mjs','cmaps/GB-EUC-H.bcmap']){
+      const asset=await fetch(origin+'/'+file)
+      assert.equal(asset.status,200)
+      assert.ok((await asset.arrayBuffer()).byteLength)
+    }
+    assert.equal((await fetch(origin+'/cmaps/other.bcmap')).status,403)
     const post=headers=>fetch(origin+'/home',{method:'POST',body:JSON.stringify({day}),headers:{'Content-Type':'application/json',...headers}})
     const headers={origin,authorization:'Bearer '+hash.slice(1)}
     assert.equal((await post({origin})).status,403)
@@ -95,6 +101,71 @@ test('working on an already prepared question saves the displayed task with its 
   assert.equal((await call('draft',{...state,attempt:'第一步'})).status,'saved')
   assert.equal(db.resume({topic}).assistance,'hint')
   assert.equal((await home()).study.draft,'第一步')
+})
+test('local books keep the cited edition and cannot be attached without current permission',async t=>{
+  const {db,call,home}=fixture(t)
+  const book={key:'demo',title:'模拟电路',source:'样本',format:'pdf',topics:[topic],body:'样本甲\f样本乙'}
+  const {uid}=db.library.put(book)
+  const ref={uid,version:1,section:2,topic}
+  assert.equal(db.save(operation({topic,expectedVersion:0,basis:'observed',attempt:'样例',assistance:'none',
+    nextExercise:question,citations:[{uid,version:1,section:2,quote:'样本乙',role:'nextExercise',kind:'reference'}]})).status,'saved')
+  assert.equal((await home()).study.sources[0].page,2)
+  assert.equal((await call('materials',{topic,uid})).items.length,2)
+  assert.equal((await call('material',ref)).canQuote,false)
+  assert.match((await call('ask',{topic,version:1,text:'看这段',material:ref})).error,/本机阅读/)
+  db.library.put({...book,expectedVersion:1,body:'样本甲\f替代页'})
+  const old=await call('material',ref)
+  assert.equal(old.current,false)
+  assert.equal(old.quote,'样本乙')
+  assert.equal((await call('material',{...ref,topic:'另一个主题'})).status,'skipped')
+  await call('ask',{text:'/pause'})
+  assert.equal((await call('material',ref)).paused,true)
+})
+
+test('image and book references survive the model turn and respect archive boundaries',async t=>{
+  const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
+  let input,ref
+  async function transport(dir,receive){
+    const threadId='picture'
+    return {close:async()=>{},async request(method,args){
+      if(method==='account/read')return {account:{type:'chatgpt'}}
+      if(method==='thread/start')return {thread:{id:threadId}}
+      if(method==='thread/inject_items')return {}
+      assert.equal(method,'turn/start')
+      input=args.input
+      const turnId='image'
+      const send=(method,data)=>receive({method,params:{threadId,turnId,...data}})
+      send('turn/started',{turn:{id:turnId}})
+      const item=item=>send('item/completed',{item})
+      item({type:'userMessage',id:'input',content:input})
+      item({type:'mcpToolCall',server:'toknow',tool:'read_material',status:'completed',arguments:ref})
+      item({type:'agentMessage',id:'output',text:'看到了截图',phase:'final_answer'})
+      send('turn/completed',{turn:{id:turnId,status:'completed'}})
+      return {turn:{id:turnId}}
+    }}
+  }
+  const {db,call}=fixture(t,{transport})
+  seed(db)
+  const book={key:'b',topics:[topic],title:'模拟题',source:'模拟',format:'text',share:true,body:'资料正文'}
+  ref={topic,uid:db.library.put(book).uid,version:1,section:1}
+  const request={topic,version:1,text:'给点提示',images:[png],material:ref}
+  assert.ok((await call('ask',{...request,images:['https://example.com/picture']})).error)
+  await assert.rejects(call('ask',{...request,images:Array(5).fill(png)}))
+  assert.equal(input,undefined)
+  const result=await call('ask',request)
+  assert.equal(result.archive,'saved')
+  assert.equal(result.sources[0].uid,ref.uid)
+  assert.deepEqual(input[1],{type:'image',url:png})
+  assert.match(input[0].text,/read_material/)
+  assert.doesNotMatch(input[0].text,/资料正文/)
+  const {uid}=(await call('search',{text:'给点提示'})).items[0]
+  const [digest]=(await call('read',{uid})).images
+  assert.equal((await call('image',{uid,digest})).url,png)
+  assert.equal((await call('image',{uid:ref.uid,digest})).status,'skipped')
+  db.library.put({...book,expectedVersion:1,share:false})
+  assert.match((await call('ask',request)).error,/本机阅读/)
+  await call('ask',{text:'/pause'})
+  assert.equal((await call('image',{uid,digest})).paused,true)
 })
 test('approval is bound to a single turn, and the displayed exercise reaches the model',async t=>{
   const injected=[]

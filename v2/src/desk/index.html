@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ToKnow</title><link rel="stylesheet" href="/style.css">
-<script defer src="/icons.js"></script><script defer src="/md.js"></script><script defer src="/app.js"></script></head>
+<script defer src="/icons.js"></script><script defer src="/md.js"></script><script defer src="/app.js"></script><script defer src="/media.js"></script></head>
 <body>
 <header><div class="logo"><svg viewBox="0 0 42 34" aria-hidden="true"><path fill="currentColor" d="M0 2h30l-5 7h-8l-4 23H5L9 9H0zm35 0h7L27 19l12 13H28L17 19z"/></svg>ToKnow</div>
 <span id="mode"></span><nav>
@@ -13,12 +13,17 @@
 <div id="feed"><div id="paper">
 <div id="topic"></div><h1 id="title">ToKnow</h1>
 <div id="question"></div>
+<div id="sources"></div>
 <div id="draftBlock" hidden><div class="caption"><i data-lucide="pencil-line"></i>上次写到这里<button id="reuse">接着写 <i data-lucide="corner-down-left"></i></button></div><div id="draft"></div></div>
 <div id="choices"><button id="go">继续学习 <i data-lucide="arrow-up-right"></i></button><button id="check">上次怎么判的？</button></div>
 </div><div id="messages" aria-live="polite"></div></div>
 <div class="compose"><div id="notice" role="status"></div><div class="input">
+<div id="tray"></div>
 <textarea id="text" rows="2" aria-label="对话输入" placeholder="写下你的想法，或直接说想做什么…"></textarea>
-<div class="actions"><button id="save"><i data-lucide="notebook-pen"></i>存草稿</button><small id="help">Enter 发送 · Shift + Enter 换行</small>
+<div class="actions"><input id="files" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+<button id="attach" title="添加图片，也可以粘贴或拖入" aria-label="添加图片"><i data-lucide="image-plus"></i></button>
+<button id="books" hidden><i data-lucide="book-open"></i>教材</button>
+<button id="save"><i data-lucide="notebook-pen"></i>存草稿</button><small id="help">Enter 发送 · Shift + Enter 换行</small>
 <button id="send" aria-label="发送" title="发送"><i data-lucide="arrow-up"></i></button></div></div></div>
 </section>
 <aside><div class="agendaHead"><h2>日程</h2><button id="today">今天</button><button id="prev" aria-label="前一天"><i data-lucide="chevron-left"></i></button><button id="next" aria-label="后一天"><i data-lucide="chevron-right"></i></button></div>
@@ -27,6 +32,7 @@
 <div id="items"></div><button id="plus"><i data-lucide="plus"></i>添加待办</button>
 <div id="receipt" role="status"></div>
 </aside>
+<aside id="reader" hidden aria-label="教材阅读"><div class="agendaHead"><h2>教材</h2><button id="shelf">目录与搜索</button><button id="fold" aria-label="收起教材"><i data-lucide="x"></i></button></div><div id="pages"></div></aside>
 </main>
 <dialog id="modal"><div class="modalHead"><h2 id="heading"></h2><button id="close" aria-label="关闭"><i data-lucide="x"></i></button></div>
 <div id="content"></div></dialog>

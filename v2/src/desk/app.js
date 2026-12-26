@@ -23,7 +23,7 @@ function open(title,...body){
   if(!modal.open)modal.showModal()
 }
 $('close').onclick=()=>modal.close()
-modal.addEventListener('close',()=>{if(!busy)text.focus()})
+modal.addEventListener('close',()=>{content.replaceChildren();if(!busy)text.focus()})
 function confirmAction(title,message,label='确认'){
   return new Promise(resolve=>{
     let yes=false
@@ -39,11 +39,14 @@ function status(result){
   return result.error??({conflict:'记录已变化，请重新查看。',skipped:'当前权限不允许这次操作。',duplicate:'已有同样的待办。',invalid_request:'请核对日期或提醒时间。',clarify_reminder:'提醒和截止时间不同，请在对话里说明要改哪一个。',unchanged:'内容没有变化。'})[result.status]??'未保存，请核对内容。'
 }
 function updateButtons(){
-  $('save').hidden=paused||!study?.question||study.needsCheck
+  $('save').hidden=paused||!study?.question||study.needsCheck||hasAttachments()
+  $('books').hidden=paused||!study
+  $('attach').disabled=busy
+  $('send').disabled=busy||loadingImages
   $('go').hidden=paused||!study||!!study.question&&!study.prepared
   $('go').firstChild.textContent=study?.prepared?'做备好的题 ':'继续学习 '
   $('check').hidden=paused||!study?.assessed
-  for(const id of ['send','save','pause','go','check','reuse','find']) $(id).disabled=busy
+  for(const id of ['save','pause','go','check','reuse','find']) $(id).disabled=busy
   $('find').hidden=paused
   $('plus').hidden=paused
 }
@@ -53,13 +56,18 @@ async function refresh(agendaOnly=false){
   if(turn!==stamp)return
   if(agendaOnly && paused===r.paused)return drawAgenda(r)
   if(agendaOnly)return refresh()
-  if(r.paused || paused!==undefined && paused!==r.paused){
+  if(paused!==undefined && paused!==r.paused){
     $('messages').replaceChildren()
     $('receipt').replaceChildren()
     content.replaceChildren()
     notice()
   }
+  if(paused && !r.paused)clearAttachments()
+  if(paused!==r.paused || study?.topic!==r.study?.topic)resetReader()
   study=r.study;paused=r.paused;demo=r.demo
+  drawTray()
+  $('sources').replaceChildren()
+  sourceLinks($('sources'),study?.sources)
   $('mode').textContent=paused?'已停记':demo?'本机演示':'本机记录'
   $('pause').querySelector('span').textContent=paused?'恢复记录':'停记'
   $('pause').setAttribute('aria-label',paused?'恢复记录':'暂停记录')
@@ -149,26 +157,36 @@ function message(value,mine=false,local=false){
   return block
 }
 async function ask(value,fromInput=false){
-  if(busy||!value.trim())return
+  const attached=fromInput&&hasAttachments()
+  if(busy||loadingImages||(!value.trim()&&!attached))return
+  if(attached && demo&&!['/pause','/resume'].includes(value)){notice('演示仅预览，未发送。正式工作区可图文提问。');return}
+  const payload=attached?attachmentPayload():{}
   busy=true;updateButtons();notice('正在处理…')
   const change=['/pause','/resume'].includes(value)
   const sent=change?null:message(value,true)
-  if(fromInput)put('')
+  if(attached)showSent(sent)
+  if(fromInput)text.readOnly=true
+  let finished=false
   try {
-    let r=await api('ask',{text:value,...(study?{topic:study.topic,version:study.version}:{})})
+    let r=await api('ask',{text:value,...payload,...(study?{topic:study.topic,version:study.version}:{})})
     while(r.approval){
       const {id,message}=r.approval
       const yes=await confirmAction('请核对本次操作',message,'允许这一次')
       r=await api('answer',{id,yes})
     }
-    if(r.error){sent?.remove();if(fromInput&&!text.value)put(value);notice(r.error);return}
+    if(r.error){sent?.remove();notice(r.error);return}
+    finished=true
+    if(attached && r.local)sent?.remove()
+    else if(fromInput){put('');if(attached)clearAttachments()}
     if(change||r.privateMode!==paused&&!r.once)$('messages').replaceChildren()
-    if(!change)message(r.text,false,r.local)
+    if(!change)sourceLinks(message(r.text,false,r.local),r.sources)
     notice(r.once?'本轮未记录':!r.local&&!r.privateMode&&!['saved','duplicate'].includes(r.archive)?'本轮原文未归档。':'')
     await refresh()
+    if(payload.material && r.local && paused && !change)notice('停记期间无法引用教材，本轮未发送。')
   } catch {
+    if(!finished)sent?.remove()
     notice('连接中断，请核对是否已保存。')
-  } finally {busy=false;updateButtons();text.focus()}
+  } finally {busy=false;text.readOnly=false;updateButtons();text.focus()}
 }
 $('send').onclick=()=>ask(text.value,true)
 text.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('send').click()}}
@@ -176,6 +194,7 @@ $('pause').onclick=()=>ask(paused?'/resume':'/pause')
 $('go').onclick=()=>ask(study.prepared?'做备好的题':'继续学习')
 $('check').onclick=()=>ask('上次怎么判的？')
 $('focus').onclick=()=>{
+  if(!$('reader').hidden){foldReader();return}
   const focus=document.body.classList.toggle('focus')
   $('focus').querySelector('span').textContent=focus?'展开日程':'专注'
   $('focus').title=focus?'展开日程':'收起日程'
@@ -199,6 +218,14 @@ function search(){
       const r=await api('read',{uid:h.uid})
       if(r.user==null){hits.textContent='原文当前不可用。';return}
       hits.replaceChildren(button('← 返回结果',()=>run(before)),node('small','我'),node('pre',r.user))
+      for(const [index,digest] of (r.images??[]).entries()){
+        const view=button('查看原图 '+(index+1),async()=>{
+          const img=await api('image',{uid:h.uid,digest})
+          if(!img.url){view.textContent='原图当前不可用';return}
+          view.replaceWith(picture(img.url))
+        })
+        hits.append(view)
+      }
       if(r.assistant)hits.append(node('small','ToKnow'),node('pre',r.assistant))
       })
       result.prepend(node('small',new Date(h.recordedAt).toLocaleString('zh-CN')))
@@ -213,5 +240,4 @@ function search(){
 $('find').onclick=search
 window.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();search()}})
 window.addEventListener('focus',()=>{if(!busy&&!modal.open)refresh()})
-window.addEventListener('beforeunload',e=>{if(text.value.trim()||busy){e.preventDefault();e.returnValue=true}})
-refresh()
+window.addEventListener('beforeunload',e=>{if(text.value.trim()||busy||hasAttachments()){e.preventDefault();e.returnValue=true}})

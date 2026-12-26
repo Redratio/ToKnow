@@ -1,0 +1,207 @@
+// A pending selection belongs only to this tab. A turn gets a snapshot on Send.
+let pictures=[],citation,loadingImages=false
+const hasAttachments=()=>!!(pictures.length||citation||loadingImages)
+const locator=({topic,uid,version,section,offset})=>({topic,uid,version,section,offset})
+const attachmentPayload=()=>({images:pictures.map(p=>p.url),material:citation&&locator(citation)})
+function picture(url){
+  const img=node('img')
+  img.src=url;img.alt='题图'
+  return img
+}
+function thumbnail(url){
+  const b=button('',()=>open('查看题图',picture(url)),'thumb')
+  b.append(picture(url))
+  return b
+}
+function showSent(block){
+  if(!block)return
+  const strip=node('div',null,'strip')
+  for(const p of pictures)strip.append(thumbnail(p.url))
+  if(citation)sourceLinks(strip,[citation])
+  block.prepend(strip)
+}
+function drawTray(){
+  const tray=$('tray')
+  tray.replaceChildren()
+  for(const [i,p] of pictures.entries()){
+    const remove=button('×',()=>{if(!busy){pictures.splice(i,1);drawTray()}})
+    remove.setAttribute('aria-label','移除图片 '+(i+1))
+    const cell=node('span')
+    cell.append(thumbnail(p.url),remove);tray.append(cell)
+  }
+  if(citation)tray.append(button('引用 · '+labelOf(citation)+' ×',()=>{if(!busy){citation=null;drawTray()}}))
+  if(hasAttachments())tray.append(node('small',loadingImages?'读取中…':demo?'仅本机预览':paused?'发送给模型 · 停记中':'发送给模型并记录 · 请先遮挡隐私'))
+  updateButtons()
+}
+function clearAttachments(){pictures=[];citation=null;drawTray()}
+async function attach(files){
+  if(busy||loadingImages||modal.open||!files.length)return
+  const all=[...pictures,...files]
+  if(all.length>4||all.reduce((n,p)=>n+p.size,0)>32*1024*1024)return notice('每次最多 4 张，合计不超过 32 MB。')
+  loadingImages=true;drawTray()
+  try{
+    const fresh=[]
+    for(const file of files){
+      if(!/^image\/(png|jpeg|webp|gif)$/.test(file.type)||file.size>16*1024*1024)throw Error()
+      const url=await new Promise((ok,fail)=>{
+        const reader=new FileReader()
+        reader.onload=()=>ok(reader.result);reader.onerror=fail;reader.readAsDataURL(file)
+      })
+      await picture(url).decode()
+      fresh.push({url,size:file.size})
+    }
+    pictures.push(...fresh);notice();text.focus()
+  }catch{notice('未添加。请选择有效的 PNG、JPEG、WebP 或 GIF，单张不超过 16 MB。')}
+  finally{loadingImages=false;drawTray()}
+}
+$('attach').onclick=()=>$('files').click()
+$('files').onchange=e=>{attach([...e.target.files]);e.target.value=''}
+document.addEventListener('paste',e=>{
+  if(!modal.open&&e.clipboardData.files.length){e.preventDefault();attach([...e.clipboardData.files])}
+})
+document.addEventListener('dragover',e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault()})
+document.addEventListener('drop',e=>{
+  if(e.dataTransfer.files.length){e.preventDefault();attach([...e.dataTransfer.files])}
+})
+
+const panel=$('reader'),pages=$('pages')
+let generation=0,pdf,docHash
+function labelOf(r){return r.title+(r.page?' · 第 '+r.page+' 页':' · '+(r.heading||'第 '+r.section+' 节'))}
+function sourceLinks(box,sources){
+  if(!sources?.length)return
+  const seen=new Set()
+  for(const r of sources){
+    const key=JSON.stringify(locator(r))
+    if(seen.has(key))continue
+    seen.add(key)
+    box.append(button('查看原文 · '+labelOf(r),()=>readSection(r),'source'))
+  }
+}
+function foldReader(){
+  panel.hidden=true;document.body.classList.remove('reading')
+  text.focus()
+}
+function resetReader(){
+  generation++;foldReader();pages.replaceChildren()
+  pdf?.destroy();pdf=docHash=null
+  citation=null;drawTray()
+}
+function reveal(){
+  panel.hidden=false;document.body.classList.add('reading')
+  panel.scrollTop=0
+  return ++generation
+}
+$('fold').onclick=foldReader
+$('books').onclick=()=>{
+  if(!panel.hidden)return foldReader()
+  if(!pages.childElementCount)return browse()
+  panel.hidden=false;document.body.classList.add('reading')
+}
+$('shelf').onclick=()=>browse()
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!modal.open&&!panel.hidden)foldReader()})
+function browse(uid,title){
+  if(!study||paused)return
+  reveal()
+  const topic=study.topic
+  const input=node('input'),hits=node('div',null,'hits')
+  input.type='search';input.placeholder=uid?'在本书中查找':'搜索当前课程教材'
+  input.setAttribute('aria-label',input.placeholder);input.maxLength=180
+  pages.replaceChildren()
+  if(uid)pages.append(button('← 全部教材',()=>browse()),node('strong',title))
+  pages.append(input,hits)
+  async function run(cursor={},id=++generation){
+    const term=input.value.trim()
+    const r=await api('materials',{topic,uid,text:term||undefined,limit:8,...cursor}).catch(()=>null)
+    if(id!==generation)return
+    hits.replaceChildren()
+    for(const item of r?.items??[]){
+      const b=item.section?button(labelOf(item),()=>readSection({...item,topic})):button(item.title,()=>browse(item.uid,item.title))
+      if(item.quote)b.append(node('small',item.quote))
+      hits.append(b)
+    }
+    if(r?.after||r?.before)hits.append(button('查看更多',()=>run({after:r.after??undefined,before:r.before??undefined})))
+    if(!hits.childElementCount)hits.textContent=!r?'查询未完成，请检查关键词。':term?'没有找到对应段落。':'当前课程没有可读教材。'
+  }
+  let timer
+  input.oninput=()=>{
+    clearTimeout(timer)
+    const id=++generation
+    timer=setTimeout(()=>{if(id===generation)run({},id)},240)
+  }
+  run();input.focus()
+}
+async function readSection(target){
+  if(paused)return
+  const id=reveal(),ref=locator(target)
+  pages.textContent='正在定位…'
+  const r=await api('material',ref).catch(()=>null)
+  if(id!==generation)return
+  if(!r?.quote){pages.textContent='原文当前不可用，请从目录重新选择。';return}
+  const item={...r,topic:ref.topic}
+  const body=node('pre'),controls=node('div',null,'controls'),surface=node('div')
+  if(target.length){
+    const mark=node('mark',r.quote.slice(0,target.length))
+    body.append(mark,r.quote.slice(target.length))
+  }else body.textContent=r.quote
+  const heading=node('div',null,'agendaHead')
+  heading.append(node('h3',r.heading||r.title))
+  pages.replaceChildren(node('small',[r.source,r.edition||'版本 '+r.version,!r.current?'历史版本':'',r.page?'第 '+r.page+' 页':''].filter(Boolean).join(' · ')),
+    heading,surface,body,controls)
+  if(r.canQuote&&study?.topic===ref.topic)heading.append(button('引用提问',()=>{
+    if(busy)return
+    citation=item;drawTray()
+    if(matchMedia('(max-width:740px)').matches)foldReader()
+    text.focus()
+  },'primary'))
+  else heading.append(node('small','仅本机阅读'))
+  if(r.offset>0&&target.offset!=null)controls.append(button('本节开头',()=>readSection({...ref,offset:undefined})))
+  if(r.section>1)controls.append(button('上一节',()=>readSection({...ref,section:r.section-1,offset:undefined})))
+  if(r.nextOffset!=null)controls.append(button('继续阅读',()=>readSection({...ref,offset:r.nextOffset})))
+  else if(r.nextSection)controls.append(button('下一节',()=>readSection({...ref,section:r.nextSection,offset:undefined})))
+  if(!r.page)return
+  surface.onclick=e=>{
+    if(!e.target.matches('canvas,img'))return
+    open(labelOf(r),picture(e.target.src||e.target.toDataURL()))
+  }
+  if(r.sharePages){
+    const img=await api('figure',ref).catch(()=>null)
+    if(id!==generation)return
+    if(img?.url){surface.append(picture(img.url));return}
+  }
+  if(!r.fileHash)return
+  const file=node('input'),hint=node('small','仅在此窗口核对原件，不上传。')
+  file.type='file';file.accept='.pdf';file.hidden=true
+  surface.append(button('定位 PDF 原页',()=>file.click()),file,hint)
+  async function render(selected){
+    try{
+      hint.textContent='正在读取原页…'
+      if(selected){
+        if(selected.size>128*1024*1024){hint.textContent='文件超过教材导入上限，请重选原件。';return}
+        const data=new Uint8Array(await selected.arrayBuffer())
+        const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),n=>n.toString(16).padStart(2,'0')).join('')
+        if(id!==generation)return
+        if(digest!==r.fileHash){hint.textContent='文件与这一版不符，请重选原件。';return}
+        const lib=await import('/pdf.mjs')
+        lib.GlobalWorkerOptions.workerSrc='/pdf.worker.mjs'
+        const task=lib.getDocument({data,useSystemFonts:true,isEvalSupported:false,useWasm:false,
+          cMapUrl:new URL('/cmaps/',location.origin).href,cMapPacked:true})
+        let doc
+        try{doc=await task.promise}catch(err){await task.destroy();throw err}
+        if(id!==generation){await doc.destroy();return}
+        pdf?.destroy();pdf=doc;docHash=digest
+      }
+      const page=await pdf.getPage(r.page)
+      if(id!==generation)return
+      const view=page.getViewport({scale:1})
+      const viewport=page.getViewport({scale:Math.min(1800/view.width,2600/view.height,3)})
+      const canvas=node('canvas')
+      canvas.width=viewport.width;canvas.height=viewport.height
+      await page.render({canvasContext:canvas.getContext('2d'),viewport}).promise
+      page.cleanup()
+      if(id===generation)surface.replaceChildren(canvas)
+    }catch{hint.textContent='无法显示此页，可继续阅读提取的正文。'}
+  }
+  file.onchange=()=>{if(file.files[0])render(file.files[0]);file.value=''}
+  if(docHash===r.fileHash)render()
+}
+refresh()

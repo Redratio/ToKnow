@@ -3,6 +3,8 @@ import {z} from 'zod'
 import {openStore} from '../store.mjs'
 import {workspace} from '../paths.mjs'
 import {chat} from '../chat.mjs'
+import {materialQuery,materialRef} from '../modules/library.mjs'
+import {captureImage,imageInput} from '../images.mjs'
 import {describeUpdate} from '../confirmation.mjs'
 import {agendaLine} from '../agenda.mjs'
 import {withWorker} from '../background.mjs'
@@ -22,8 +24,11 @@ const schema={
   edit:z.object({uid,version,done:z.boolean().optional(),day:day.optional()}).refine(x=>('done' in x)!==('day' in x)),
   search:z.object({text:line.max(256).refine(allowed),before:version.optional()}),
   read:z.object({uid}),
+  image:z.object({uid,digest:z.string().regex(/^[a-f0-9]{64}$/)}),
+  materials:materialQuery,material:materialRef,figure:materialRef,
   draft:z.object({topic:line.max(120),version,question:line.max(2000),attempt:line.max(2000).refine(allowed)}),
-  ask:z.object({text:line.max(16000),topic:line.max(120).optional(),version:version.optional()}),
+  ask:z.object({text:z.string().trim().max(16000),topic:line.max(120).optional(),version:version.optional(),
+    images:z.array(z.string()).max(4).default([]),material:materialRef.optional()}).refine(q=>q.text||q.images.length||q.material),
   answer:z.object({id:uid,yes:z.boolean()})
 }
 function dated(day,time){
@@ -53,7 +58,12 @@ export function desk(dataDir,{demo=false,transport}={}){
     return new Promise(ok=>{
       deliver=ok
       Promise.resolve().then(run).then(result=>({text:result.text,local:result.local,archive:result.archive,
-        privateMode:result.privateMode,once:result.once}),()=>({error:demo?'演示环境只开放本地操作。':'对话未完成，请检查订阅连接和当前进度。'}))
+        sources:(result.reads??[]).flatMap(value=>{
+          const ref=materialRef.safeParse(value)
+          if(!ref.success)return []
+          const r=store.library.forAssistant().read(ref.data)
+          return r.quote?[{...ref.data,title:r.title,heading:r.heading,page:r.page}]:[]
+        }),privateMode:result.privateMode,once:result.once})).catch(()=>({error:demo?'演示环境只开放本地操作。':'对话未完成，请检查订阅连接和当前进度。'}))
         .then(result=>{busy=false;deliver?.(result);deliver=undefined})
     })
   }
@@ -61,7 +71,8 @@ export function desk(dataDir,{demo=false,transport}={}){
     const access=store.access.inspect({uid:id})
     if(!access.visible || access.level!=='ordinary') return
     const r=store.transcripts.read(id)
-    if(r && allowed(r.user) && allowed(r.assistant)) return {user:r.user,assistant:r.assistant,recordedAt:r.recordedAt}
+    if(r && allowed(r.user) && allowed(r.assistant)) return {user:r.user,assistant:r.assistant,recordedAt:r.recordedAt,
+      images:(r.messages??[]).flatMap(m=>m.role==='user'?(m.parts??[]).filter(p=>p.type==='image').map(p=>p.digest):[])}
   }
   function agenda(date){
     const tasks=(store.localDaily.agenda(date).items??[]).map(t=>agendaLine(t,date))
@@ -79,12 +90,27 @@ export function desk(dataDir,{demo=false,transport}={}){
     }
     const paused=store.access.paused()
     if(paused && action!=='ask') return {paused,demo}
+    if(action==='materials')return store.library.find(q)
+    if(action==='material'){
+      const r=store.library.read(q)
+      return {...r,canQuote:!!r.quote && !!store.library.forAssistant().read(q).quote}
+    }
+    if(action==='figure'){
+      const r=store.library.figure(q)
+      return r.bytes?{url:imageInput(Buffer.from(r.bytes)).url}:{status:'skipped'}
+    }
+    if(action==='image'){
+      const r=original(q.uid)?.images.includes(q.digest) && store.transcripts.image(q.uid,q.digest)
+      return r?{url:imageInput(r.bytes).url}:{status:'skipped'}
+    }
     if(action==='agenda')return agenda(q.day)
     if(action==='home'){
       const s=api.resume({})
       const plan=s.version?api.guide({topic:s.topic}):undefined
       const active=session?.preparedQuestion(s.topic)
       const study=s.version && plan?.status!=='skipped'?{topic:s.topic,version:s.version,
+        sources:active?[]:(store.forAssistant('local').resume({topic:s.topic}).sources??[])
+          .filter(x=>x.role==='nextExercise').map(x=>({...x.original,topic:s.topic})),
         assessed:!!api.review({topic:s.topic,limit:10}).entries?.some(r=>r.assessment),
         node:active?.node??plan.next,question:active?.text??s.nextExercise,draft:s.inProgress?s.attempt:undefined,needsCheck:s.needsCheck,
         prepared:!active && !s.inProgress && store.prep.read(s.topic).status==='ready'}:undefined
@@ -123,6 +149,11 @@ export function desk(dataDir,{demo=false,transport}={}){
       return result
     }
     if(action==='ask'){
+      const buffer={size:0,images:new Map()}
+      const images=q.images.map(url=>({type:'image',url}))
+      if(images.some(part=>!captureImage(part,buffer)))return {error:'请检查图片格式与大小。'}
+      if(q.material && (paused || q.topic!==q.material.topic || !store.library.forAssistant().read(q.material).quote))
+        return {error:'该段当前仅可本机阅读，请移除引用。'}
       const s=q.topic && !paused?api.resume({topic:q.topic}):undefined
       if(s && (!s.version || s.version!==q.version)) return {error:'学习进度已变化，请刷新后核对。'}
       return turn(async()=>{
@@ -130,7 +161,7 @@ export function desk(dataDir,{demo=false,transport}={}){
           ...(demo?{transport:async()=>{throw Error('offline')},prepare:async()=>'skip'}:{transport}),
           confirm:update=>confirm(describeUpdate(update)),
           confirmSensitive:()=>confirm('可能含敏感内容。仅本轮发送至当前模型且不记入 ToKnow？')})
-        return session.ask(q.text,{visibleTopic:s?.topic})
+        return session.ask(q.text||(images.length?'请帮我看看题图。':'请讲解所选段落。'),{visibleTopic:s?.topic,images,material:q.material})
       })
     }
   }

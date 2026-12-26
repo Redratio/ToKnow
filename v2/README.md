@@ -2,6 +2,8 @@
 
 [打开日用工作区](dev-notes/desk.md)　双击 [ToKnow.cmd](ToKnow.cmd) 使用正式库，或 [ToKnow-Demo.cmd](ToKnow-Demo.cmd) 在临时库体验。
 
+工作区支持在对话旁查看题目原文和 PDF 页，粘贴、拖放或选择题图。升级后需在 v2 目录运行一次 `npm.cmd install` 安装本地 PDF 阅读组件。
+
 [轻量日程](dev-notes/agenda.md) 在终端说“今天有什么安排”，可直接查看、完成、改期和撤销。
 
 [提前学习的跨会话接续](dev-notes/early-continuation.md) 记录如何切换学习顺序、穿插先修和核对上次判断。
@@ -73,7 +75,7 @@
 在任一入口说“帮我记下 Rust 进度，上题看了解析，下一题练字符串切片”。保存后换到另一入口说“继续 Rust”。两端共用最近进度、纠正和下一题。没有同步整份聊天记录。
 
 - **Codex**　可以在 Study 直接使用，也可以将 [learning](learning/) 作为独立项目打开，或在 v2 运行 `npm.cmd run codex`。如客户端显示信任或写入确认，核对后再决定。
-- **ToKnow**：在 v2 目录运行 `npm.cmd run chat`，通过已登录的 ChatGPT 订阅进行文字对话。工具要求确认时会显示待保存内容，输入 y 只同意这一次。输入 /exit 退出。尚无图形界面。
+- **ToKnow 终端** 在 v2 目录运行 `npm.cmd run chat`，通过已登录的 ChatGPT 订阅进行文字对话。工具要求确认时会显示待保存内容，输入 y 只同意这一次。输入 /exit 退出。图文对话请使用日用工作区。
 
 各入口沿用用户主目录下的 `.toknow/v2/learning`。learning 是保留的工作区目录名，日常笔记和待办独立于学习进度。本地库为明文，不适合放敏感信息。真实对话会发送到模型。首次运行需已安装依赖，参见下节。
 
