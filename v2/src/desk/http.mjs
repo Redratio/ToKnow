@@ -13,6 +13,7 @@ export async function serve(service){
   const assets=new Map(Object.entries({'/':'index.html','/app.js':'app.js','/style.css':'style.css',
     '/icons.js':'../../node_modules/lucide/dist/umd/lucide.min.js',
     '/media.js':'media.js',
+    '/resume.js':'resume.js',
     '/md.js':'../../node_modules/markdown-it/dist/browser/markdown-it.umd.min.js'
   }).map(([route,file])=>[route,readFileSync(new URL(file,import.meta.url))]))
   let host
@@ -37,7 +38,7 @@ export async function serve(service){
       let bytes=0
       for await(const chunk of req){
         bytes+=chunk.length
-        if(bytes>(req.url==='/ask'?45*1024*1024:100000)) return send(413,'{}')
+        if(bytes>(['/ask','/checkpoint'].includes(req.url)?45*1024*1024:100000)) return send(413,'{}')
         chunks.push(chunk)
       }
       const body=JSON.parse(Buffer.concat(chunks).toString())

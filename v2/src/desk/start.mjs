@@ -25,6 +25,8 @@ if(demo){
     course:{scope:'模拟练习',nodes:[{name}],sources:[]},nextExercise}))
   store.save(operation({topic,expectedVersion:1,basis:'observed',assistance:'none',attempt:'先规定从 A 流出为正，再分别写出两条支路的电流。',inProgress:true,nextExercise}))
   store.archive({policy:'record',sourceId:'demo',conversationId:'sample',user:'下次练习先让我自己判断电流方向。',assistant:'好，先看题面，需要时再给提示。'})
+  store.deskState.save({revision:0,text:'',images:[],topic,version:2,learningUid:store.objects.locate('learning',topic).uid,
+    anchor:store.objects.locate('turn','demo').uid})
   store.close()
 }
 const app=await serve(desk(dataDir,{demo}))

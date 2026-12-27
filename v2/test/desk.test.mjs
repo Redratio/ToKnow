@@ -15,7 +15,7 @@ function fixture(t,options={demo:true}){
   const db=openStore(root,'learning')
   const app=desk(root,options)
   t.after(async()=>{await app.close();db.close();rmSync(root,{recursive:true,force:true,maxRetries:5})})
-  return {db,app,call:app.handle,home:()=>app.handle('home',{day})}
+  return {root,db,app,call:app.handle,home:()=>app.handle('home',{day})}
 }
 function seed(db){
   assert.equal(db.save(operation({topic,basis:'observed',attempt:'依据',assistance:'hint',
@@ -85,6 +85,73 @@ test('originals stay local, with pause and classification checked on opening a s
   await call('ask',{text:'/resume'})
   assert.deepEqual((await home()).tasks,[])
 })
+test('restart restores unsent bytes, an independent book position and a citation without advancing the exercise',async t=>{
+  const {root,db,app,call}=fixture(t)
+  seed(db)
+  const url='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
+  const book={topics:[topic],title:'样例',key:'chapter',format:'pdf',source:'模拟文档',body:'样例一\f样例二',share:true}
+  const {uid}=db.library.put(book)
+  const citation={topic,uid,version:1,section:1,offset:0},reader={...citation,section:2,offset:4}
+  const draft={revision:0,topic,version:1,reader,citation,text:'第二条支路还没有写完',images:[{url}]}
+  const saved=await call('checkpoint',draft)
+  assert.equal(saved.status,'saved')
+  await app.close()
+  const again=desk(root,{demo:true})
+  try{
+    const restored=await again.handle('restore',{})
+    assert.equal(restored.draft.text,draft.text)
+    assert.equal(restored.draft.images[0].url,url)
+    assert.deepEqual(restored.draft.reader,reader)
+    assert.equal(restored.draft.citation.section,1)
+    assert.equal((await again.handle('checkpoint',draft)).status,'conflict')
+    const edit={...draft,revision:saved.revision,text:'接着写',images:[{digest:saved.images[0]}]}
+    assert.equal((await again.handle('checkpoint',edit)).status,'saved')
+    assert.equal((await again.handle('restore',{})).draft.images[0].url,url)
+    db.library.put({...book,expectedVersion:1,share:false})
+    const current=await again.handle('restore',{})
+    assert.ok(current.unavailable)
+    assert.equal(current.draft.citation,undefined)
+    assert.deepEqual(current.draft.reader,reader)
+    assert.equal(db.resume({topic}).version,1)
+    assert.equal((await again.handle('recent',{})).items.length,0)
+    await again.handle('checkpoint',{revision:current.revision,text:''})
+    await assert.rejects(again.handle('checkpoint',{...edit,revision:current.revision+1}))
+  }finally{await again.close()}
+})
+test('checkpoint and recall follow pause, secrets, sensitive turns and explicit restrictions',async t=>{
+  const {db,call}=fixture(t)
+  db.archive({sourceId:'last',conversationId:'demo',policy:'record',user:'继续看题',assistant:'好的'})
+  const anchor=db.objects.locate('turn','last').uid
+  const initial={revision:0,text:'接着写',anchor}
+  await call('checkpoint',initial)
+  assert.equal((await call('restore',{})).last.uid,anchor)
+  db.access.configure({target:{uid:anchor},expectedVersion:0,allow:{store:true,assist:false,send:false}})
+  assert.equal((await call('restore',{})).last.reusable,false)
+  assert.match((await call('ask',{previous:anchor,text:'继续'})).error,/不可引用/)
+  db.access.classify({uid:anchor,level:'sensitive',expectedEpoch:db.access.epoch()})
+  assert.equal((await call('restore',{})).last,undefined)
+  await call('ask',{text:'/pause'})
+  for(const action of ['recent','restore','checkpoint'])assert.ok((await call(action,initial)).paused)
+  await call('ask',{text:'/resume'})
+  assert.equal((await call('restore',{})).draft.text,initial.text)
+  for(const text of ['/once 这道题','密码是模拟值','我的体检报告']){
+    const {revision}=await call('restore',{})
+    assert.equal((await call('checkpoint',{revision,text})).status,'blocked')
+    assert.equal((await call('restore',{})).draft.text,'')
+  }
+})
+test('recent history paginates by stable position despite new turns',async t=>{
+  const {db,call}=fixture(t)
+  const add=i=>db.archive({policy:'record',sourceId:'sample'+i,conversationId:'history',user:'样例'+i,assistant:'已读'})
+  for(let i=1;i<=13;i++)add(i)
+  const a=await call('recent',{})
+  assert.equal(a.items.length,10)
+  assert.equal(a.items[0].snippet,'样例13')
+  add(14)
+  const b=await call('recent',{before:a.before})
+  assert.deepEqual(b.items.map(x=>x.snippet),['样例3','样例2','样例1'])
+  assert.equal(b.before,undefined)
+})
 test('working on an already prepared question saves the displayed task with its real help level',async t=>{
   const {db,call,home}=fixture(t)
   seed(db)
@@ -152,8 +219,17 @@ test('image and book references survive the model turn and respect archive bound
   assert.ok((await call('ask',{...request,images:['https://example.com/picture']})).error)
   await assert.rejects(call('ask',{...request,images:Array(5).fill(png)}))
   assert.equal(input,undefined)
-  const result=await call('ask',request)
+  const {revision}=await call('checkpoint',{revision:0,text:request.text,topic,version:1,images:[{url:png}]})
+  const result=await call('ask',{...request,submitted:{revision,reader:ref,folded:true}})
   assert.equal(result.archive,'saved')
+  const restored=await call('restore',{})
+  assert.equal(restored.revision,result.checkpointRevision)
+  assert.equal(restored.draft.text,'')
+  assert.deepEqual(restored.draft.images,[])
+  assert.deepEqual(restored.draft.reader,ref)
+  assert.equal(restored.draft.folded,true)
+  assert.equal(restored.last.uid,result.uid)
+  assert.equal(restored.last.images.length,1)
   assert.equal(result.sources[0].uid,ref.uid)
   assert.deepEqual(input[1],{type:'image',url:png})
   assert.match(input[0].text,/read_material/)

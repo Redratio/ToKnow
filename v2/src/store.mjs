@@ -6,6 +6,7 @@ import { relations } from './core/relations.mjs'
 import { learning,publishLearning } from './modules/learning.mjs'
 import { guidance } from './modules/course.mjs'
 import { archiveModule,publishTurn } from './modules/archive.mjs'
+import {deskState} from './modules/desk-state.mjs'
 import { resources } from './modules/resources.mjs'
 import { library } from './modules/library.mjs'
 import { documents } from './modules/documents.mjs'
@@ -62,7 +63,7 @@ export function services(db) {
     ...progress.public,...messages.public,access:policy.public,
     daily:agenda,localDaily:daily(db,registry,policy,'local'),
     attention:attention(db,policy,progress),
-    conversation:conversations,prep,
+    conversation:conversations,prep,deskState:deskState(db,policy),
     objects:registry.public,relations:relations(db,registry,policy),
     resources:resources(db,registry,policy),documents:documents(db,registry),...queries(db),
     library:library(db,registry,policy,progress),

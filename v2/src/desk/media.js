@@ -1,8 +1,8 @@
 // A pending selection belongs only to this tab. A turn gets a snapshot on Send.
 let pictures=[],citation,loadingImages=false
-const hasAttachments=()=>!!(pictures.length||citation||loadingImages)
+const hasAttachments=()=>!!(pictures.length||citation||loadingImages||previousTurn)
 const locator=({topic,uid,version,section,offset})=>({topic,uid,version,section,offset})
-const attachmentPayload=()=>({images:pictures.map(p=>p.url),material:citation&&locator(citation)})
+const attachmentPayload=()=>({images:pictures.map(p=>p.url),material:citation?locator(citation):undefined,previous:previousTurn?.uid})
 function picture(url){
   const img=node('img')
   img.src=url;img.alt='题图'
@@ -18,24 +18,27 @@ function showSent(block){
   const strip=node('div',null,'strip')
   for(const p of pictures)strip.append(thumbnail(p.url))
   if(citation)sourceLinks(strip,[citation])
+  if(previousTurn)strip.append(node('small','已带上所选的上一轮'))
   block.prepend(strip)
 }
 function drawTray(){
   const tray=$('tray')
   tray.replaceChildren()
   for(const [i,p] of pictures.entries()){
-    const remove=button('×',()=>{if(!busy){pictures.splice(i,1);drawTray()}})
+    const remove=button('×',()=>{if(!busy){pictures.splice(i,1);drawTray();changed()}})
     remove.setAttribute('aria-label','移除图片 '+(i+1))
     const cell=node('span')
     cell.append(thumbnail(p.url),remove);tray.append(cell)
   }
-  if(citation)tray.append(button('引用 · '+labelOf(citation)+' ×',()=>{if(!busy){citation=null;drawTray()}}))
+  if(citation)tray.append(button('引用 · '+labelOf(citation)+' ×',()=>{if(!busy){citation=null;drawTray();changed()}}))
+  if(previousTurn)tray.append(button('附上这轮原话'+(previousTurn.images.length?'和图片':'')+' ×',()=>{if(!busy){previousTurn=null;drawTray()}}))
   if(hasAttachments())tray.append(node('small',loadingImages?'读取中…':demo?'仅本机预览':paused?'发送给模型 · 停记中':'发送给模型并记录 · 请先遮挡隐私'))
   updateButtons()
 }
-function clearAttachments(){pictures=[];citation=null;drawTray()}
+function clearAttachments(){pictures=[];citation=null;previousTurn=null;drawTray()}
 async function attach(files){
-  if(busy||loadingImages||modal.open||!files.length)return
+  if(busy||loadingImages||restoring||!ready&&!paused||modal.open||!files.length)return
+  const epoch=privacyGeneration
   const all=[...pictures,...files]
   if(all.length>4||all.reduce((n,p)=>n+p.size,0)>32*1024*1024)return notice('每次最多 4 张，合计不超过 32 MB。')
   loadingImages=true;drawTray()
@@ -50,9 +53,10 @@ async function attach(files){
       await picture(url).decode()
       fresh.push({url,size:file.size})
     }
-    pictures.push(...fresh);notice();text.focus()
+    if(epoch!==privacyGeneration)return
+    pictures.push(...fresh);notice();text.focus();changed()
   }catch{notice('未添加。请选择有效的 PNG、JPEG、WebP 或 GIF，单张不超过 16 MB。')}
-  finally{loadingImages=false;drawTray()}
+  finally{loadingImages=false;drawTray();if(dirty)flushDesk()}
 }
 $('attach').onclick=()=>$('files').click()
 $('files').onchange=e=>{attach([...e.target.files]);e.target.value=''}
@@ -79,9 +83,11 @@ function sourceLinks(box,sources){
 }
 function foldReader(){
   panel.hidden=true;document.body.classList.remove('reading')
+  changed()
   text.focus()
 }
 function resetReader(){
+  readingRef=undefined
   generation++;foldReader();pages.replaceChildren()
   pdf?.destroy();pdf=docHash=null
   citation=null;drawTray()
@@ -94,13 +100,15 @@ function reveal(){
 $('fold').onclick=foldReader
 $('books').onclick=()=>{
   if(!panel.hidden)return foldReader()
-  if(!pages.childElementCount)return browse()
+  if(!pages.childElementCount)return readingRef?readSection(readingRef):browse()
   panel.hidden=false;document.body.classList.add('reading')
+  changed()
 }
 $('shelf').onclick=()=>browse()
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!modal.open&&!panel.hidden)foldReader()})
 function browse(uid,title){
   if(!study||paused)return
+  readingRef=undefined;changed()
   reveal()
   const topic=study.topic
   const input=node('input'),hits=node('div',null,'hits')
@@ -138,6 +146,7 @@ async function readSection(target){
   if(id!==generation)return
   if(!r?.quote){pages.textContent='原文当前不可用，请从目录重新选择。';return}
   const item={...r,topic:ref.topic}
+  readingRef=locator(item);changed()
   const body=node('pre'),controls=node('div',null,'controls'),surface=node('div')
   if(target.length){
     const mark=node('mark',r.quote.slice(0,target.length))
@@ -149,7 +158,7 @@ async function readSection(target){
     heading,surface,body,controls)
   if(r.canQuote&&study?.topic===ref.topic)heading.append(button('引用提问',()=>{
     if(busy)return
-    citation=item;drawTray()
+    citation=item;drawTray();changed()
     if(matchMedia('(max-width:740px)').matches)foldReader()
     text.focus()
   },'primary'))
@@ -204,4 +213,3 @@ async function readSection(target){
   file.onchange=()=>{if(file.files[0])render(file.files[0]);file.value=''}
   if(docHash===r.fileHash)render()
 }
-refresh()

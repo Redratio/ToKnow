@@ -63,6 +63,14 @@ body.reading main{display:grid;grid-template-columns:minmax(0,1fr) minmax(340px,
 .source{color:var(--blue);padding:7px 0;margin:6px 12px 0 0;text-align:left;font-size:13px}
 #tray,.strip{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 #tray:not(:empty),.strip{margin-bottom:10px}
+#checkpoint{color:var(--muted);font-size:12px;margin:0 3px 8px}
+#checkpoint button{font-size:12px;color:var(--blue);padding:3px 8px}
+#last{margin:-6px 0 8px;max-height:14vh;overflow:auto}
+.past{display:flex;align-items:center;gap:6px}
+.past .preview{display:block;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;font-size:13px;color:var(--muted);padding:6px 3px}
+.past .thumb{min-width:0;flex-shrink:1}
+.past .thumb img{width:46px;max-width:100%;height:34px}
+.past .source{flex-shrink:0;margin:0}
 #tray span{position:relative}
 #tray span button+button{background:var(--ink);color:white;border-radius:50%;width:20px;height:20px;position:absolute;top:-6px;right:-5px}
 .thumb{padding:0}

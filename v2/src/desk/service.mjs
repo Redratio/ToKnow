@@ -17,7 +17,15 @@ const uid=z.string().uuid()
 const version=z.number().int().positive()
 const line=z.string().trim().min(1)
 const allowed=text=>recordingIntent(text)==='normal'&&!likelySensitive(text)
+const digest=z.string().regex(/^[a-f0-9]{64}$/)
+const checkpoint=z.object({
+  revision:z.number().int().nonnegative().safe(),text:z.string().max(16000),
+  topic:line.max(120).refine(allowed).optional(),version:version.optional(),
+  anchor:uid.optional(),picture:uid.optional(),reader:materialRef.optional(),folded:z.boolean().optional(),citation:materialRef.optional(),
+  images:z.array(z.union([z.object({digest}),z.object({url:z.string()})])).max(4).default([])
+})
 const schema={
+  restore:z.object({}),checkpoint,recent:z.object({before:version.optional()}),
   home:z.object({day}),
   agenda:z.object({day}),
   add:z.object({day,title:line.max(180),time:z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional()}),
@@ -28,7 +36,8 @@ const schema={
   materials:materialQuery,material:materialRef,figure:materialRef,
   draft:z.object({topic:line.max(120),version,question:line.max(2000),attempt:line.max(2000).refine(allowed)}),
   ask:z.object({text:z.string().trim().max(16000),topic:line.max(120).optional(),version:version.optional(),
-    images:z.array(z.string()).max(4).default([]),material:materialRef.optional()}).refine(q=>q.text||q.images.length||q.material),
+    submitted:checkpoint.pick({revision:true,picture:true,reader:true,folded:true}).optional(),
+    images:z.array(z.string()).max(4).default([]),material:materialRef.optional(),previous:uid.optional()}).refine(q=>q.text||q.images.length||q.material),
   answer:z.object({id:uid,yes:z.boolean()})
 }
 function dated(day,time){
@@ -57,8 +66,8 @@ export function desk(dataDir,{demo=false,transport}={}){
     busy=true
     return new Promise(ok=>{
       deliver=ok
-      Promise.resolve().then(run).then(result=>({text:result.text,local:result.local,archive:result.archive,
-        sources:(result.reads??[]).flatMap(value=>{
+      Promise.resolve().then(run).then(result=>({text:result.text,local:result.local,archive:result.archive,uid:result.archivedUid,
+        checkpointRevision:result.checkpointRevision,sources:(result.reads??[]).flatMap(value=>{
           const ref=materialRef.safeParse(value)
           if(!ref.success)return []
           const r=store.library.forAssistant().read(ref.data)
@@ -68,11 +77,18 @@ export function desk(dataDir,{demo=false,transport}={}){
     })
   }
   function original(id){
-    const access=store.access.inspect({uid:id})
+    let access
+    try{access=store.access.inspect({uid:id})}catch{return}
     if(!access.visible || access.level!=='ordinary') return
     const r=store.transcripts.read(id)
     if(r && allowed(r.user) && allowed(r.assistant)) return {user:r.user,assistant:r.assistant,recordedAt:r.recordedAt,
+      uid:id,reusable:store.deskState.reusable(id),
       images:(r.messages??[]).flatMap(m=>m.role==='user'?(m.parts??[]).filter(p=>p.type==='image').map(p=>p.digest):[])}
+  }
+  function summary(uid){
+    const r=original(uid)
+    if(!r)return
+    return {uid:r.uid,user:r.user.slice(0,400),images:r.images,reusable:r.reusable,recordedAt:r.recordedAt}
   }
   function agenda(date){
     const tasks=(store.localDaily.agenda(date).items??[]).map(t=>agendaLine(t,date))
@@ -90,6 +106,38 @@ export function desk(dataDir,{demo=false,transport}={}){
     }
     const paused=store.access.paused()
     if(paused && action!=='ask') return {paused,demo}
+    if(action==='checkpoint'){
+      if(q.topic){
+        const obj=store.objects.locate('learning',q.topic)
+        if(!obj || !store.forAssistant('local').resume({topic:q.topic}).version)return {status:'skipped'}
+        q.learningUid=obj.uid
+      }
+      return store.deskState.save(q)
+    }
+    if(action==='restore'){
+      const {revision,draft}=store.deskState.load()
+      if(!draft)return {revision}
+      if(draft.topic && (store.objects.locate('learning',draft.topic)?.uid!==draft.learningUid ||
+        !store.forAssistant('local').resume({topic:draft.topic}).version))return {revision,restricted:true}
+      const last=draft.anchor&&summary(draft.anchor)
+      const picture=draft.picture && draft.picture!==last?.uid?summary(draft.picture):undefined
+      const reader=draft.reader && store.library.read(draft.reader).quote?draft.reader:undefined
+      const ref=draft.citation,r=ref&&store.library.forAssistant().read(ref)
+      const citation=r?.quote?{...ref,title:r.title,heading:r.heading,page:r.page}:undefined
+      return {revision,last,picture,draft:{text:draft.text,images:draft.images,reader,folded:draft.folded,citation,
+        topic:draft.topic,version:draft.version},unavailable:!!((ref&&!citation)||(draft.reader&&!reader))}
+    }
+    if(action==='recent'){
+      const items=[],rows=store.deskState.recent(q.before)
+      let before
+      for(const {uid,head} of rows){
+        if(items.length===10 || head===rows[40]?.head)break
+        before=head
+        const r=summary(uid)
+        if(r)items.push({uid,snippet:(r.user||'图片').slice(0,120),count:r.images.length,recordedAt:r.recordedAt})
+      }
+      return {items,before:before===rows.at(-1)?.head?undefined:before}
+    }
     if(action==='materials')return store.library.find(q)
     if(action==='material'){
       const r=store.library.read(q)
@@ -151,6 +199,7 @@ export function desk(dataDir,{demo=false,transport}={}){
     if(action==='ask'){
       const buffer={size:0,images:new Map()}
       const images=q.images.map(url=>({type:'image',url}))
+      if(q.previous && (paused||!original(q.previous)?.reusable))return {error:'这轮对话已不可引用，请移除后重试。'}
       if(images.some(part=>!captureImage(part,buffer)))return {error:'请检查图片格式与大小。'}
       if(q.material && (paused || q.topic!==q.material.topic || !store.library.forAssistant().read(q.material).quote))
         return {error:'该段当前仅可本机阅读，请移除引用。'}
@@ -161,7 +210,18 @@ export function desk(dataDir,{demo=false,transport}={}){
           ...(demo?{transport:async()=>{throw Error('offline')},prepare:async()=>'skip'}:{transport}),
           confirm:update=>confirm(describeUpdate(update)),
           confirmSensitive:()=>confirm('可能含敏感内容。仅本轮发送至当前模型且不记入 ToKnow？')})
-        return session.ask(q.text||(images.length?'请帮我看看题图。':'请讲解所选段落。'),{visibleTopic:s?.topic,images,material:q.material})
+        const result=await session.ask(q.text||(images.length?'请帮我看看题图。':'请讲解所选段落。'),{visibleTopic:s?.topic,images,material:q.material,previousUid:q.previous})
+        // Advance before replying to HTTP. A concurrent editor owns its newer revision.
+        if(q.submitted && result.archivedUid && !closed && !store.access.paused()){
+          try{
+            const current=api.resume({})
+            const cursor=await handle('checkpoint',{...q.submitted,text:'',anchor:result.archivedUid,
+              picture:images.length?result.archivedUid:q.submitted.picture,
+              ...(current.version?{topic:current.topic,version:current.version}:{})})
+            if(cursor.status==='saved')result.checkpointRevision=cursor.revision
+          }catch{ /* The conversation is already archived. The browser can retry its checkpoint. */ }
+        }
+        return result
       })
     }
   }

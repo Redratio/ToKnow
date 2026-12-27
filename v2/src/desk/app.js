@@ -41,8 +41,8 @@ function status(result){
 function updateButtons(){
   $('save').hidden=paused||!study?.question||study.needsCheck||hasAttachments()
   $('books').hidden=paused||!study
-  $('attach').disabled=busy
-  $('send').disabled=busy||loadingImages
+  $('attach').disabled=busy||restoring
+  $('send').disabled=busy||loadingImages||restoring
   $('go').hidden=paused||!study||!!study.question&&!study.prepared
   $('go').firstChild.textContent=study?.prepared?'做备好的题 ':'继续学习 '
   $('check').hidden=paused||!study?.assessed
@@ -57,14 +57,25 @@ async function refresh(agendaOnly=false){
   if(agendaOnly && paused===r.paused)return drawAgenda(r)
   if(agendaOnly)return refresh()
   if(paused!==undefined && paused!==r.paused){
+    changePrivacy(r.paused)
     $('messages').replaceChildren()
     $('receipt').replaceChildren()
     content.replaceChildren()
     notice()
   }
-  if(paused && !r.paused)clearAttachments()
+  if(paused && !r.paused){clearAttachments();put('')}
+  if(ready && !busy && (study?.topic!==r.study?.topic||study?.version!==r.study?.version) &&
+    (text.value.trim()||hasAttachments())&&!r.paused){
+    conflict=true
+    savedLabel('学习进度有变，本窗暂停自动保存。请核对题面后再发送。')
+  }
+  if(study?.topic!==r.study?.topic){
+    anchor=lastPicture=previousTurn=undefined
+    $('last').hidden=true;$('last').replaceChildren()
+  }
   if(paused!==r.paused || study?.topic!==r.study?.topic)resetReader()
   study=r.study;paused=r.paused;demo=r.demo
+  text.readOnly=busy||restoring||!paused&&!ready
   drawTray()
   $('sources').replaceChildren()
   sourceLinks($('sources'),study?.sources)
@@ -81,6 +92,7 @@ async function refresh(agendaOnly=false){
   $('help').textContent=demo?'演示仅支持本机操作':paused?'停记中 · 发送给模型':'Enter 发送 · Shift + Enter 换行'
   updateButtons()
   drawAgenda(r)
+  if(!paused && !ready && !restoring)await restoreDesk()
 }
 function drawAgenda(r){
   const d=new Date(day+'T12:00:00')
@@ -141,12 +153,12 @@ function taskDialog(item){
 $('plus').onclick=()=>taskDialog()
 function put(value){text.value=value;text.dispatchEvent(new Event('input'));text.focus()}
 $('reuse').onclick=()=>{if(text.value.trim()){notice('输入框里还有内容，请先保存或发送。');return}put(study.draft)}
-text.oninput=()=>{text.rows=Math.min(8,Math.max(2,text.value.split('\n').length+Math.floor(text.value.length/55)))}
+text.oninput=()=>{text.rows=Math.min(8,Math.max(2,text.value.split('\n').length+Math.floor(text.value.length/55)));changed()}
 $('save').onclick=async()=>{
   if(!text.value.trim()){notice('先写下你的思路。');text.focus();return}
   const attempt=text.value
   const r=await api('draft',{topic:study.topic,version:study.version,question:study.question,attempt})
-  if(r.status==='saved'){if(text.value===attempt)put('');notice('已存到本机，下次可以接着写。');await refresh()}
+  if(r.status==='saved'){if(text.value===attempt)put('');notice('已存到本机，下次可以接着写。');await refresh();flushDesk()}
   else notice(status(r))
 }
 function message(value,mine=false,local=false){
@@ -158,7 +170,10 @@ function message(value,mine=false,local=false){
 }
 async function ask(value,fromInput=false){
   const attached=fromInput&&hasAttachments()
-  if(busy||loadingImages||(!value.trim()&&!attached))return
+  if(busy||loadingImages||restoring||(!value.trim()&&!attached))return
+  if(paused&&value==='/resume'&&!fromInput&&(text.value.trim()||hasAttachments())&&
+    !await confirmAction('恢复记录','恢复后将清空停记中的未发送输入和图片，并接回先前的本机草稿。','清空并恢复'))return
+  if(fromInput&&previousTurn&&!value.trim()&&!pictures.length&&!citation){notice('写下想接着问的问题。');return}
   if(attached && demo&&!['/pause','/resume'].includes(value)){notice('演示仅预览，未发送。正式工作区可图文提问。');return}
   const payload=attached?attachmentPayload():{}
   busy=true;updateButtons();notice('正在处理…')
@@ -168,7 +183,9 @@ async function ask(value,fromInput=false){
   if(fromInput)text.readOnly=true
   let finished=false
   try {
-    let r=await api('ask',{text:value,...payload,...(study?{topic:study.topic,version:study.version}:{})})
+    if(saving)await pendingSave
+    const submitted=fromInput&&ready&&!paused&&!conflict&&!change?cursor():undefined
+    let r=await api('ask',{text:value,...payload,submitted,...(study?{topic:study.topic,version:study.version}:{})})
     while(r.approval){
       const {id,message}=r.approval
       const yes=await confirmAction('请核对本次操作',message,'允许这一次')
@@ -176,8 +193,16 @@ async function ask(value,fromInput=false){
     }
     if(r.error){sent?.remove();notice(r.error);return}
     finished=true
+    if(r.checkpointRevision!=null)revision=r.checkpointRevision
     if(attached && r.local)sent?.remove()
     else if(fromInput){put('');if(attached)clearAttachments()}
+    if(r.uid){
+      anchor=r.uid
+      if(payload.images?.length)lastPicture=anchor
+      $('last').hidden=true
+      $('last').replaceChildren()
+      changed()
+    }
     if(change||r.privateMode!==paused&&!r.once)$('messages').replaceChildren()
     if(!change)sourceLinks(message(r.text,false,r.local),r.sources)
     notice(r.once?'本轮未记录':!r.local&&!r.privateMode&&!['saved','duplicate'].includes(r.archive)?'本轮原文未归档。':'')
@@ -186,7 +211,7 @@ async function ask(value,fromInput=false){
   } catch {
     if(!finished)sent?.remove()
     notice('连接中断，请核对是否已保存。')
-  } finally {busy=false;text.readOnly=false;updateButtons();text.focus()}
+  } finally {busy=false;text.readOnly=false;updateButtons();text.focus();flushDesk()}
 }
 $('send').onclick=()=>ask(text.value,true)
 text.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('send').click()}}
@@ -209,12 +234,11 @@ function search(){
   async function run(before){
     const id=++seq
     hits.replaceChildren()
-    if(!input.value.trim())return
-    const page=await api('search',{text:input.value,before})
+    const page=await (input.value.trim()?api('search',{text:input.value,before}):api('recent',{before}))
     if(id!==seq)return
     if(!page.items?.length)hits.textContent='没有找到可查看的原话。'
     for(const h of page.items??[]){
-      const result=button(h.snippet,async()=>{
+      const result=button((h.count?'[图] ':'')+h.snippet,async()=>{
       const r=await api('read',{uid:h.uid})
       if(r.user==null){hits.textContent='原文当前不可用。';return}
       hits.replaceChildren(button('← 返回结果',()=>run(before)),node('small','我'),node('pre',r.user))
@@ -227,17 +251,18 @@ function search(){
         hits.append(view)
       }
       if(r.assistant)hits.append(node('small','ToKnow'),node('pre',r.assistant))
+      if(r.reusable)hits.append(button('带上这轮继续问',()=>{modal.close();selectPrevious(r)}))
       })
       result.prepend(node('small',new Date(h.recordedAt).toLocaleString('zh-CN')))
       hits.append(result)
     }
     if(page.before)hits.append(button('更多结果',()=>run(page.before)))
   }
-  open('查原话',label,hits);input.focus()
+  open('历史对话',label,hits);input.focus();run()
   let timer
   input.oninput=()=>{clearTimeout(timer);timer=setTimeout(()=>run(),200)}
 }
 $('find').onclick=search
 window.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();search()}})
 window.addEventListener('focus',()=>{if(!busy&&!modal.open)refresh()})
-window.addEventListener('beforeunload',e=>{if(text.value.trim()||busy||hasAttachments()){e.preventDefault();e.returnValue=true}})
+window.addEventListener('beforeunload',e=>{if(dirty||saving||busy||loadingImages||previousTurn||(paused||conflict||unsaved)&&(text.value.trim()||hasAttachments())){e.preventDefault();e.returnValue=true}})

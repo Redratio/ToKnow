@@ -6,14 +6,14 @@ import { readDatabase } from './check.mjs'
 const groups={
   registry:['objects','changes','aliases'],
   transcripts:['transcripts','excluded_threads'],
-  images:['images','transcript_images','book_pages','page_images'],
+  images:['images','transcript_images','book_pages','page_images','desk_images'],
   learning:['revisions','learning_receipts','study_refs','citation_reviews','exercise_edits'],
   daily:['daily_entries','reminders','attention','attention_settings'],resources:['resources','books','book_topics','book_sections'],
   evidence:['links','claims','claim_evidence'],
   topics:['topic_entries','chronology','event_times'],
   plans:['study_plans','plan_history','lesson_jobs','lesson_help','lesson_spend'],
   privacy:['policy_clock','recording_pause','privacy_labels','consents','withdrawals','hidden'],
-  operations:['checkpoints','delivery_leases','delivery_issues','access_rules']
+  operations:['checkpoints','delivery_leases','delivery_issues','access_rules','desk_state']
 }
 const category=new Map(Object.entries(groups).flatMap(([key,names])=>names.map(name=>[name,key])))
 function size(path) {

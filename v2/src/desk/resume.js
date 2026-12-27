@@ -1,0 +1,150 @@
+// One local checkpoint per workspace. Attachment bytes travel once per selection.
+let ready=false,restoring=false,dirty=false,saving=false,revision=0,serial=0,privacyGeneration=0
+let anchor,lastPicture,readingRef,previousTurn,saveTimer,conflict=false,unsaved=false,pendingSave
+const checkpoint=$('checkpoint')
+function savedLabel(label,action){
+  checkpoint.hidden=!label
+  checkpoint.replaceChildren(label||'')
+  if(action)checkpoint.append(action)
+}
+function changePrivacy(){
+  ++privacyGeneration
+  clearTimeout(saveTimer)
+  ready=dirty=restoring=conflict=unsaved=false
+  anchor=lastPicture=readingRef=previousTurn=undefined
+  $('last').replaceChildren();$('last').hidden=true
+  savedLabel()
+}
+function changed(){
+  if(!ready||paused||restoring||conflict)return
+  dirty=true;serial++
+  savedLabel('正在保存到本机…')
+  clearTimeout(saveTimer)
+  saveTimer=setTimeout(flushDesk,500)
+}
+function eraseDraft(){
+  if(busy||loadingImages)return
+  put('');clearAttachments();changed();flushDesk()
+}
+function flushDesk(){
+  if(saving)return pendingSave
+  pendingSave=saveDesk()
+  return pendingSave
+}
+function cursor(){
+  return {revision,picture:lastPicture,reader:readingRef,folded:panel.hidden}
+}
+async function saveDesk(){
+  clearTimeout(saveTimer)
+  if(!ready||paused||!dirty||saving||restoring||conflict||busy||loadingImages)return
+  const seq=serial,epoch=privacyGeneration,snapshot=[...pictures]
+  const body={...cursor(),text:text.value,topic:study?.topic,version:study?.version,anchor,
+    citation:citation?locator(citation):undefined,
+    images:snapshot.map(p=>p.digest?{digest:p.digest}:{url:p.url})}
+  saving=true
+  try{
+    const r=await api('checkpoint',body)
+    if(epoch!==privacyGeneration)return
+    if(r.status==='conflict'){
+      conflict=true
+      savedLabel('另一个窗口已更新草稿。本窗未覆盖，请先复制文字或发送。')
+      return
+    }
+    if(!['saved','blocked'].includes(r.status))throw Error()
+    revision=r.revision
+    snapshot.forEach((p,i)=>{p.digest=r.images[i]})
+    if(seq!==serial)return
+    dirty=false
+    unsaved=r.status==='blocked'
+    if(unsaved)savedLabel('此输入未保存到本机。')
+    else if(body.text||snapshot.length||body.citation)savedLabel('草稿已存本机',button('清除',eraseDraft))
+    else savedLabel()
+  }catch{
+    savedLabel('本机接续未保存。',button('重试',flushDesk))
+  }finally{
+    saving=false
+    if(seq!==serial&&dirty)flushDesk()
+  }
+}
+function selectPrevious(r){
+  if(busy||paused)return
+  previousTurn=r
+  drawTray();text.focus()
+  notice('下次发送会带上所选问答和题图。长问答各截取最多 8000 字。')
+}
+function showLast(last,pic){
+  const box=$('last')
+  box.replaceChildren();box.hidden=!last&&!pic
+  if(box.hidden)return
+  for(const r of [last,pic].filter(Boolean)){
+    const row=node('div',null,'past')
+    const title=r===last?'上次 · '+(r.user.split('\n请用 read_material 核对所选段落')[0]||'题图'):'之前的题图'
+    const preview=button(title,async()=>{
+      const full=await api('read',{uid:r.uid})
+      if(full.user==null||paused){row.remove();notice('原话当前不可用。');return}
+      const parts=[node('pre',full.user),node('pre',full.assistant)]
+      if(full.reusable)parts.push(button('带上这轮继续问',()=>{modal.close();selectPrevious(full)},'primary'))
+      open('上次的对话',...parts)
+    },'preview')
+    preview.title='查看原话'
+    row.append(preview)
+    for(const digest of r.images){
+      const holder=node('span','读取题图…')
+      row.append(holder)
+      api('image',{uid:r.uid,digest}).then(img=>{
+        if(img.url)holder.replaceWith(thumbnail(img.url))
+        else holder.textContent='原图不可用'
+      }).catch(()=>{holder.textContent='原图不可用'})
+    }
+    if(r.reusable)row.append(button(r===last?'带上这轮继续问':'带上题图所在轮',()=>selectPrevious(r),'source'))
+    box.append(row)
+  }
+}
+async function restoreDesk(){
+  restoring=true
+  const epoch=privacyGeneration
+  text.readOnly=true;$('attach').disabled=true
+  try{
+    const r=await api('restore')
+    if(epoch!==privacyGeneration||r.paused)return
+    revision=r.revision
+    if(r.restricted){savedLabel('先前的草稿当前无权打开。');conflict=true;return}
+    const d=r.draft
+    if(!d)return
+    function applyDraft(same){
+      if(epoch!==privacyGeneration)return
+      pictures=d.images
+      citation=same?d.citation:undefined
+      put(d.text);drawTray()
+      anchor=r.last?.uid;lastPicture=r.picture?.uid??(r.last?.images.length?anchor:undefined)
+      showLast(r.last,r.picture)
+      if(d.text||pictures.length||citation)savedLabel('已接回上次的草稿',button('清除',eraseDraft))
+      else savedLabel()
+      if(r.unavailable)notice('部分教材已不可用，没有自动替换为其他版本。')
+    }
+    if(d.topic!==study?.topic || d.version!==study?.version){
+      if(!d.text&&!d.images.length&&!d.citation)return
+      conflict=true
+      savedLabel('学习进度已变。',button('查看上次草稿',()=>{
+        open('上次未发送的思路',node('small',d.topic||'日常对话'),node('pre',d.text),
+          ...d.images.map(p=>picture(p.url)),button('替换输入框并接着写',()=>{
+            modal.close();conflict=false;applyDraft(false);changed()
+          }),button('舍弃旧草稿',()=>{modal.close();conflict=false;savedLabel();changed()}))
+      }))
+      return
+    }
+    applyDraft(true)
+    $('feed').scrollTop=0
+    if(d.reader){
+      if(d.folded)readingRef=d.reader
+      else await readSection(d.reader)
+    }
+  }catch{
+    conflict=true
+    savedLabel('未能恢复本机内容，请刷新重试。')
+  }finally{
+    if(epoch===privacyGeneration){restoring=false;ready=true;text.readOnly=false;updateButtons()}
+  }
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)flushDesk()})
+refresh()

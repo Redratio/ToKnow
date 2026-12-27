@@ -34,6 +34,25 @@ try{
   const {uid}=(await handle('search',{text:'图形验收'})).items[0]
   const [digest]=(await handle('read',{uid})).images
   assert.equal((await handle('image',{uid,digest})).url===url,true)
+  if(process.argv.includes('--restart')){
+    assert.equal(r.uid,uid)
+    const reader={topic,uid:book.uid,version:1,section:1}
+    const saved=await handle('checkpoint',{revision:0,anchor:uid,picture:uid,reader,topic,version:1,
+      text:'两个方块之间的背景是什么颜色？',images:[]})
+    assert.equal(saved.status,'saved')
+    await close()
+    const again=desk(root)
+    try{
+      const restored=await again.handle('restore',{})
+      assert.equal(restored.last.images[0],digest)
+      assert.deepEqual(restored.draft.reader,reader)
+      const follow=await again.handle('ask',{topic,version:1,previous:restored.last.uid,
+        text:restored.draft.text+'再重复上一轮的核对码。仅做只读核对。'})
+      assert.match(follow.text??follow.error??'',/白/)
+      assert.match(follow.text,/TK583/)
+      console.log('Verified fresh thread with restored image detail and old reply.')
+    }finally{await again.close()}
+  }
   console.log('Verified vision, referenced material, search and byte-identical retrieval.')
 }finally{
   await close()
