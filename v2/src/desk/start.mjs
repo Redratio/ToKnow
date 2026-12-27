@@ -7,6 +7,7 @@ import {openStore} from '../store.mjs'
 import {operation} from '../modules/approval.mjs'
 import {desk} from './service.mjs'
 import {serve} from './http.mjs'
+import {fingerprint} from '../images.mjs'
 
 const demo=process.argv.includes('--demo')
 const dataDir=demo?mkdtempSync(join(tmpdir(),'toknow-desk-')):root
@@ -17,6 +18,13 @@ if(demo){
   for(const [title,t] of [['去图书馆取书','10:30'],['打印报名回执','15:00'],['整理电路笔记','']])
     store.daily.create({category:'task',title,due:day+(t?'T'+t+':00+08:00':'')})
   const topic='国家电网二批电工类考试',name='节点电压法'
+  const {default:sharp}=await import('sharp')
+  const bytes=await sharp(Buffer.from('<svg width="480" height="300"><rect width="480" height="300" fill="white"/><path stroke="#175acb" stroke-width="5" fill="none" d="M40 40H440V260H40Z M40 145H440 M160 40V260 M320 40V260"/></svg>')).png().toBuffer()
+  const digest=fingerprint(bytes)
+  store.archive({policy:'record',sourceId:'grid',conversationId:'sample',user:'看看',assistant:'演示样本',messages:[
+    {id:'user',role:'user',text:'看看',phase:null,parts:[{type:'text',text:'看看'},{type:'image',digest}]},
+    {id:'reply',role:'assistant',text:'演示样本',phase:'final_answer'}
+  ]},new Map([[digest,{type:'image/png',bytes}]]))
   const nextExercise='节点 B 的电压保持在 12 V。节点 A 经 3 Ω 电阻接 B，经 6 Ω 电阻接地。两条支路都以从 A 流出为正。请列出节点 A 的电流方程，并说明理由。'
   const {uid}=store.library.put({key:'sample',topics:[topic],title:'电路基础 · 演示节选',source:'模拟题稿',format:'markdown',share:true,
     body:'# 节点电压法\n'+nextExercise+'\n\n# 练习记录\n下次练习先让我自己判断电流方向。'})

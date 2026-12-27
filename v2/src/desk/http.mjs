@@ -38,7 +38,7 @@ export async function serve(service){
       let bytes=0
       for await(const chunk of req){
         bytes+=chunk.length
-        if(bytes>(['/ask','/checkpoint'].includes(req.url)?45*1024*1024:100000)) return send(413,'{}')
+        if(bytes>(['/ask','/checkpoint','/similar'].includes(req.url)?45*1024*1024:100000)) return send(413,'{}')
         chunks.push(chunk)
       }
       const body=JSON.parse(Buffer.concat(chunks).toString())

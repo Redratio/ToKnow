@@ -237,7 +237,7 @@ $('focus').onclick=()=>{
 function search(){
   if(paused||busy||modal.open)return
   const [label,input]=field('在已记录的对话中查找','search','')
-  input.placeholder='输入当时说过的词'
+  input.placeholder='搜原话、图中文字或外观，如蓝色表格'
   const hits=node('div',null,'hits')
   let seq=0
   async function run(before){
@@ -264,6 +264,7 @@ function search(){
       })
       result.prepend(node('small',new Date(h.recordedAt).toLocaleString('zh-CN')))
       hits.append(result)
+      if(h.digest)previewImage(result,{uid:h.uid,digest:h.digest})
     }
     if(page.before)hits.append(button('更多结果',()=>run(page.before)))
   }

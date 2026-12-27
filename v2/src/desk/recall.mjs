@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto'
 import {nameKey} from '../core/index.mjs'
 import {likelySensitive,recordingIntent} from '../core/privacy.mjs'
 import {materialRef} from '../modules/library.mjs'
+import {descriptors} from '../modules/visual.mjs'
 
 const past=/上次|上回|之前|刚才|昨天|前天|前面|先前|当时|那道|那张|那个|那本|那段|那页|说过|提过|聊过|讲过|还记得|接着|继续|再看|再讲|再解释|上一轮|上轮|last time|earlier|previous|continue/i
 const picture=/截图|题图|张图|图里|图上|图中|图片|照片|电路图|原图|图形|image|screenshot/i
@@ -13,7 +14,7 @@ export const wantsFresh=text=>fresh.test(text)
 const stop=/上次|上回|之前|昨天|前天|接着|继续|想问|我想|我们|帮我|请你|那个|这道|那道|那张|这张|那本|那段|这段|这页|那页|当时|问题|为什么|怎么|可以|一下|说过|讲过|再讲|再看|解释|刚才|前面|里面|截图|图片|题图|教材|课本|原文|图里|图上|图中|记得|能否|还是|上一轮|的|在|和|吗|了|[，。？、：！\s]/gu
 const segmenter=new Intl.Segmenter('zh',{granularity:'word'})
 const generic=new Set('the last time previous continue image screenshot earlier 原来 上面 这个 什么 哪个 不是 再次 一个 还有 那个 现在 方块 根据 里面 需要 觉得 确认 讨论 这个 解释 对照 相关'.split(' '))
-function keys(text){
+export function keys(text){
   const words=nameKey(text).replace(stop,' ').match(/[\p{Script=Han}]{2,}|[a-z][a-z0-9_+#-]{2,}/gu)??[]
   const terms=new Set()
   for(const w of words.slice(0,6)){
@@ -52,8 +53,9 @@ export function recall(store,original,q,expand=false){
   if(!text||text.length>600||store.access.paused()||recordingIntent(text)!=='normal'||likelySensitive(text)||
     fresh.test(text)||commands.test(text)||q.previous||q.material||q.images?.length)return
   const indirect=mode==='smart'&&/先前|前几|还没说完|说回|回到|回头|当初|提到过|没弄明白的|那(?:个|回|件|次|套|份|种|组|块|条|边|一步|会儿|时候)|它们?|咱们聊|前一阵|上周|earlier|that one/i.test(text)
-  const reading=book.test(text),history=past.test(text)||indirect
-  const image=picture.test(text)&&(history||visualPointer.test(text))
+  const reading=book.test(text),history=past.test(text)||indirect||/很久|以前|当初|去年|上个月|前几天/.test(text)
+  const visualHint=/图|表格|波形|曲线|折线|那张表|坐标轴|截图|照片|那张/.test(text)
+  const image=(picture.test(text)||visualHint)&&(history||visualPointer.test(text))
   if(!history&&!reading&&!image)return
   const pos=store.deskState.position()
   const same=topic===pos.topic && (!topic||pos.version===q.version)
@@ -74,6 +76,31 @@ export function recall(store,original,q,expand=false){
   let current=reading&&material(reader)
   const direct=/这页|这段|这一节|右侧|当前页|刚才那页/.test(text)
   const page=Number(/第\s*(\d+)\s*页/.exec(text)?.[1])
+  if(!page&&!direct&&visualHint&&(reading||mode!=='off')){
+    const seen=new Set()
+    for(const hit of store.visual.lookup({text,keys:terms,topic})){
+      const {uid,digest,ref,reason}=hit
+      if(ref){
+        if(date&&!reading)continue
+        const m=material(ref)
+        if(!m)continue
+        choices.push({material:ref,label:m.title,reason,visual:true})
+      }else{
+        if(reading||mode==='off'||seen.has(digest)||store.deskState.linked(uid,topic).other)continue
+        const r=original(uid)
+        if(!r?.reusable||!r.images.includes(digest))continue
+        if(date&&new Date(r.recordedAt).toDateString()!==date.toDateString())continue
+        seen.add(digest)
+        choices.push({previous:uid,image:true,digest,label:'题图 · '+(r.user||'图片').slice(0,75),reason,when:r.recordedAt,visual:true})
+      }
+      if(choices.length===3)break
+    }
+    if(choices.length){
+      for(const c of choices)c.id=keyFor([c.previous,c.material,c.digest])
+      return {mode,auto:false,visual:true,choices}
+    }
+    if(descriptors(text).length)return
+  }
   if(page && (!Number.isSafeInteger(page)||!current))return
   if(page){
     const [found]=shelf.find({topic,uid:reader.uid,page,limit:1}).items??[]
@@ -162,6 +189,6 @@ export function recall(store,original,q,expand=false){
 export function preview(plan){
   if(!plan)return {}
   if(plan.pending)return {pending:true,mode:plan.mode}
-  return {auto:plan.auto,mode:plan.mode,choices:plan.choices.map(({id,label,reason,when,book,previous})=>
-    ({id,label,reason,when,book,history:!!previous}))}
+  return {auto:plan.auto,mode:plan.mode,choices:plan.choices.map(({id,label,reason,when,book,previous,visual,digest,material})=>
+    ({id,label,reason,when,book,history:!!previous,...(visual?{preview:previous?{uid:previous,digest}:{ref:material}}:{})}))}
 }

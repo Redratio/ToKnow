@@ -6,7 +6,7 @@ import { readDatabase } from './check.mjs'
 const groups={
   registry:['objects','changes','aliases'],
   transcripts:['transcripts','excluded_threads'],
-  images:['images','transcript_images','book_pages','page_images','desk_images'],
+  images:['images','transcript_images','book_pages','page_images','desk_images','visuals','visual_bands','visual_words'],
   learning:['revisions','learning_receipts','study_refs','citation_reviews','exercise_edits'],
   daily:['daily_entries','reminders','attention','attention_settings'],resources:['resources','books','book_topics','book_sections'],
   evidence:['links','claims','claim_evidence'],
@@ -42,7 +42,7 @@ export function storageUsage(file) {
         s.type,b.pgsize,b.unused,b.payload FROM dbstat b LEFT JOIN sqlite_schema s ON b.name=s.name
         WHERE b.aggregate=TRUE`)
       for(const row of pages.iterate()) {
-        const group=/^(terms|book_fts)_/.test(row.owner)?'fullText':category.get(row.owner)??'other'
+        const group=/^(terms|book_fts|visual_words)_/.test(row.owner)?'fullText':category.get(row.owner)??'other'
         const bucket=buckets[group]??={bytes:0,indexBytes:0,payload:0,unused:0}
         bucket.bytes+=row.pgsize
         bucket.payload+=row.payload

@@ -1,5 +1,7 @@
 # ToKnow v2 · 第二阶段
 
+[找回旧题图和教材图表](dev-notes/desk.md#找回旧题图和教材图表) 支持按外观、图中文字或相似截图检索。升级后在 v2 运行 `npm.cmd ci` 安装新增的 sharp 依赖，本地中英文 OCR 可选。
+
 [打开日用工作区](dev-notes/desk.md)　双击 [ToKnow.cmd](ToKnow.cmd) 使用正式库，或 [ToKnow-Demo.cmd](ToKnow-Demo.cmd) 在临时库体验。
 
 [按当前问题接续](dev-notes/desk.md#按当前问题接续)　直接说「接着上次那张图，对照教材再看看」。首次匹配旧问答时可选以后自动接续，随时在「历史对话」调整。

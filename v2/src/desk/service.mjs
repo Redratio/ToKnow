@@ -4,7 +4,8 @@ import {openStore} from '../store.mjs'
 import {workspace} from '../paths.mjs'
 import {chat} from '../chat.mjs'
 import {materialQuery,materialRef} from '../modules/library.mjs'
-import {recall,preview,wantsFresh} from './recall.mjs'
+import {recall,preview,wantsFresh,keys} from './recall.mjs'
+import {idleIndex} from './idle.mjs'
 import {inferRecall,resolveRecall} from './semantic-recall.mjs'
 import {semanticBudget} from '../semantic-budget.mjs'
 import {captureImage,imageInput} from '../images.mjs'
@@ -28,6 +29,8 @@ const checkpoint=z.object({
   images:z.array(z.union([z.object({digest}),z.object({url:z.string()})])).max(4).default([])
 })
 const schema={
+  similar:z.object({url:z.string(),topic:line.max(120).refine(allowed).optional()}),
+  thumbnail:z.union([z.object({uid,digest}),z.object({ref:materialRef})]),
   recallMode:z.object({mode:z.enum(['auto','smart','off','ask']).optional()}),
   suggest:z.object({text:z.string().trim().max(16000),topic:line.max(120).optional(),version:version.optional(),
     submitted:checkpoint.pick({reader:true,folded:true}).optional()}),
@@ -60,6 +63,7 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
   const store=openStore(dataDir,workspace)
   const api=store.conversation()
   let session,pending,deliver,busy=false,closed=false
+  const idle=idleIndex(store.visual,()=>busy)
   function confirm(message){
     if(closed || pending || !deliver) return false
     return new Promise(resolve=>{
@@ -81,7 +85,7 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
           const r=store.library.forAssistant().read(ref.data)
           return r.quote?[{...ref.data,title:r.title,heading:r.heading,page:r.page}]:[]
         }),privateMode:result.privateMode,once:result.once})).catch(()=>({error:demo?'演示环境只开放本地操作。':'对话未完成，请检查订阅连接和当前进度。'}))
-        .then(result=>{busy=false;deliver?.(result);deliver=undefined})
+        .then(result=>{busy=false;if(!closed)idle.touch();deliver?.(result);deliver=undefined})
     })
   }
   function original(id){
@@ -108,6 +112,7 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
   async function handle(action,input){
     if(closed || !Object.hasOwn(schema,action)) throw Error('invalid')
     const q=schema[action].parse(input)
+    idle.touch()
     if(action==='answer'){
       if(!pending || pending.id!==q.id) return {error:'确认已过期，请核对当前进度。'}
       return new Promise(ok=>{deliver=ok;pending.accept(q.yes)})
@@ -151,7 +156,44 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
       }
       return {items,before:before===rows.at(-1)?.head?undefined:before}
     }
-    if(action==='materials')return store.library.find(q)
+    if(action==='thumbnail'){
+      const epoch=store.access.epoch()
+      const bytes=q.ref?store.library.figure(q.ref).bytes:original(q.uid)?.images.includes(q.digest)&&store.transcripts.image(q.uid,q.digest)?.bytes
+      if(!bytes)return {}
+      const url=await (await import('./pixels.mjs')).thumbnail(bytes).catch(()=>null)
+      return closed||store.access.paused()||epoch!==store.access.epoch()?{}:{url}
+    }
+    if(action==='similar'){
+      const buffer={size:0,images:new Map()}
+      if(!captureImage(q,buffer))return {items:[]}
+      const [digest,{bytes}]=buffer.images.entries().next().value
+      const features=await (await import('./pixels.mjs')).describePixels(bytes).catch(()=>null)
+      if(closed||store.access.paused())return {items:[]}
+      const items=[]
+      for(const {uid,ref,reason,digest:key} of store.visual.lookup({digest,signature:features?.signature,topic:q.topic})){
+        if(ref){
+          const r=store.library.read(ref)
+          if(r.current)items.push({ref,label:r.title+' · 第 '+r.page+' 页',reason})
+        }else{
+          const r=original(uid)
+          if(r?.images.includes(key))items.push({uid,digest:key,label:r.user.slice(0,75)||'题图',reason,when:r.recordedAt})
+        }
+        if(items.length===6)break
+      }
+      return {items,pending:store.visual.pending()}
+    }
+    if(action==='materials'){
+      const page=store.library.find(q)
+      if(!q.text||q.after||q.before||q.page||!page.items)return page
+      const extra=[]
+      for(const {ref,reason} of store.visual.lookup({text:q.text,keys:keys(q.text),topic:q.topic})){
+        if(!ref||q.uid&&ref.uid!==q.uid)continue
+        const r=store.library.read(ref)
+        if(r.current&&!page.items.some(x=>x.uid===r.uid&&x.page===r.page))extra.push({...r,quote:reason,visual:true})
+        if(extra.length===4)break
+      }
+      return {...page,items:[...extra,...page.items]}
+    }
     if(action==='material'){
       const r=store.library.read(q)
       return {...r,canQuote:!!r.quote && !!store.library.forAssistant().read(q).quote}
@@ -179,13 +221,20 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
     }
     if(action==='search'){
       const page=store.search({kind:'turn',text:q.text,before:q.before,limit:10})
-      return {before:page.before,items:page.items.flatMap(({uid})=>{
+      const matches=new Map()
+      if(!q.before)for(const {uid,digest,reason} of store.visual.lookup({text:q.text,keys:keys(q.text)})){
+        const r=original(uid)
+        if(r?.images.includes(digest))matches.set(uid,{uid,digest,recordedAt:r.recordedAt,snippet:reason+' · '+r.user.slice(0,60),count:r.images.length})
+        if(matches.size===5)break
+      }
+      return {before:page.before,items:[...matches.values(),...page.items.flatMap(({uid})=>{
+        if(matches.has(uid))return []
         const r=original(uid)
         if(!r) return []
         const body=r.user+'\n'+r.assistant
         const pos=Math.max(0,body.toLowerCase().indexOf(q.text.toLowerCase())-35)
         return [{uid,recordedAt:r.recordedAt,snippet:body.slice(pos,pos+120)}]
-      })}
+      })]}
     }
     if(action==='read') return original(q.uid)??{error:'原文当前不可用。'}
     if(action==='ask' && q.text==='/pause' && !busy && paused) return {local:true,privateMode:true}
@@ -220,7 +269,7 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
       if(s && (!s.version || s.version!==q.version)) return {error:'学习进度已变化，请刷新后核对。'}
       let plan=!paused&&!q.skipRecall?recall(store,original,q):undefined
       if(plan?.pending)plan=undefined
-      if(!paused && !q.skipRecall && classifier && store.deskState.mode()==='smart' && !plan?.auto){
+      if(!paused && !q.skipRecall && classifier && store.deskState.mode()==='smart' && !plan?.auto&&!plan?.visual){
         if(q.pick){
           if(!plan?.choices.some(c=>c.id===q.pick))plan=recall(store,original,q,true)
         }else{
@@ -246,7 +295,7 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
           confirmSensitive:()=>confirm('可能含敏感内容。仅本轮发送至当前模型且不记入 ToKnow？')})
         const result=await session.ask(q.text||(images.length?'请帮我看看题图。':'请讲解所选段落。'),
           {visibleTopic:s?.topic,images,material:ref,previousUid:choice?.previous??q.previous,
-            recall:choice?{automatic,image:choice.image,word:choice.word,semantic:plan.semantic}:undefined,
+            recall:choice?{automatic,image:choice.image,digest:choice.digest,word:choice.word,semantic:plan.semantic}:undefined,
             freshContext:q.skipRecall||wantsFresh(q.text)})
         if(choice&&!result.local)result.used={label:choice.label,book:choice.book,reason:choice.reason,automatic}
         if(result.archivedUid && s?.topic && !closed){
@@ -271,6 +320,7 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
   return {handle,async close(){
     if(closed)return
     closed=true
+    await idle.close()
     pending?.accept(false)
     await session?.close()
     store.close()

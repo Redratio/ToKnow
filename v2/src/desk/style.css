@@ -80,6 +80,7 @@ body.reading main{display:grid;grid-template-columns:minmax(0,1fr) minmax(340px,
 .past .source{flex-shrink:0;margin:0}
 #tray span{position:relative}
 #tray span button+button{background:var(--ink);color:white;border-radius:50%;width:20px;height:20px;position:absolute;top:-6px;right:-5px}
+.hits button img.matchPreview{float:left;width:94px;height:68px;object-fit:contain;margin:0 12px 0 0;background:white}
 .thumb{padding:0}
 .thumb img{width:68px;height:56px;object-fit:contain;background:var(--ice);border-radius:5px}
 .strip img{width:120px;height:90px}

@@ -13,6 +13,40 @@ function thumbnail(url){
   b.append(picture(url))
   return b
 }
+async function previewImage(target,query){
+  const r=await api('thumbnail',query).catch(()=>null)
+  if(r?.url&&target.isConnected){
+    const img=picture(r.url)
+    img.className='matchPreview'
+    target.prepend(img)
+  }
+}
+async function similar(p){
+  if(paused||busy||modal.open)return
+  const hits=node('div','正在本机比对…','hits')
+  open('找相似图',hits)
+  const r=await api('similar',{url:p.url,topic:study?.topic}).catch(()=>null)
+  if(!hits.isConnected)return
+  hits.replaceChildren()
+  if(!r?.items?.length)hits.textContent=!r?.items?'本次未完成比对。':r.pending?'暂时没找到，还有图片等待闲时处理。':'没有找到相似的题图或当前课程页图。'
+  for(const h of r?.items??[]){
+    const b=button(h.label,async()=>{
+      if(h.ref){modal.close();return readSection(h.ref)}
+      const old=await api('read',{uid:h.uid})
+      const img=await api('image',{uid:h.uid,digest:h.digest})
+      if(!img.url||!old.images?.includes(h.digest)){b.textContent='原图当前不可用';return}
+      const body=[button('← 返回结果',()=>open('找相似图',hits)),picture(img.url),node('pre',old.user),node('pre',old.assistant)]
+      if(old.reusable)body.push(button('移除比对图，带上这轮问答和全部题图',()=>{
+        pictures=pictures.filter(item=>item!==p)
+        modal.close();selectPrevious(old);changed()
+      }))
+      open('原始题图',...body)
+    })
+    b.prepend(node('small',h.reason+(h.when?' · '+new Date(h.when).toLocaleDateString('zh-CN'):'')))
+    hits.append(b)
+    previewImage(b,h.ref?{ref:h.ref}:{uid:h.uid,digest:h.digest})
+  }
+}
 function showSent(block){
   if(!block)return
   const strip=node('div',null,'strip')
@@ -30,6 +64,7 @@ function drawTray(){
     const cell=node('span')
     cell.append(thumbnail(p.url),remove);tray.append(cell)
   }
+  if(pictures.length&&!paused&&!busy&&!loadingImages)tray.append(button(pictures.length>1?'用最后一张找相似图':'找相似图',()=>similar(pictures.at(-1))))
   if(citation)tray.append(button('引用 · '+labelOf(citation)+' ×',()=>{if(!busy){citation=null;drawTray();changed()}}))
   if(previousTurn)tray.append(button('附上这轮原话'+(previousTurn.images.length?'和图片':'')+' ×',()=>{if(!busy){previousTurn=null;drawTray()}}))
   if(hasAttachments())tray.append(node('small',loadingImages?'读取中…':demo?'仅本机预览':paused?'发送给模型 · 停记中':'发送给模型并记录 · 请先遮挡隐私'))
@@ -127,6 +162,7 @@ function browse(uid,title){
       const b=item.section?button(labelOf(item),()=>readSection({...item,topic})):button(item.title,()=>browse(item.uid,item.title))
       if(item.quote)b.append(node('small',item.quote))
       hits.append(b)
+      if(item.visual)previewImage(b,{ref:locator({...item,topic})})
     }
     if(r?.after||r?.before)hits.append(button('查看更多',()=>run({after:r.after??undefined,before:r.before??undefined})))
     if(!hits.childElementCount)hits.textContent=!r?'查询未完成，请检查关键词。':term?'没有找到对应段落。':'当前课程没有可读教材。'
