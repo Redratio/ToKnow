@@ -13,6 +13,9 @@ const demo=process.argv.includes('--demo')
 const dataDir=demo?mkdtempSync(join(tmpdir(),'toknow-desk-')):root
 if(demo){
   const store=openStore(dataDir,workspace)
+  const example='我平时喜欢详细回答'
+  store.archive({policy:'record',sourceId:'profile-sample',conversationId:'sample',user:example,assistant:'好。'})
+  store.profile.fromTurn('profile-sample',example)
   const date=new Date()
   const day=[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-')
   for(const [title,t] of [['去图书馆取书','10:30'],['打印报名回执','15:00'],['整理电路笔记','']])

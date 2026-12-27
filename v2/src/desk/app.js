@@ -264,7 +264,11 @@ async function ask(value,fromInput=false){
       changed()
     }
     if(change||r.privateMode!==paused&&!r.once)$('messages').replaceChildren()
-    if(!change)sourceLinks(message(r.text,false,r.local),r.sources)
+    if(!change){
+      const reply=message(r.text,false,r.local)
+      sourceLinks(reply,r.sources)
+      profileLinks(reply,r)
+    }
     notice(r.once?'本轮未记录':!r.local&&!r.privateMode&&!['saved','duplicate'].includes(r.archive)?'本轮原文未归档。':'')
     await refresh()
     if(payload.material && r.local && paused && !change)notice('停记期间无法引用教材，本轮未发送。')
@@ -319,7 +323,7 @@ function search(){
     }
     if(page.before)hits.append(button('更多结果',()=>run(page.before)))
   }
-  open('历史对话',label,recallSettings(),hits);input.focus();run()
+  open('历史对话',label,button('核对个人档案',()=>profileReview()),recallSettings(),hits);input.focus();run()
   let timer
   input.oninput=()=>{clearTimeout(timer);timer=setTimeout(()=>run(),200)}
 }

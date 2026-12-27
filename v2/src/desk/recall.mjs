@@ -81,7 +81,7 @@ export function recall(store,original,q,expand=false){
   const page=Number(/第\s*(\d+)\s*页/.exec(text)?.[1])
   if(paired&&!reading&&mode!=='off'&&same&&pos.picture&&!store.deskState.linked(pos.picture,topic).other){
     const r=original(pos.picture)
-    if(r?.reusable&&r.images.length>1&&(!date||new Date(r.recordedAt).toDateString()===date.toDateString())){
+    if(r?.reusable&&r.images.length>1&&!store.profile.retiredEvidence(pos.picture)&&(!date||new Date(r.recordedAt).toDateString()===date.toDateString())){
       const choices=r.images.slice(0,4).map((digest,i)=>({
         previous:r.uid,image:true,digest,label:'第 '+(i+1)+' 张 · '+(r.user||'题图').slice(0,60),
         reason:'同一轮上传 · 请核对是否同一次实验',when:r.recordedAt,visual:true,id:keyFor([r.uid,null,digest])
@@ -102,7 +102,7 @@ export function recall(store,original,q,expand=false){
       }else{
         if(reading||mode==='off'||seen.has(digest)||store.deskState.linked(uid,topic).other)continue
         const r=original(uid)
-        if(!r?.reusable||!r.images.includes(digest))continue
+        if(!r?.reusable||!r.images.includes(digest)||store.profile.retiredEvidence(uid))continue
         if(date&&new Date(r.recordedAt).toDateString()!==date.toDateString())continue
         seen.add(digest)
         choices.push({previous:uid,image:true,digest,label:'题图 · '+(r.user||'图片').slice(0,75),reason,when:r.recordedAt,visual:true,prediction})
@@ -142,7 +142,7 @@ export function recall(store,original,q,expand=false){
       const linked=store.deskState.linked(uid,topic)
       if(linked.other)continue
       const r=original(uid)
-      if(!r?.reusable||image&&!r.images.length)continue
+      if(!r?.reusable||image&&!r.images.length||store.profile.retiredEvidence(uid))continue
       if(date&&new Date(r.recordedAt).toDateString()!==date.toDateString())continue
       const user=plain(r.user)
       // A repeated unresolved question is not evidence for its own referent.

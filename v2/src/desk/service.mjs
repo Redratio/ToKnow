@@ -26,6 +26,10 @@ const digest=z.string().regex(/^[a-f0-9]{64}$/)
 const clock=z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)
 const reminder=z.union([z.literal('due'),z.object({day,time:clock}).strict(),z.null()])
 const schedule=z.object({day:day.nullable(),time:clock.optional(),reminder}).strict()
+const profileKey=line.max(48)
+const profileRef=z.object({scope:profileKey,facet:profileKey,layer:profileKey,version}).strict()
+const profileQuestion=text=>/^(?:你)?(?:最近记了我什么|最近记住了我什么|记得我什么|查看个人档案|我的个人档案|核对个人档案)[？?。]?$/.test(text)?'recent':
+  /^(?:你)?(?:刚才|这次|上次)?(?:参考了哪些档案|参考了什么档案|为什么觉得我喜欢这样|(?:是)?根据什么判断我的偏好|(?:是)?根据什么形成这些判断的)[？?。]?$/.test(text)?'used':null
 const checkpoint=z.object({
   revision:z.number().int().nonnegative().safe(),text:z.string().max(16000),omitRecall:z.boolean().optional(),
   topic:line.max(120).refine(allowed).optional(),version:version.optional(),
@@ -33,6 +37,9 @@ const checkpoint=z.object({
   images:z.array(z.union([z.object({digest}),z.object({url:z.string()})])).max(4).default([])
 })
 const schema={
+  profileReview:z.object({refs:z.array(profileRef).max(8).optional()}).strict(),
+  profileHistory:profileRef,
+  profileEdit:profileRef.extend({action:z.enum(['end','reject','replace']),text:line.max(360).optional()}),
   visualMode:z.object({enabled:z.boolean().optional()}),
   rejectVisual:z.object({digest}),
   similar:z.object({url:z.string(),topic:line.max(120).refine(allowed).optional()}),
@@ -86,6 +93,15 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
   const store=openStore(dataDir,workspace)
   const api=store.conversation()
   let session,pending,deliver,busy=false,closed=false
+  let lastProfile=[]
+  const refOf=({scope,facet,layer,version})=>({scope,facet,layer,version})
+  function history({scope,facet}){
+    return store.profile.recall({scope,facet,history:true,limit:8}).items??[]
+  }
+  function review(refs){
+    if(!refs)return store.profile.recall({scope:'近期变化',limit:8}).items??[]
+    return refs.flatMap(ref=>history(ref).filter(r=>r.layer===ref.layer&&r.version===ref.version))
+  }
   const idle=idleIndex(store.visual,()=>busy,12000,undefined,demo||transport?undefined:{infer:classifyImage,budget})
   function confirm(message){
     if(closed || pending || !deliver) return false
@@ -101,13 +117,17 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
     busy=true
     return new Promise(ok=>{
       deliver=ok
-      Promise.resolve().then(run).then(result=>({text:result.text,local:result.local,archive:result.archive,uid:result.archivedUid,
+      Promise.resolve().then(run).then(result=>{
+        if(!result.local||result.privateMode)lastProfile=result.profileRefs??[]
+        const changes=result.profile?.status==='saved'?result.profile.changes.map(refOf):undefined
+        return {text:result.text,local:result.local,archive:result.archive,uid:result.archivedUid,
+        profileRefs:result.profileRefs,profileChanges:changes,
         checkpointRevision:result.checkpointRevision,used:result.used,sources:(result.reads??[]).flatMap(value=>{
           const ref=materialRef.safeParse(value)
           if(!ref.success)return []
           const r=store.library.forAssistant().read(ref.data)
           return r.quote?[{...ref.data,title:r.title,heading:r.heading,page:r.page}]:[]
-        }),privateMode:result.privateMode,once:result.once})).catch(()=>({error:demo?'演示环境只开放本地操作。':'对话未完成，请检查订阅连接和当前进度。'}))
+        }),privateMode:result.privateMode,once:result.once}}).catch(()=>({error:demo?'演示环境只开放本地操作。':'对话未完成，请检查订阅连接和当前进度。'}))
         .then(result=>{busy=false;if(!closed)idle.touch();deliver?.(result);deliver=undefined})
     })
   }
@@ -142,6 +162,17 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
     }
     const paused=store.access.paused()
     if(paused && action!=='ask') return {paused,demo}
+    if(action==='profileReview')return {items:review(q.refs)}
+    if(action==='profileHistory')return {items:history(q)}
+    if(action==='profileEdit'){
+      if(busy)return {status:'busy'}
+      const result=store.profile.revise(q)
+      if(result.status!=='saved')return result
+      session?.invalidateProfile()
+      const scope=result.changes.at(-1).scope
+      const active=store.profile.recall({scope,facet:q.facet}).items?.[0]
+      return {status:'saved',active}
+    }
     if(action==='visualMode'){
       if(demo||transport)return {enabled:false,offline:true}
       const result=store.visual.concepts.configure(q.enabled)
@@ -151,6 +182,7 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
     if(action==='rejectVisual')return store.visual.concepts.reject(q.digest)
     if(action==='recallMode')return q.mode?store.deskState.setMode(q.mode):{mode:store.deskState.mode()}
     if(action==='suggest'){
+      if(profileQuestion(q.text))return {}
       if(q.topic&&api.resume({topic:q.topic}).version!==q.version)return {}
       return preview(recall(store,original,q))
     }
@@ -300,6 +332,15 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
       return result
     }
     if(action==='ask'){
+      const check=profileQuestion(q.text)
+      if(check){
+        if(paused)return {error:'停记期间不读取档案。'}
+        if(q.previous||q.material||q.images.length)return {error:'核查档案不需要附件，请先移除引用或图片。'}
+        const refs=check==='used'?lastProfile:undefined
+        return {local:true,privateMode:false,profileCheck:check,refs,text:check==='used'?
+          (refs.length?'可核对提供给这段对话的自述，无法确认每条如何影响了回答。':'没有可核对的档案引用。回答还可能来自当前对话。'):
+          '仅在本机核对最近的档案变化。'}
+      }
       const buffer={size:0,images:new Map()}
       const images=q.images.map(url=>({type:'image',url}))
       if(q.previous && (paused||!original(q.previous)?.reusable))return {error:'这轮对话已不可引用，请移除后重试。'}

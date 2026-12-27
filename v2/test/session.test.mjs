@@ -380,6 +380,39 @@ test('planning receives one contextual suggestion while routine, paused and focu
   await session.ask('帮我规划今天')
   assert.equal(runs.at(-1).injections.length,0)
 })
+test('profile tool receipts require an exact match with visible evidence',async t=>{
+  const {session,store}=await simulation(t,{onTurn:({send,answer,turnId,store})=>{
+    const args={scope:'通用'}
+    const result=store.profile.recall(args)
+    result.items[0].statement='未经验证'
+    send('item/completed',{turnId,item:{type:'mcpToolCall',id:'profile-call',server:'toknow',tool:'read_profile',
+      status:'completed',arguments:args,result:{content:[{type:'text',text:JSON.stringify(result)}]}}})
+    answer()
+  }})
+  store.profile.capture({text:'我喜欢简短回答'})
+  store.profile.capture({text:'我希望先说结论'})
+  assert.equal(store.profile.recall({scope:'通用'}).items.length,2)
+  const r=await session.ask('核对我的习惯')
+  assert.deepEqual(r.profileRefs,[{scope:'通用',facet:'回答详略',layer:'长期',version:1}])
+})
+test('a revised preference retires the injected thread and the next answer sees only the correction',async t=>{
+  const {session,store,runs}=await simulation(t)
+  const old='我平时喜欢详细回答',text='我喜欢简短回答'
+  store.profile.capture({text:old})
+  const first=await session.ask('解释一下电路')
+  assert.match(JSON.stringify(runs[0].injections),/详细回答/)
+  assert.equal(first.profileRefs.length,1)
+  assert.equal(store.profile.revise({...first.profileRefs[0],action:'replace',text}).status,'saved')
+  const second=await session.ask('再解释一下电路')
+  assert.equal(runs.length,2)
+  assert.equal(runs[0].closed,true)
+  assert.doesNotMatch(JSON.stringify(runs[1].injections),/详细回答/)
+  assert.match(JSON.stringify(runs[1].injections),/简短回答/)
+  assert.equal(second.profileRefs[0].version,2)
+  assert.equal(store.profile.revise({...second.profileRefs[0],action:'reject'}).status,'saved')
+  assert.equal((await session.ask('解释一下电路')).profileRefs,undefined)
+  assert.doesNotMatch(JSON.stringify(runs[2].injections),/相关自述/)
+})
 test('ordinary archived turns update a profile and an explicit immediate correction retires it',async t=>{
   const {session,runs,store}=await simulation(t)
   assert.ok((await session.ask('我平时喜欢详细回答')).profile.changes.length)

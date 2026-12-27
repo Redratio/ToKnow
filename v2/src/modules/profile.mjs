@@ -49,7 +49,9 @@ export function profile({sql,transaction,view},catalog,policy,ledger,messages) {
       }
       if(!eligible(qualifier) || !qualifier.includes(scope.slice('profile:'.length))) return false
     }
-    return {source:proofs.some(p=>p.origin.startsWith('excerpt:'))?'codex_excerpt':'archived_turn',qualifier}
+    const source=proofs.some(p=>p.origin.startsWith('excerpt:')&&!p.origin.startsWith('excerpt:desk:'))?'codex_excerpt':
+      proofs.some(p=>p.origin.startsWith('excerpt:desk:'))?'desk_review':'archived_turn'
+    return {source,qualifier}
   }
   function recall(input) {
     const q=profileQuery.parse(input)
@@ -125,7 +127,7 @@ export function profile({sql,transaction,view},catalog,policy,ledger,messages) {
 
   // The original statement and the later qualifier are independent sources.
   // Retiring the broad claim and issuing a narrower one must commit together.
-  function narrow(text,source,now,target,expectedVersion,restriction=narrowTarget(text)) {
+  function narrow(text,source,now,target,expectedVersion,restriction=narrowTarget(text),desk=false) {
     if(!restriction || !eligible(text) || !expectedVersion || !priority.includes(target.layer) ||
        !policy.projectProfile('turn',source) || !policy.projectProfile('claim')) return skipped
     const {facet,layer,scope}=target
@@ -145,7 +147,7 @@ export function profile({sql,transaction,view},catalog,policy,ledger,messages) {
       if(catalog.find('claim',newKey)) return {status:'conflict'}
     }
     if(!source) {
-      const origin='excerpt:'+randomUUID()
+      const origin=(desk?'excerpt:desk:':'excerpt:')+randomUUID()
       if(!policy.canStore('turn',origin)) return skipped
       messages.excerpt(origin,text)
       source=catalog.find('turn',origin)
@@ -168,7 +170,7 @@ export function profile({sql,transaction,view},catalog,policy,ledger,messages) {
     return {status:'saved',changes}
   }
 
-  function save(text,source,now,expectedVersion,reject,reviewed) {
+  function save(text,source,now,expectedVersion,reject,reviewed,desk=false) {
     const target=correctionTarget(text)
     if(reject && (!eligible(text) || (!reviewed && target===undefined) || (target && target!==reject.facet) ||
         !expectedVersion || !priority.includes(reject.layer))) return skipped
@@ -209,7 +211,7 @@ export function profile({sql,transaction,view},catalog,policy,ledger,messages) {
       if(native && (expectedVersion??0)!==(prev?.version??0)) return {status:'conflict',version:prev?.version??0,
         scope:fact.scope,facet:fact.facet,layer:fact.layer}
       if(!source) {
-        const origin='excerpt:'+randomUUID()
+        const origin=(desk?'excerpt:desk:':'excerpt:')+randomUUID()
         if(!policy.canStore('turn',origin)) return skipped
         messages.excerpt(origin,text)
         source=catalog.find('turn',origin)
@@ -253,6 +255,33 @@ export function profile({sql,transaction,view},catalog,policy,ledger,messages) {
     if(q.narrow) return transaction(()=>narrow(q.text,null,Date.now(),q.narrow,q.expectedVersion))
     return transaction(()=>save(q.text,null,Date.now(),q.expectedVersion,q.reject))
   }
+  // A desk correction targets exactly the version shown, never the latest lookalike.
+  function revise({scope,facet,layer,version,action,text}){
+    return transaction(()=>{
+      if(policy.guard.paused())return skipped
+      const ref={scope,facet,layer}
+      const row=recall({scope,facet,history:true,limit:8}).items?.find(r=>r.layer===layer)
+      if(!row||row.version!==version||!['active','overridden','candidate'].includes(row.usage))return {status:'conflict'}
+      const now=Date.now()
+      if(action==='reject')return save('这条记录记错了',null,now,version,ref,ref,true)
+      if(action==='end')return save('这条记录已不适用',null,now,version,null,{...ref,ended:true,correction:true},true)
+      if(action!=='replace'||!eligible(text))return skipped
+      const restriction=narrowTarget(text)
+      if(restriction?.scope)return narrow(text,null,now,ref,version,restriction,true)
+      const facts=extract(text,now)
+      const fact=facts[0]
+      if(facts.length!==1||fact.ended||fact.statement!==text.replace(/[。！!]$/u,'')||
+        fact.scope!==scope||fact.layer!==layer||fact.facet!==facet)return {status:'different_scope'}
+      return save(text,null,now,version,null,{...fact,correction:true},true)
+    })
+  }
+  // Retired user evidence stays inspectable but must not return via automatic history recall.
+  function retiredEvidence(uid){
+    return !!sql(`SELECT 1 FROM objects o JOIN claim_evidence e ON e.source_id=o.id
+      JOIN claims c ON c.object_id=e.claim_id AND c.version=e.claim_version
+      WHERE o.uid=? AND c.request_id GLOB 'profile:*' AND
+        (c.current=0 OR c.state IN ('ended','rejected') OR c.valid_until<=?) LIMIT 1`).get(uid,Date.now())
+  }
   function forQuestion(text,topic) {
     if(!eligible(text) || /开发|调试|代码审查|改代码|测试|软件架构|数据库|前端|后端/.test(text)) return []
     const scopes=[]
@@ -275,7 +304,7 @@ export function profile({sql,transaction,view},catalog,policy,ledger,messages) {
         for(const r of relevant) {
           if(seen.has(r.facet)) continue
           seen.add(r.facet)
-          items.push({scope,facet:r.facet,statement:r.statement,qualifier:r.qualifier,layer:r.layer,verify:r.verify})
+          items.push({scope,facet:r.facet,statement:r.statement,qualifier:r.qualifier,layer:r.layer,verify:r.verify,version:r.version})
           if(items.length===4) return items
         }
       }
@@ -337,5 +366,5 @@ export function profile({sql,transaction,view},catalog,policy,ledger,messages) {
       })}
     }}
   }
-  return {fromTurn,capture,recall,forQuestion,prepareSemantic}
+  return {fromTurn,capture,recall,forQuestion,prepareSemantic,revise,retiredEvidence}
 }
