@@ -18,7 +18,7 @@ export function describeUpdate(q) {
   if(q.action==='add_daily'||q.action==='edit_daily') {
     const show=item=>[quote(item.title),item.detail&&quote(item.detail),
       item.category==='task' && (item.done?'已完成':'待办')+' · '+(item.due?'截止 '+displayDate(item.due):'未定截止日期'),
-      item.category==='task' && (!item.done && item.remindAt?'提醒 '+displayDate(item.remindAt):'无提醒')].filter(Boolean).join('  ')
+      item.category==='task' && (!item.done && item.remindAt?'提醒 '+displayDate(item.remindAt)+(item.adaptive?'（确认有空才弹窗，否则只进通知中心）':''):'无提醒')].filter(Boolean).join('  ')
     if(q.previous) {
       const next={...q.previous,...q}
       if(q.previous.remindAt && q.previous.remindAt===q.previous.due && !('remindAt' in q)) next.remindAt=next.due

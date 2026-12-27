@@ -137,11 +137,11 @@ if(assistant && scope.topicUid===undefined) {
     inputSchema:findInput,annotations:{readOnlyHint:true}
   },reply(args=>daily('find',args)))
   server.registerTool('add_daily',{
-    description:'仅按明确请求新增普通笔记或待办。due 仅为截止时间。明确要求提醒才填带时区的 remindAt。background 为 running 表示本机后台已启动。禁止记录敏感信息或示例。',
+    description:'仅按明确请求新增普通笔记或待办。due 仅为截止时间。明确要求提醒才填带时区的 remindAt。仅用户要求看状态决定是否弹窗时加 adaptive=true，无法确认有空则只进通知中心。background 为 running 表示本机后台已启动。禁止记录敏感信息或示例。',
     inputSchema:dailyInput,annotations:{destructiveHint:false}
   },reply(args=>daily('create',args)))
   server.registerTool('edit_daily',{
-    description:'先 find_daily 核实唯一目标，按 uid 和 expectedVersion 修改。done 完成会撤销提醒，remindAt 为 null 取消提醒。改期时核对提醒时间。冲突须重查。',
+    description:'先 find_daily 核实唯一目标，按 uid 和 expectedVersion 修改。done 完成会撤销提醒，remindAt 为 null 取消提醒。仅明确要求看状态再弹窗时设 adaptive=true，恢复普通提醒设 false，否则省略。改期时核对提醒时间。冲突须重查。',
     inputSchema:editInput,annotations:{destructiveHint:false}
   },reply(args=>daily('edit',args)))
 }

@@ -39,11 +39,32 @@ export function attention({sql,transaction,view},policy,progress,services) {
     return view(()=>sql('SELECT object_id FROM reminders WHERE ticket=? AND wake>? AND at_ms<=?')
       .all(ticket,now,now).filter(r=>permitted(r.object_id)).map(r=>r.object_id))
   }
-  function finish(ticket,ids,ok,now) {
+  // Only explicitly flexible reminders can be demoted. A single ordinary
+  // reminder in the batch preserves the normal generic banner.
+  function delivery(ids,now) {
+    return view(()=>{
+      const get=sql('SELECT adaptive FROM daily_entries WHERE object_id=? AND current=1')
+      if(ids.some(id=>!get.get(id)?.adaptive))return 'standard'
+      if(quiet(now)||policy.guard.paused()||
+        sql('SELECT quiet_until FROM attention_settings WHERE id=1').get().quiet_until>now)return 'center'
+      const due=sql('SELECT at_ms FROM reminders WHERE object_id=?')
+      if(ids.every(id=>now-due.get(id).at_ms>=15*minute))return 'center'
+      // Long-term routines say nothing about availability at this instant.
+      let hints
+      try {hints=services.profile.forQuestion('安排今天')}
+      catch {return 'center'}
+      const time=hints.find(x=>x.facet==='可用时间')
+      const energy=hints.find(x=>x.facet==='精力')
+      if(energy&&(energy.verify||/累|疲惫|没什么精神/.test(energy.statement)))return 'center'
+      if(!time||time.verify||time.qualifier||time.layer!=='当前')return 'center'
+      return /^(?:我)?(?:现在|此刻|这会儿|目前)(?:我)?(?:有空|有时间|(?:只剩下?|只有|还有|有)\s*(?:半|[1-9]\d{0,2})\s*(?:小时|分钟)(?:空闲|时间|空闲时间)?)$/.test(time.statement)?'standard':'center'
+    })
+  }
+  function finish(ticket,ids,ok,now,mode='standard') {
     transaction(()=>{
       for(const id of ids) {
-        if(ok) sql('UPDATE reminders SET sent=?,wake=NULL,ticket=NULL WHERE object_id=? AND ticket=?')
-          .run(now,id,ticket)
+        if(ok) sql('UPDATE reminders SET sent=?,delivery=?,wake=NULL,ticket=NULL WHERE object_id=? AND ticket=?')
+          .run(now,mode,id,ticket)
         else sql(`UPDATE reminders SET failures=failures+1,ticket=NULL,wake=?+min(60,1<<min(6,failures))*60000
           WHERE object_id=? AND ticket=?`).run(now,id,ticket)
       }
@@ -105,5 +126,5 @@ export function attention({sql,transaction,view},policy,progress,services) {
       return {}
     })
   }
-  return {next,take,ready,finish,offer,silence}
+  return {next,take,ready,delivery,finish,offer,silence}
 }

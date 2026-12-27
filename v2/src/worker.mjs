@@ -24,7 +24,7 @@ async function tick() {
   clearTimeout(timer)
   try {
     const queue=db.attention
-    await dispatch(queue,()=>windowsToast({probe:process.argv[4]==='--probe'}))
+    await dispatch(queue,options=>windowsToast({...options,probe:process.argv[4]==='--probe'}))
     const next=queue.next()
     if(next===undefined) return stop()
     // Recheck wall time after sleep or a clock change. No idle loop without pending alerts.

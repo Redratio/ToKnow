@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {openStore} from '../src/store.mjs'
 import {dispatch} from '../src/notifications.mjs'
+import {agendaLine} from '../src/agenda.mjs'
 import {first} from './fixture.mjs'
 import {checkDatabase} from '../src/maintenance/check.mjs'
 import {databaseName} from '../src/db/database.mjs'
@@ -29,6 +30,82 @@ function fixture(t) {
   const db=open()
   return {db,q:db.attention,d:db.daily,open,file:join(root,'test',databaseName)}
 }
+test('adaptive banners require current availability and recheck corrections, fatigue and silence at dispatch',async t=>{
+  const {db,d,q}=fixture(t)
+  let clock=now
+  const {uid}=d.create({...task,adaptive:true})
+  const line=()=>agendaLine(d.lookup(uid),task.due.slice(0,10)).text
+  assert.match(line(),/有空才弹窗/)
+  const ticket=q.take(now)
+  const mode=()=>q.delivery(q.ready(ticket,now),clock)
+  const record=(id,user)=>{
+    db.archive({sourceId:id,conversationId:'fixture',policy:'record',user,assistant:'知道了'})
+    return db.profile.fromTurn(id,user).changes[0]
+  }
+  assert.equal(mode(),'center')
+  record('habit','我每天有20分钟学习时间')
+  assert.equal(mode(),'center')
+  const ref=record('window','我现在有5分钟')
+  assert.equal(mode(),'standard')
+  q.silence({minutes:1},clock)
+  assert.equal(mode(),'center')
+  clock+=2*min
+  assert.equal(mode(),'standard')
+  assert.equal(db.profile.revise({...ref,action:'replace',text:'我现在没空'}).status,'saved')
+  assert.equal(mode(),'center')
+  assert.equal(db.profile.revise({...ref,version:ref.version+1,action:'replace',text:'我现在有空'}).status,'saved')
+  assert.equal(mode(),'standard')
+  record('tired','我现在有点累')
+  assert.equal(mode(),'center')
+  const log=[]
+  await dispatch(q,x=>log.push(x),()=>clock)
+  assert.deepEqual(log,[{center:true}])
+  assert.equal(d.lookup(uid).reminder.delivery,'center')
+  assert.match(line(),/仅发通知中心/)
+  assert.equal(q.next(),undefined)
+})
+test('changing banner preference preserves the scheduled instant and clears on cancellation',async t=>{
+  const {db,d,q}=fixture(t)
+  const {uid}=d.create(task)
+  assert.equal(d.edit({uid,expectedVersion:1,adaptive:true}).status,'saved')
+  assert.equal(q.next(),now)
+  const calls=[]
+  t.mock.method(db.profile,'forQuestion',()=>{throw Error('unavailable')})
+  await dispatch(q,x=>calls.push(x),()=>now)
+  assert.deepEqual(calls,[{center:true}])
+  d.edit({uid,expectedVersion:2,adaptive:false})
+  assert.equal(q.next(),undefined)
+  d.edit({uid,expectedVersion:3,adaptive:true,remindAt:iso(now+min)})
+  assert.equal(d.lookup(uid).reminder.delivery,null)
+  d.edit({uid,expectedVersion:4,remindAt:null})
+  assert.equal(d.lookup(uid).adaptive,undefined)
+  assert.equal(q.next(),undefined)
+})
+test('adaptive mode respects expiry, missed windows and ordinary reminders sharing the batch',async t=>{
+  const {db,d,q,file}=fixture(t)
+  let clock=now
+  const user='我现在有5分钟'
+  db.archive({sourceId:'window',conversationId:'fixture',policy:'record',user,assistant:'知道了'})
+  db.profile.fromTurn('window',user)
+  const {uid}=d.create({...task,adaptive:true})
+  assert.equal(d.create(task).status,'clarify_reminder')
+  assert.equal(d.create({...task,remindAt:null,adaptive:true}).status,'invalid_request')
+  const ids=q.ready(q.take(now),now)
+  assert.equal(q.delivery(ids,now),'standard')
+  assert.equal(q.delivery(ids,now+16*min),'center')
+  assert.equal(q.delivery(ids,now+11*3600000),'center')
+  clock+=6*min
+  const expired=Date.now()+6*min
+  t.mock.method(Date,'now',()=>expired)
+  assert.equal(q.delivery(ids,clock),'center')
+  d.create({...task,title:'交表'})
+  const log=[]
+  await dispatch(q,x=>log.push(x),()=>clock)
+  assert.deepEqual(log,[{center:false}])
+  d.edit({uid,expectedVersion:1,done:true})
+  assert.equal(d.lookup(uid).adaptive,undefined)
+  checkDatabase(file)
+})
 test('due alone is silent, explicit time batches across sleep and concurrent connections',async t=>{
   const {q,d,open,file}=fixture(t)
   d.create({...task,remindAt:null})

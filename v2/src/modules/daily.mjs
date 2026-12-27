@@ -11,8 +11,8 @@ const instant=z.string().datetime({offset:true}).refine(s=>Number.isFinite(Date.
 const due=z.union([day,instant]).nullable()
 const number=z.number().int().safe().positive()
 export const dailyInput=z.object({category,title:line,detail:z.string().trim().max(1500).refine(safe).default(''),
-  due:due.default(null),remindAt:instant.nullable().default(null)}).strict()
-export const editInput=z.object({uid:z.string().uuid(),expectedVersion:number,title:line.optional(),
+  due:due.default(null),remindAt:instant.nullable().default(null),adaptive:z.boolean().optional()}).strict()
+export const editInput=z.object({uid:z.string().uuid(),expectedVersion:number,title:line.optional(),adaptive:z.boolean().optional(),
   detail:dailyInput.shape.detail.removeDefault().optional(),due:due.optional(),remindAt:instant.nullable().optional(),done:z.boolean().optional()}).strict()
 export const findInput=z.object({category,day:day.optional(),text:line.optional(),
   state:z.enum(['open','done','all']).optional(),before:number.optional(),limit:number.max(20).default(8)}).strict()
@@ -23,31 +23,32 @@ export function daily({sql,transaction,view},catalog,policy,channel='external') 
   const readable=origin=>policy.canUse('daily',origin,channel)
   const project=r=>({uid:r.uid,version:r.version,category:r.category,title:r.title,detail:r.detail,
     ...(r.category==='task'?{due:r.due,done:!!r.done,remindAt:r.remindAt,
-      reminder:r.remindAt?sql('SELECT sent,failures FROM reminders WHERE object_id=?').get(r.object_id):undefined}:{})})
+      ...(r.adaptive?{adaptive:true}:{}),
+      reminder:r.remindAt?sql('SELECT sent,failures,delivery FROM reminders WHERE object_id=?').get(r.object_id):undefined}:{})})
   function publish(origin,version,r) {
     if(!policy.canStore('daily',origin) || !readable(origin)) return blocked
     const obj=catalog.publish({kind:'daily',origin,version,action:'daily.'+r.category,source:origin,text:dailyText(r)})
     sql('UPDATE daily_entries SET current=0 WHERE object_id=? AND current=1').run(obj.id)
-    sql('INSERT INTO daily_entries VALUES(?,?,?,?,?,?,?,1,?)')
-      .run(obj.id,version,r.category,r.title,r.detail,r.due,Number(r.done),r.remindAt)
+    sql('INSERT INTO daily_entries VALUES(?,?,?,?,?,?,?,1,?,?)')
+      .run(obj.id,version,r.category,r.title,r.detail,r.due,Number(r.done),r.remindAt,Number(!!r.adaptive))
     if(!r.remindAt) sql('DELETE FROM reminders WHERE object_id=?').run(obj.id)
     else {
       const at=Date.parse(r.remindAt)
       sql(`INSERT INTO reminders(object_id,at_ms,wake) VALUES(?,?,?)
         ON CONFLICT(object_id) DO UPDATE SET at_ms=excluded.at_ms,wake=excluded.wake,
-        sent=NULL,failures=0,ticket=NULL WHERE at_ms<>excluded.at_ms`).run(obj.id,at,at)
+        sent=NULL,delivery=NULL,failures=0,ticket=NULL WHERE at_ms<>excluded.at_ms`).run(obj.id,at,at)
     }
     return {status:'saved',uid:obj.uid,version,remindAt:r.remindAt??undefined}
   }
   function create(input) {
     const q=dailyInput.parse(input)
-    if(q.category==='note' && (q.due || q.remindAt)) return {status:'invalid_request'}
+    if((q.category==='note' && (q.due || q.remindAt)) || (q.adaptive&&!q.remindAt)) return {status:'invalid_request'}
     return transaction(()=>{
       if(policy.guard.paused()) return blocked
-      const match=sql(`SELECT o.uid,o.origin,o.version FROM daily_entries d JOIN available o ON o.id=d.object_id
+      const match=sql(`SELECT o.uid,o.origin,o.version,d.adaptive FROM daily_entries d JOIN available o ON o.id=d.object_id
         WHERE current=1 AND done=0 AND category=? AND title=? AND due IS ? AND detail=? AND remindAt IS ? LIMIT 1`)
         .get(q.category,q.title,q.due,q.detail,q.remindAt)
-      if(match) return readable(match.origin)?{status:'duplicate',uid:match.uid,version:match.version}:blocked
+      if(match) return readable(match.origin)?{status:!!match.adaptive===!!q.adaptive?'duplicate':'clarify_reminder',uid:match.uid,version:match.version}:blocked
       return publish(randomUUID(),1,{...q,done:false})
     })
   }
@@ -68,8 +69,10 @@ export function daily({sql,transaction,view},catalog,policy,channel='external') 
         if(prev.remindAt!==prev.due || !instant.safeParse(next.due).success) return {status:'clarify_reminder'}
         next.remindAt=next.due
       }
+      if(!next.remindAt && patch.adaptive)return {status:'invalid_request'}
+      if(!next.remindAt)next.adaptive=false
       if(!safe(next.title)||!safe(next.detail)) return blocked
-      if(next.title===prev.title && next.detail===prev.detail && next.due===prev.due && next.remindAt===prev.remindAt && +next.done===prev.done)
+      if(+next.adaptive===prev.adaptive && next.title===prev.title && next.detail===prev.detail && next.due===prev.due && next.remindAt===prev.remindAt && +next.done===prev.done)
         return {status:'unchanged'}
       return publish(obj.origin,obj.version+1,next)
     })

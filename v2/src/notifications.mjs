@@ -4,7 +4,7 @@ import {promisify} from 'node:util'
 
 const execute=promisify(execFile)
 // No user text, paths, task identifiers or model output goes into the toast or script.
-export async function windowsToast({probe=false}={}) {
+export async function windowsToast({probe=false,center=false}={}) {
   const script=String.raw`
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
@@ -20,9 +20,22 @@ $xml=New-Object Windows.Data.Xml.Dom.XmlDocument
 $xml.LoadXml('<toast><visual><binding template="ToastGeneric"><text>ToKnow</text><text>有待办到了提醒时间。打开 ToKnow 查看。</text></binding></visual><audio silent="true"/></toast>')
 $t=[Windows.UI.Notifications.ToastNotification]::new($xml)
 $t.Tag='toknow-due'
-${probe?"$t.SuppressPopup=$true; $t.Tag='toknow-check'":''}
+${center||probe?'$t.SuppressPopup=$true':''}
+${probe?"$t.Tag='tk'+[guid]::NewGuid().ToString('N').Substring(0,12)":''}
 $n.Show($t)
-${probe?'$n.Hide($t)':''}
+${probe?`
+try {
+  $history=[Windows.UI.Notifications.ToastNotificationManager]::History
+  $found=$false
+  for ($i=0; $i -lt 15 -and !$found; $i++) {
+    Start-Sleep -Milliseconds 100
+    foreach ($entry in $history.GetHistory($app)) {
+      if ($entry.Tag -eq $t.Tag) { $found=$true; break }
+    }
+  }
+  if (!$found) {throw 'Notification history did not confirm probe'}
+} finally { $n.Hide($t) }
+`:''}
 Write-Output 'submitted'
 `
   const cmd=join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe')
@@ -37,8 +50,9 @@ export async function dispatch(queue,notify=windowsToast,clock=Date.now) {
   const ids=queue.ready(ticket,clock())
   if(!ids.length) return 'invalidated'
   let ok=false
-  try {await notify();ok=true}
+  const mode=queue.delivery(ids,clock())
+  try {await notify({center:mode==='center'});ok=true}
   catch { /* Never include notification payloads or shell errors in diagnostic output. */ }
-  queue.finish(ticket,ids,ok,clock())
+  queue.finish(ticket,ids,ok,clock(),mode)
   return ok?'submitted':'retry'
 }

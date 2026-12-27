@@ -9,7 +9,8 @@ import {startWorker,withWorker} from '../src/background.mjs'
 if(process.argv[2]!=='--probe' || process.platform!=='win32') throw Error('WINDOWS_PROBE_ONLY')
 const dir=mkdtempSync(join(tmpdir(),'toknow-toast-'))
 const db=openStore(dir,'probe')
-const item=db.daily.create({category:'task',title:'模拟任务',remindAt:new Date(Date.now()+120000).toISOString()})
+const adaptive=process.argv.includes('--adaptive')
+const item=db.daily.create({category:'task',title:'模拟任务',adaptive,remindAt:new Date(Date.now()+120000).toISOString()})
 try {
   assert.equal(await startWorker(dir,'probe',{probe:true}),true)
   const at=Date.now()+1500
@@ -20,10 +21,11 @@ try {
     await wait(100)
     if(db.daily.lookup(item.uid).reminder.failures) throw Error('TOAST_REJECTED')
   }
-  const sent=db.daily.lookup(item.uid).reminder.sent
+  const {sent,delivery}=db.daily.lookup(item.uid).reminder
+  assert.equal(delivery,adaptive?'center':'standard')
   assert.ok(sent>=at)
   assert.equal(db.attention.next(),undefined)
-  console.log('Worker submitted silent probe and withdrew it. Delay (ms):',sent-at)
+  console.log('Windows history confirmed silent probe before withdrawal.',delivery,'Delay (ms):',sent-at)
 } finally {
   const entry=db.daily.lookup(item.uid)
   const closed=db.daily.edit({uid:item.uid,expectedVersion:entry.version,done:true})

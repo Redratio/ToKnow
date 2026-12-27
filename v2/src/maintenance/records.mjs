@@ -31,7 +31,7 @@ export function* versions(db) {
   const book=db.prepare('SELECT metadata,digest,shared FROM books WHERE object_id=? AND version=?')
   const topics=db.prepare('SELECT topic FROM book_topics WHERE object_id=? AND version=?')
   const chapters=db.prepare('SELECT ordinal,heading,page,start,stop,outline FROM book_sections WHERE object_id=? AND version=? ORDER BY ordinal')
-  const daily=db.prepare('SELECT category,title,detail,due,done,remindAt FROM daily_entries WHERE object_id=? AND version=?')
+  const daily=db.prepare('SELECT category,title,detail,due,done,remindAt,adaptive FROM daily_entries WHERE object_id=? AND version=?')
   const link=db.prepare(`SELECT a.uid AS subject,l.predicate,b.uid AS target,p.uid AS proof,
     l.proof_version AS proofVersion,l.basis,l.state,l.valid_until AS validUntil
     FROM links l JOIN objects a ON a.id=l.subject JOIN objects b ON b.id=l.target
@@ -110,7 +110,7 @@ export function* permissions(db,policy) {
 }
 
 export function* annotations(db) {
-  for(const row of db.prepare(`SELECT o.uid,r.at_ms AS scheduled,r.sent,r.failures FROM reminders r
+  for(const row of db.prepare(`SELECT o.uid,r.at_ms AS scheduled,r.sent,r.failures,r.delivery FROM reminders r
       JOIN objects o ON r.object_id=o.id ORDER BY r.object_id`).iterate()) yield {type:'reminder',...row}
   for(const row of db.prepare(`SELECT o.uid,a.version,a.shown FROM attention a
       JOIN objects o ON a.object_id=o.id ORDER BY a.object_id`).iterate()) yield {type:'suggestion',...row}

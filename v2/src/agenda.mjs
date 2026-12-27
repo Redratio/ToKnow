@@ -29,7 +29,8 @@ export function agendaLine(item,day) {
       [same?'':when.slice(0,10),time,label].filter(Boolean).join(' ')
     events.push({printed,key:same?time||'25':'26'})
   }
-  const status=reminder?.sent!=null?'已发提醒':reminder?.failures?'提醒待重试':'提醒'
+  const status=reminder?.sent!=null?(reminder.delivery==='center'?'仅发通知中心':'已发提醒'):
+    reminder?.failures?'提醒待重试':item.adaptive?'有空才弹窗':'提醒'
   if(due && due===remindAt) add(due,'截止并'+status)
   else {add(due,'截止');add(remindAt,status)}
   events.sort((a,b)=>a.key.localeCompare(b.key))
