@@ -340,6 +340,65 @@ test('local books keep the cited edition and cannot be attached without current 
   assert.equal((await call('material',ref)).paused,true)
 })
 
+test('daily detour keeps the lesson cursor, bypasses stale progress and stays out of automatic recall',async t=>{
+  const threads=[]
+  let seq=0
+  async function transport(dir,receive,config){
+    const threadId='detour'+threads.length
+    const run={items:[],options:config.options}
+    threads.push(run)
+    return {close:async()=>{},async request(method,args){
+      if(method==='account/read')return {account:{type:'chatgpt'}}
+      if(method==='thread/start')return {thread:{id:threadId}}
+      if(method==='thread/inject_items'){run.items.push(args.items);return {}}
+      assert.equal(method,'turn/start')
+      const turnId='turn'+(++seq)
+      const send=(method,data)=>receive({method,params:{threadId,turnId,...data}})
+      send('turn/started',{turn:{id:turnId}})
+      send('item/completed',{item:{type:'userMessage',id:'input',content:args.input}})
+      send('item/completed',{item:{type:'agentMessage',id:'output',text:'模拟回答',phase:'final_answer'}})
+      send('turn/completed',{turn:{id:turnId,status:'completed'}})
+      return {turn:{id:turnId}}
+    }}
+  }
+  const {db,call}=fixture(t,{transport})
+  seed(db)
+  const ask=(text,extra)=>call('ask',{topic,version:1,text,...extra})
+  const start=await ask('帮我分析参考方向')
+  assert.ok(start.uid)
+  const {revision}=await call('checkpoint',{revision:0,topic,version:1,text:'',anchor:start.uid})
+  const aside=await ask('提醒我明天去取快递',{version:2,submitted:{revision}})
+  assert.equal(aside.keepLesson,true)
+  assert.equal((await call('restore',{})).last.uid,start.uid)
+  const follow=await ask('改到后天下午取快递')
+  assert.ok(follow.uid)
+  assert.equal(threads.length,2)
+  assert.deepEqual(threads[1].items,[])
+  assert.ok(threads[1].options.some(x=>x.includes('TOKNOW_DAILY_ONLY')))
+  assert.equal(db.deskState.linked(follow.uid,topic).other,true)
+  assert.equal(db.deskState.related(topic).some(r=>r.uid===aside.uid),false)
+  await call('recallMode',{mode:'auto'})
+  const old=await call('suggest',{topic,version:1,text:'上次提到的取快递'})
+  assert.equal(old.auto,false)
+  assert.equal(old.choices.length,2)
+  assert.ok(old.choices.every(c=>c.label.includes('快递')))
+  const chosen=await ask('上次提到的取快递',{pick:old.choices[0].id})
+  assert.ok(chosen.keepLesson)
+  assert.ok(chosen.uid)
+  assert.ok(threads.at(-1).options.some(x=>x.includes('TOKNOW_DAILY_ONLY')))
+  const count=threads.length
+  const back=await ask('讲解这道题的参考方向')
+  assert.ok(back.uid)
+  assert.equal(threads.length,count+1)
+  assert.match(JSON.stringify(threads.at(-1).items),/说明方向/)
+  assert.doesNotMatch(JSON.stringify(threads.at(-1).items),/快递/)
+  await call('recallMode',{mode:'smart'})
+  const study=await call('suggest',{topic,version:1,text:'上次讲过的取快递这道题'})
+  assert.ok(!study.choices?.some(c=>c.label.includes('快递')))
+  assert.equal((await ask('结合待办和复习安排今天')).keepLesson,undefined)
+  assert.ok(!threads.at(-1).options.some(x=>x.includes('TOKNOW_DAILY_ONLY')))
+  assert.equal(db.resume({topic}).version,1)
+})
 test('image and book references survive the model turn and respect archive boundaries',async t=>{
   const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
   let input,ref

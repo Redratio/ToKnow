@@ -7,7 +7,7 @@ import { preferenceResolver } from './semantic.mjs'
 import { semanticBudget } from './semantic-budget.mjs'
 import { dialogue } from './dialogue.mjs'
 import { recordingIntent,likelySensitive } from './core/privacy.mjs'
-import { chooseTopic,learningOpening } from './core/continuity.mjs'
+import { chooseTopic,learningOpening,dailyTurn } from './core/continuity.mjs'
 import { openStore,query } from './store.mjs'
 import { snapshot,operation,completedUpdate } from './modules/approval.mjs'
 import { planInput,dateInput,decisionInput,citationInput,editExerciseInput } from './modules/conversation.mjs'
@@ -53,7 +53,7 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
   let selected=choice.topic,focus,localTopic,clarify=choice.via==='clarify'
   const store=openStore(dataDir,workspace)
   const launch=name=>prepare(store,dataDir,workspace,name)
-  let learned,activePrep
+  let learned,activePrep,dailyOnly=false
   if(!store.access.paused() && store.attention.next()!==undefined)
     await startWorker(dataDir,workspace).catch(()=>false)
   const adapter=dialogue(store,{restore:true})
@@ -111,7 +111,7 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
         current.fail(Error('访问权限已变化，已暂停本轮接续。'))
         return
       }
-      const capture=archive && !privateMode ? adapter.event(msg,current.saved) : null
+      const capture=archive && !privateMode ? adapter.event(msg,current.saved,dailyOnly) : null
       if (msg.method==='item/completed') {
         if(p.item.type==='webSearch') current.tools.push('webSearch')
         if (p.item.type==='agentMessage') {
@@ -160,6 +160,7 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
     epoch=store.access.epoch()
     const topicUid=!privateMode && selected?(store.objects.locate('learning',selected)?.uid??'none'):undefined
     const options=learningOptions(dataDir,topicUid,true)
+    if(dailyOnly)options.push('-c','mcp_servers.toknow.env.TOKNOW_DAILY_ONLY="1"')
     if (privateMode) options.push('-c','mcp_servers.toknow.enabled=false')
     const next=await transport(dir,msg=>{if(run===generation) observe(msg)},{subscription:true,options,research:research && !privateMode,
       onDisconnect() {
@@ -226,15 +227,19 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
       const model=available?contentTurn('',available).model:undefined
       const teachingPolicy=model?'\n宿主已限定本线程的教学型号。启动请求为 '+model+'，返回型号不符即停止。每轮只请求 GPT-6.1 Sol 或以上白名单型号，禁止提供商回退。依据宿主校验判断教学资格，无需自行猜测模型名称。':''
       const result=await client.request(method,{...params,model,allowProviderModelFallback:false,
-        approvalPolicy:privateMode?'never':'on-request',developerInstructions:privateMode?'本次对话不记录，禁止使用记忆工具。':instructions+teachingPolicy})
+        approvalPolicy:privateMode?'never':'on-request',developerInstructions:privateMode?'本次对话不记录，禁止使用记忆工具。':
+          instructions+teachingPolicy+(dailyOnly?'\n本轮处理生活事务。只使用本线程提供的日常工具，不接续课程、不评估掌握程度、不追加练习或复习建议。':'')})
       if(model && result.model!==model) throw Error('内容模型与请求不符，已停止发送。')
       return result
     }
     if (privateMode) {
       const {thread}=await init('thread/start',{cwd:dir,ephemeral:true,sandbox:'read-only',approvalPolicy:'never'})
       threadId=thread.id
-    } else threadId=await adapter.start(init,dir,{topic:selected??focus,topicUid,
+    } else threadId=await adapter.start(init,dir,{topic:dailyOnly?undefined:selected??focus,topicUid,
       skipLearning:!selected && !hint.resume})
+  }
+  function isDaily(q){
+    return !selected&&!clarify&&!q.material&&!q.previous&&!q.images?.length&&dailyTurn(q.text,dailyOnly)
   }
   async function ask(text,{sensitive=false,visibleTopic,images=[],material,previousUid,recall,freshContext}={}) {
     if (closed) throw Error('会话已关闭')
@@ -269,12 +274,17 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
       if(privateMode && /^\/(?:pause|private)$/i.test(text.trim())) return local('已暂停记录。')
       if(privateMode) learned=activePrep=undefined
       if(freshContext&&!privateMode)await reset()
-      if(!privateMode && !clarify && !selected && visibleTopic) localTopic=visibleTopic
       const attached=images.length || material || previousUid
       if(!attached && !privateMode && !clarify) {
         const schedule=await agenda.handle(text)
         if(schedule) return local(schedule)
       } else agenda.clear()
+      const daily=!privateMode && isDaily({text,material,images,previous:recall?.daily?undefined:previousUid})
+      if(daily!==dailyOnly){
+        await reset()
+        dailyOnly=daily
+      }
+      if(!daily && !privateMode && !clarify && !selected && visibleTopic) localTopic=visibleTopic
       const command=!attached && prepCommand(text,activePrep)
       const implicit=!attached && !privateMode && !clarify && !activePrep && tryPrepared(text)
       if(command || implicit) {
@@ -297,7 +307,7 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
           return local(shortcut.text)
         }
       }
-      const hint=!privateMode && eligible(text)?learningOpening(text):{}
+      const hint=!daily && !privateMode && eligible(text)?learningOpening(text):{}
       if(localTopic && !privateMode && !hint.topic) {
         const last=localTopic
         if(client && !selected && last!==focus) await reset()
@@ -328,12 +338,13 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
       if (fresh) await start(hint)
       else if(hint.resume) await adapter.refresh(client.request,threadId,{allowLatest:!!hint.exercise})
       const personal=!attached && !privateMode && !selected && eligible(text)
-      const facts=personal && archive && (correctionTarget(text)!==undefined || !!narrowTarget(text) || extract(text,Date.now()).length>0)
+      const facts=!daily && personal && archive && (correctionTarget(text)!==undefined || !!narrowTarget(text) || extract(text,Date.now()).length>0)
       // A planning question can follow unrelated work in an already open thread.
       const planning=/规划今天|安排今天|安排一下今天|规划一下今天|有(?:点|一会儿)?空.*做点什么/.test(text)
       if((fresh||planning) && personal && !facts && epoch===store.access.epoch()) {
         try {
-          const items=store.profile.forQuestion(text,focus)
+          const items=store.profile.forQuestion(text,daily?undefined:focus)
+            .filter(r=>!daily||r.scope==='日程'||r.scope==='通用')
             .filter(r=>!profileRefs.some(p=>p.scope===r.scope&&p.facet===r.facet&&p.layer===r.layer&&p.version===r.version))
             .slice(0,Math.max(0,8-profileRefs.length))
           if(items.length){
@@ -362,8 +373,8 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
       }
       if (closed || disconnected || (!privateMode && epoch!==store.access.epoch()))
         throw Error('会话或权限发生变化，请重新发送。')
-      if(activePrep && activePrep.topic!==(selected??focus)) activePrep=undefined
-      if(activePrep) {
+      if(!daily && activePrep && activePrep.topic!==(selected??focus)) activePrep=undefined
+      if(!daily && activePrep) {
         const item=store.prep.read(activePrep.topic,'question',activePrep)
         if(item.status!=='ready') {
           activePrep=undefined
@@ -430,7 +441,7 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
       const refs=[...(current.historicalRefs??[]),...profileRefs].slice(0,8)
       if(current.learned) activePrep=undefined
       current=null
-      if(personal && !facts && archive && result.archive==='saved' && sourceId && resolvePreference && confirm &&
+      if(!daily && personal && !facts && archive && result.archive==='saved' && sourceId && resolvePreference && confirm &&
           !closed && !disconnected && epoch===store.access.epoch()) {
         onReply?.(result.text)
         const profile=await resolvePreference(store.profile,{sourceId,text,targets},
@@ -466,7 +477,7 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
     const item=store.prep.read(topic,'question',activePrep)
     if(item.status==='ready') return item
   }
-  return {ask,finishStudy,preparedQuestion,invalidateProfile(){invalidateProfile=true},releaseQuestion(){activePrep=undefined},async close(){
+  return {ask,isDaily,finishStudy,preparedQuestion,invalidateProfile(){invalidateProfile=true},releaseQuestion(){activePrep=undefined},async close(){
     if(closed) return
     closed=true
     current?.fail(Error('会话已关闭'))

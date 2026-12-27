@@ -48,6 +48,24 @@ function match(terms,user,reply=''){
 }
 
 // Bounded FTS lookups, never a scan of every transcript or image. A cursor is a hint, not permission.
+export function recallDaily(store,original,q){
+  const mode=store.deskState.mode()
+  if(mode==='off'||!past.test(q.text)||fresh.test(q.text)||commands.test(q.text)||q.text.length>600||
+    recordingIntent(q.text)!=='normal'||likelySensitive(q.text)||store.access.paused())return
+  const choices=[],seen=new Set()
+  for(const word of keys(q.text)){
+    for(const {uid} of store.search({kind:'turn',text:word,limit:6}).items){
+      if(seen.has(uid)||!store.deskState.linked(uid).daily)continue
+      seen.add(uid)
+      const r=original(uid)
+      if(!r?.reusable||store.profile.retiredEvidence(uid)||!r.user.includes(word))continue
+      choices.push({id:keyFor([uid,'daily']),previous:uid,label:r.user.slice(0,75),word,when:r.recordedAt,reason:'生活对话 · '+word})
+      if(choices.length===3)return {mode,auto:false,choices}
+    }
+  }
+  if(choices.length)return {mode,auto:mode!=='ask'&&choices.length===1&&choices[0].word.length>=3,choices}
+}
+
 export function recall(store,original,q,expand=false){
   const {text,topic}=q
   const mode=store.deskState.mode()

@@ -19,7 +19,7 @@ export function archiveModule({sql,transaction},catalog,policy) {
   }
 
   // Local adapter only. No transcript retrieval or capture tool is exposed to the model.
-  function archive(input,images=new Map(),approvedUpdates=[]) {
+  function archive(input,images=new Map(),approvedUpdates=[],dailyOnly=false) {
     if (input?.policy === 'skip') return {status:'skipped'}
     const t = transcript.parse(input)
     if([t.user,t.assistant,...(t.messages??[]).map(m=>m.text)].some(containsSecret)) return {status:'skipped'}
@@ -32,8 +32,8 @@ export function archiveModule({sql,transaction},catalog,policy) {
         old.conversation_id === t.conversationId && JSON.stringify(decodeMessages(old))===JSON.stringify(t.messages??null)
         ? 'duplicate' : 'key_conflict'}
       const encoded=encodeMessages(t.user,t.assistant,t.messages)
-      sql('INSERT INTO transcripts(source_id,conversation_id,user_text,assistant_text,messages,message_digest) VALUES(?,?,?,?,?,?)')
-        .run(t.sourceId,t.conversationId,t.user,t.assistant,encoded.json,encoded.digest)
+      sql('INSERT INTO transcripts(source_id,conversation_id,user_text,assistant_text,messages,message_digest,daily_only) VALUES(?,?,?,?,?,?,?)')
+        .run(t.sourceId,t.conversationId,t.user,t.assistant,encoded.json,encoded.digest,Number(dailyOnly))
       for (const digest of digests) {
         const image=images.get(digest)
         if (!image || fingerprint(image.bytes)!==digest) throw Error('INVALID_IMAGE_REFERENCE')

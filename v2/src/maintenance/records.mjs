@@ -26,7 +26,7 @@ export function* versions(db) {
     LEFT JOIN objects t ON t.kind='turn' AND t.origin=b.source_id
     WHERE r.topic=? AND r.version=?`)
   const turn=db.prepare(`SELECT conversation_id AS conversationId,user_text,
-    assistant_text,messages,message_digest FROM transcripts WHERE source_id=?`)
+    assistant_text,messages,message_digest,daily_only FROM transcripts WHERE source_id=?`)
   const resource=db.prepare('SELECT title,body FROM resources WHERE object_id=? AND version=?')
   const book=db.prepare('SELECT metadata,digest,shared FROM books WHERE object_id=? AND version=?')
   const topics=db.prepare('SELECT topic FROM book_topics WHERE object_id=? AND version=?')
@@ -68,6 +68,7 @@ export function* versions(db) {
       case 'turn': {
         const row=turn.get(origin)
         data={conversationId:row.conversationId,user:row.user_text,assistant:row.assistant_text,messages:decodeMessages(row)}
+        if(row.daily_only)data.dailyOnly=true
         break
       }
       case 'resource': {

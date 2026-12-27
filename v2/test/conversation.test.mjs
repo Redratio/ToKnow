@@ -20,13 +20,14 @@ function fixture(t) {
     owner.close()
     rmSync(root,{recursive:true,force:true,maxRetries:5})
   })
-  async function connect({topicUid,approval,mode='conversation',host}={}) {
+  async function connect({topicUid,approval,mode='conversation',host,dailyOnly}={}) {
     const client=new Client({name:'local-test',version:'1'},approval?{capabilities:{elicitation:{form:{}}}}:{})
     clients.push(client)
     if(approval) client.setRequestHandler(ElicitRequestSchema,r=>approval(r.params))
     const env={TOKNOW_MODE:mode,TOKNOW_WORKSPACE:'learning',TOKNOW_DATA_DIR:root}
     if(topicUid) env.TOKNOW_TOPIC_UID=topicUid
     if(host) env.TOKNOW_PROFILE_HOST=host
+    if(dailyOnly)env.TOKNOW_DAILY_ONLY='1'
     await client.connect(new StdioClientTransport({command:process.execPath,args:[resolve('src/server.mjs')],env}))
     return {client,call:async(name,args={})=>{
       const reply=await client.callTool({name,arguments:args})
@@ -38,6 +39,12 @@ function fixture(t) {
   return {root,owner,connect}
 }
 
+test('a life-only thread cannot retrieve materials, assess a learner or solicit a review',async t=>{
+  const {connect}=fixture(t)
+  const {client}=await connect({mode:'assistant',host:'archive',dailyOnly:true})
+  assert.deepEqual((await client.listTools()).tools.map(tool=>tool.name).sort(),
+    ['add_daily','edit_daily','find_daily','quiet_suggestions','toknow_status'])
+})
 test('exam opening, grouped assessment and transfer recommendation work across tools',async t=>{
   const {connect}=fixture(t)
   const a=await connect({mode:'assistant'}),b=await connect({mode:'assistant',host:'archive'})

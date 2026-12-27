@@ -256,7 +256,7 @@ async function ask(value,fromInput=false){
     if(r.used&&sent)sent.append(node('small','\n'+(r.used.reason==='语义接续'?'语义接续':'已接续')+' · '+r.used.label+(r.used.book?' · '+r.used.book:'')))
     if(r.local&&(attached||r.text?.includes('未发送')))sent?.remove()
     else if(fromInput){put('');if(attached)clearAttachments()}
-    if(r.uid){
+    if(r.uid&&!r.keepLesson){
       anchor=r.uid
       if(payload.images?.length)lastPicture=anchor
       $('last').hidden=true

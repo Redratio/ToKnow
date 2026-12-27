@@ -3,8 +3,9 @@ import {z} from 'zod'
 import {openStore} from '../store.mjs'
 import {workspace} from '../paths.mjs'
 import {chat} from '../chat.mjs'
+import {dailyTurn} from '../core/continuity.mjs'
 import {materialQuery,materialRef} from '../modules/library.mjs'
-import {recall,preview,wantsFresh,keys} from './recall.mjs'
+import {recall,recallDaily,preview,wantsFresh,keys} from './recall.mjs'
 import {idleIndex} from './idle.mjs'
 import {classifyImage} from './classify-image.mjs'
 import {inferRecall,resolveRecall} from './semantic-recall.mjs'
@@ -93,6 +94,7 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
   const store=openStore(dataDir,workspace)
   const api=store.conversation()
   let session,pending,deliver,busy=false,closed=false
+  const life=q=>session?session.isDaily(q):!q.material&&!q.previous&&!q.images?.length&&dailyTurn(q.text)
   let lastProfile=[]
   const refOf=({scope,facet,layer,version})=>({scope,facet,layer,version})
   function history({scope,facet}){
@@ -122,7 +124,7 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
         const changes=result.profile?.status==='saved'?result.profile.changes.map(refOf):undefined
         return {text:result.text,local:result.local,archive:result.archive,uid:result.archivedUid,
         profileRefs:result.profileRefs,profileChanges:changes,offered:result.offered,
-        checkpointRevision:result.checkpointRevision,used:result.used,sources:(result.reads??[]).flatMap(value=>{
+        keepLesson:result.keepLesson,checkpointRevision:result.checkpointRevision,used:result.used,sources:(result.reads??[]).flatMap(value=>{
           const ref=materialRef.safeParse(value)
           if(!ref.success)return []
           const r=store.library.forAssistant().read(ref.data)
@@ -183,6 +185,7 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
     if(action==='recallMode')return q.mode?store.deskState.setMode(q.mode):{mode:store.deskState.mode()}
     if(action==='suggest'){
       if(profileQuestion(q.text))return {}
+      if(life(q))return preview(recallDaily(store,original,q))
       if(q.topic&&api.resume({topic:q.topic}).version!==q.version)return {}
       return preview(recall(store,original,q))
     }
@@ -347,11 +350,12 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
       if(images.some(part=>!captureImage(part,buffer)))return {error:'请检查图片格式与大小。'}
       if(q.material && (paused || q.topic!==q.material.topic || !store.library.forAssistant().read(q.material).quote))
         return {error:'该段当前仅可本机阅读，请移除引用。'}
-      const s=q.topic && !paused?api.resume({topic:q.topic}):undefined
+      const daily=!paused&&life(q)
+      const s=q.topic && !paused&&!daily?api.resume({topic:q.topic}):undefined
       if(s && (!s.version || s.version!==q.version)) return {error:'学习进度已变化，请刷新后核对。'}
-      let plan=!paused&&!q.skipRecall?recall(store,original,q):undefined
+      let plan=!paused&&!q.skipRecall?(daily?recallDaily:recall)(store,original,q):undefined
       if(plan?.pending)plan=undefined
-      if(!paused && !q.skipRecall && classifier && store.deskState.mode()==='smart' && !plan?.auto&&!plan?.visual){
+      if(!daily && !paused && !q.skipRecall && classifier && store.deskState.mode()==='smart' && !plan?.auto&&!plan?.visual){
         if(q.pick){
           if(!plan?.choices.some(c=>c.id===q.pick))plan=recall(store,original,q,true)
         }else{
@@ -377,8 +381,9 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
           confirmSensitive:()=>confirm('可能含敏感内容。仅本轮发送至当前模型且不记入 ToKnow？')})
         const result=await session.ask(q.text||(images.length?'请帮我看看题图。':'请讲解所选段落。'),
           {visibleTopic:s?.topic,images,material:ref,previousUid:choice?.previous??q.previous,
-            recall:choice?{automatic,image:choice.image,digest:choice.digest,word:choice.word,semantic:plan.semantic}:undefined,
+            recall:choice?{daily,automatic,image:choice.image,digest:choice.digest,word:choice.word,semantic:plan.semantic}:undefined,
             freshContext:q.skipRecall||wantsFresh(q.text)})
+        if(daily&&q.topic)result.keepLesson=true
         if(choice&&!result.local)result.used={label:choice.label,book:choice.book,reason:choice.reason,automatic}
         if(result.archivedUid && s?.topic && !closed){
           const read=materialRef.safeParse(result.reads?.find(v=>v?.topic===s.topic))
@@ -388,8 +393,8 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
         // Advance before replying to HTTP. A concurrent editor owns its newer revision.
         if(q.submitted && result.archivedUid && !closed && !store.access.paused()){
           try{
-            const current=api.resume({})
-            const cursor=await handle('checkpoint',{...q.submitted,text:'',anchor:result.archivedUid,
+            const current=result.keepLesson?store.deskState.position():api.resume({})
+            const cursor=await handle('checkpoint',{...q.submitted,text:'',anchor:result.keepLesson?current.anchor:result.archivedUid,
               picture:images.length?result.archivedUid:q.submitted.picture,
               ...(current.version?{topic:current.topic,version:current.version}:{})})
             if(cursor.status==='saved')result.checkpointRevision=cursor.revision

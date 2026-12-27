@@ -17,10 +17,10 @@ $n=[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app
 if ($null -eq $n) { throw 'No notifier' }
 if ($null -ne $n.Setting -and $n.Setting.ToString() -ne 'Enabled') { throw 'Notifications disabled' }
 $xml=New-Object Windows.Data.Xml.Dom.XmlDocument
-$xml.LoadXml('<toast><visual><binding template="ToastGeneric"><text>ToKnow</text><text>有待办到了提醒时间。打开 ToKnow 查看。</text></binding></visual><audio silent="true"/></toast>')
+$xml.LoadXml('<toast><visual><binding template="ToastGeneric"><text>ToKnow</text><text>${probe?'这是一条测试提醒，无需操作。':'有待办到了提醒时间。打开 ToKnow 查看。'}</text></binding></visual><audio silent="true"/></toast>')
 $t=[Windows.UI.Notifications.ToastNotification]::new($xml)
 $t.Tag='toknow-due'
-${center||probe?'$t.SuppressPopup=$true':''}
+${center||(probe&&probe!=='banner')?'$t.SuppressPopup=$true':''}
 ${probe?"$t.Tag='tk'+[guid]::NewGuid().ToString('N').Substring(0,12)":''}
 $n.Show($t)
 ${probe?`
@@ -34,6 +34,7 @@ try {
     }
   }
   if (!$found) {throw 'Notification history did not confirm probe'}
+  ${probe==='banner'?'Start-Sleep -Seconds 6':''}
 } finally { $n.Hide($t) }
 `:''}
 Write-Output 'submitted'

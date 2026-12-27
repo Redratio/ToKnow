@@ -85,12 +85,15 @@ export function deskState({sql,view,transaction},policy){
       .run(ref?.version??null,ref?.section??null,ref?.offset??null,topic,ref?.uid??null,uid)
   }
   function linked(uid,topic){
-    const row=sql(`SELECT l.origin AS topic,b.uid,c.edition AS version,c.section,c.start AS offset
-      FROM objects t JOIN desk_context c ON t.id=c.turn LEFT JOIN available l ON l.id=c.learning
-      LEFT JOIN available b ON b.id=c.book WHERE t.uid=?`).get(uid)
-    if(!row)return {}
+    const row=sql(`SELECT a.daily_only,c.turn,l.origin AS topic,b.uid,c.edition AS version,c.section,c.start AS offset
+      FROM available t JOIN transcripts a ON a.source_id=t.origin LEFT JOIN desk_context c ON t.id=c.turn
+      LEFT JOIN available l ON l.id=c.learning LEFT JOIN available b ON b.id=c.book
+      WHERE t.uid=? AND t.kind='turn'`).get(uid)
+    if(row?.daily_only)return {daily:true,other:true}
+    if(!row?.turn)return {}
     if(!row.topic||row.topic!==topic)return {other:true}
-    return {same:true,material:row.uid?{...row,offset:row.offset??undefined}:undefined}
+    const {uid:book,version,section,offset}=row
+    return {same:true,material:book?{topic,uid:book,version,section,offset:offset??undefined}:undefined}
   }
   function related(topic){
     if(!topic||policy.guard.paused())return []

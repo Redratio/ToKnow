@@ -42,7 +42,7 @@ export function dialogue(store,{restore=false}={}) {
     owned.add(threadId)
     return threadId
   }
-  function event({method,params},approvedUpdates) {
+  function event({method,params},approvedUpdates,dailyOnly=false) {
     if (!owned.has(params?.threadId)) return
     const {threadId,item,turn,turnId} = params
     if (method==='turn/started') {
@@ -97,7 +97,7 @@ export function dialogue(store,{restore=false}={}) {
         !['final_answer',null].includes(messages.at(-1).phase)) return {status:'incomplete'}
     const sourceId = 'codex:'+id
     const result = store.archive({policy:'record',sourceId,conversationId:threadId,messages,
-      user:user.map(m=>m.text).join('\n'),assistant:assistant.map(m=>m.text).join('\n')},buffer.images,approvedUpdates)
+      user:user.map(m=>m.text).join('\n'),assistant:assistant.map(m=>m.text).join('\n')},buffer.images,approvedUpdates,dailyOnly)
     return {...result,sourceId}
   }
   function release(threadId) {
