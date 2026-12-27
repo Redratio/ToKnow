@@ -23,6 +23,31 @@ function seed(db){
     exercise:'原练习',assessment:{node:'参考方向',result:'correct',support:'依据'}})).status,'saved')
 }
 
+test('desk imports a selected book without accepting paths, exposing excerpts or overwriting editions',async t=>{
+  const {app,db,call}=fixture(t)
+  seed(db)
+  const http=await serve(app)
+  try{
+    const {origin,hash}=new URL(http.url)
+    const send=(name,body,extra={})=>fetch(origin+'/importBook',{method:'POST',body,
+      headers:{origin,authorization:'Bearer '+hash.slice(1),'content-type':'application/octet-stream',
+        'x-book':encodeURIComponent(JSON.stringify({topic,version:1,name,...extra}))}})
+    assert.equal((await send('../x.md','x')).status,400)
+    const add=async(...args)=>(await send(...args)).json()
+    assert.equal((await add('x.txt','x',{version:2})).status,'stale')
+    const saved=await add('电路.md','# 第一节\n示例段落')
+    assert.equal(saved.status,'saved')
+    const read=r=>call('material',{topic,uid:r.uid,version:1,section:1})
+    assert.equal((await read(saved)).canQuote,false)
+    assert.equal((await add('电路.md','# 第一节\n示例段落')).status,'duplicate')
+    assert.equal((await add('电路.md','改动')).status,'conflict')
+    const shared=await add('公开.txt','模拟摘录',{share:true})
+    assert.equal((await read(shared)).canQuote,true)
+    assert.equal((await send('图片.png','x')).status,400)
+    await call('ask',{text:'/pause'})
+    assert.equal((await add('临时.txt','不应保存')).paused,true)
+  }finally{await http.close()}
+})
 test('browser entry limits access to known assets and same-origin requests with the launch credential',async t=>{
   const {app}=fixture(t)
   const http=await serve(app)
@@ -528,12 +553,21 @@ test('approval is bound to a single turn, and the displayed exercise reaches the
   }
   const {db,call}=fixture(t,{transport})
   seed(db)
-  const ask=()=>call('ask',{topic,version:1,text:'我先看看这一步'})
-  const a=await ask()
+  let requestId=crypto.randomUUID()
+  const ask=()=>call('ask',{topic,version:1,text:'我先看看这一步',requestId})
+  const underway=ask()
+  const resumed=call('reconnect',{requestId})
+  const a=await underway
+  assert.deepEqual(await resumed,a)
+  assert.deepEqual(await call('reconnect',{requestId}),a)
+  assert.equal((await call('reconnect',{requestId:crypto.randomUUID()})).status,'inactive')
+  assert.equal(calls,1)
   assert.match(a.approval.message,/模拟待办/)
   assert.match(JSON.stringify(injected),/说明方向/)
   assert.ok((await ask()).error)
   assert.equal((await call('answer',{id:a.approval.id,yes:false})).text,'decline')
+  assert.equal((await call('reconnect',{requestId})).status,'inactive')
+  requestId=crypto.randomUUID()
   const b=await ask()
   assert.ok((await call('answer',{id:a.approval.id,yes:true})).error)
   assert.equal((await call('answer',{id:b.approval.id,yes:true})).text,'accept')

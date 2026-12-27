@@ -10,10 +10,13 @@ export function bookFile(path,options) {
   const file=resolve(path)
   const stat=lstatSync(file)
   if(!stat.isFile() || stat.size>128*1024*1024) throw Error('INVALID_BOOK_FILE')
+  return bookBytes(basename(file),readFileSync(file),options)
+}
+export function bookBytes(file,bytes,options){
+  if(!Buffer.isBuffer(bytes)||!bytes.length||bytes.length>128*1024*1024)throw Error('INVALID_BOOK_FILE')
   const ext=extname(file).toLowerCase()
   const format=new Map([['.pdf','pdf'],['.md','markdown'],['.txt','text']]).get(ext)
   if(!format) throw Error('UNSUPPORTED_FORMAT')
-  const bytes=readFileSync(file)
   let text=bytes
   if(format==='pdf') {
     const result=spawnSync('pdftotext',['-enc','UTF-8','-','-'],{

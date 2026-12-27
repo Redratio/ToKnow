@@ -27,17 +27,17 @@ function eraseDraft(){
   if(busy||loadingImages)return
   put('');clearAttachments();changed();flushDesk()
 }
-function flushDesk(){
+function flushDesk(beforeSend=false){
   if(saving)return pendingSave
-  pendingSave=saveDesk()
+  pendingSave=saveDesk(beforeSend===true)
   return pendingSave
 }
 function cursor(){
   return {revision,picture:lastPicture,reader:readingRef,folded:panel.hidden}
 }
-async function saveDesk(){
+async function saveDesk(beforeSend){
   clearTimeout(saveTimer)
-  if(!ready||paused||!dirty||saving||restoring||conflict||busy||loadingImages)return
+  if(!ready||paused||!dirty||saving||restoring||conflict||(busy&&!beforeSend)||loadingImages)return
   const seq=serial,epoch=privacyGeneration,snapshot=[...pictures]
   const body={...cursor(),text:text.value,omitRecall,topic:study?.topic,version:study?.version,anchor,
     citation:citation?locator(citation):undefined,
@@ -242,4 +242,22 @@ function recallSettings(){
   return box
 }
 document.addEventListener('visibilitychange',()=>{if(document.hidden)flushDesk()})
-refresh()
+async function openDesk(){
+  const requestId=sessionStorage.getItem('pendingTurn')
+  if(!requestId)return refresh()
+  busy=true
+  updateButtons()
+  notice('正在核对上次请求，不会重复发送…')
+  try{
+    let r=await api('reconnect',{requestId})
+    while(r.approval){
+      const {id,message}=r.approval
+      const yes=await confirmAction('上次请求正在等待确认',message,'允许这一次')
+      r=await api('answer',{id,yes})
+    }
+    sessionStorage.removeItem('pendingTurn')
+    notice(r.error??(r.status==='inactive'?'已重新读取本机进度，请核对后继续。':''))
+    if(r.text&&!r.privateMode)message(r.text,false,r.local)
+  }finally{busy=false;await refresh()}
+}
+openDesk()

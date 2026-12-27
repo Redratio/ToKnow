@@ -82,6 +82,10 @@ function drawTray(){
 function clearAttachments(){pictures=[];citation=null;previousTurn=null;drawTray()}
 async function attach(files){
   if(busy||loadingImages||restoring||!ready&&!paused||modal.open||!files.length)return
+  if(files.some(f=>/\.(pdf|txt|md)$/i.test(f.name))){
+    if(files.length!==1)return notice('每次导入一本教材，图片请单独发送。')
+    return importBook(files[0])
+  }
   const epoch=privacyGeneration
   const all=[...pictures,...files]
   if(all.length>4||all.reduce((n,p)=>n+p.size,0)>32*1024*1024)return notice('每次最多 4 张，合计不超过 32 MB。')
@@ -149,6 +153,36 @@ $('books').onclick=()=>{
   changed()
 }
 $('shelf').onclick=()=>browse()
+async function importBook(file){
+  if(!file||busy||paused||!study||modal.open)return notice('先在对话中保存学习起点，再把教材拖进来。')
+  if(!file.size||file.size>128*1024*1024)return notice('请选择不超过 128 MB 的非空教材。')
+  const {topic,version}=study
+  const permissions=node('select')
+  permissions.setAttribute('aria-label','教材使用范围')
+  permissions.append(new Option('仅本机阅读','local'),new Option('允许模型按需读取书名、来源和文字摘录','share'))
+  const submit=button('导入并打开',async()=>{
+    if(busy||paused||study?.topic!==topic||study.version!==version)return
+    const meta={topic,version,name:file.name,share:permissions.value==='share'}
+    modal.close()
+    notice('正在本机整理教材…')
+    try{
+      const res=await fetch('/importBook',{method:'POST',body:file,headers:{
+        Authorization:'Bearer '+key,'Content-Type':'application/octet-stream','X-Book':encodeURIComponent(JSON.stringify(meta))}})
+      const r=await res.json()
+      if(paused||study?.topic!==topic)return
+      if(!['saved','duplicate'].includes(r.status)){
+        notice(({PDF_READER_MISSING:'本机缺少 PDF 读取组件，可先导入 TXT 或 Markdown。',
+          NO_TEXT_LAYER:'未找到可读文字，请选择有文字层的 PDF。',conflict:'已有同名教材，保留了原版本。',
+          stale:'进度或权限已变化，请重新选择教材。',busy:'正在处理其他内容，请稍后重试。',skipped:'当前权限或内容不允许导入。'})[r.status]||
+          '未导入。请检查 PDF 是否可以打开，文本是否为 UTF-8。')
+        return
+      }
+      notice(r.status==='saved'?'已导入 '+r.sections+' 段':'已打开现有教材，未重复导入。')
+      await readSection({topic,uid:r.uid,version:r.version,section:1})
+    }catch{notice('连接中断，请先在教材目录核对是否已导入。')}
+  },'primary')
+  open('导入教材',node('strong',file.name),node('p','用于「'+topic+'」。原文件和整页图片不会发送给模型。'),permissions,submit)
+}
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!modal.open&&!panel.hidden)foldReader()})
 function browse(uid,title){
   if(!study||paused)return
@@ -160,6 +194,12 @@ function browse(uid,title){
   input.setAttribute('aria-label',input.placeholder);input.maxLength=180
   pages.replaceChildren()
   if(uid)pages.append(button('← 全部教材',()=>browse()),node('strong',title))
+  else{
+    const file=node('input')
+    file.type='file';file.accept='.pdf,.md,.txt';file.hidden=true
+    file.onchange=()=>{if(file.files.length)importBook(file.files[0]);file.value=''}
+    pages.append(button('导入教材',()=>file.click()),file)
+  }
   pages.append(input,hits)
   async function run(cursor={},id=++generation){
     const term=input.value.trim()
@@ -173,7 +213,7 @@ function browse(uid,title){
       if(item.visual)previewImage(b,{ref:locator({...item,topic})})
     }
     if(r?.after||r?.before)hits.append(button('查看更多',()=>run({after:r.after??undefined,before:r.before??undefined})))
-    if(!hits.childElementCount)hits.textContent=!r?'查询未完成，请检查关键词。':term?'没有找到对应段落。':'当前课程没有可读教材。'
+    if(!hits.childElementCount)hits.textContent=!r?'查询未完成，请检查关键词。':term?'没有找到对应段落。':'可直接拖入 PDF、Markdown 或 TXT，默认仅本机阅读。'
   }
   let timer
   input.oninput=()=>{

@@ -31,18 +31,20 @@ export async function serve(service){
     }
     if(req.method==='GET' && assets.has(req.url))
       return send(200,assets.get(req.url),req.url==='/'?'text/html':req.url.endsWith('.css')?'text/css':'text/javascript')
+    const book=req.url==='/importBook'
     if(req.method!=='POST' || req.headers.origin!=='http://'+host ||
-       req.headers.authorization!=='Bearer '+key || req.headers['content-type']!=='application/json')
+       req.headers.authorization!=='Bearer '+key || req.headers['content-type']!==(book?'application/octet-stream':'application/json'))
       return send(403,'{}')
     try {
       const chunks=[]
       let bytes=0
       for await(const chunk of req){
         bytes+=chunk.length
-        if(bytes>(['/ask','/checkpoint','/similar'].includes(req.url)?45*1024*1024:100000)) return send(413,'{}')
+        if(bytes>(book?128*1024*1024:['/ask','/checkpoint','/similar'].includes(req.url)?45*1024*1024:100000)) return send(413,'{}')
         chunks.push(chunk)
       }
-      const body=JSON.parse(Buffer.concat(chunks).toString())
+      const body=book?{...JSON.parse(decodeURIComponent(req.headers['x-book'])),bytes:Buffer.concat(chunks)}:
+        JSON.parse(Buffer.concat(chunks).toString())
       const result=await service.handle(req.url.slice(1),body)
       send(200,JSON.stringify(result))
     } catch {send(400,JSON.stringify({error:'操作未完成，请核对输入或刷新。'}))}

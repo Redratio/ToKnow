@@ -4,6 +4,8 @@
 
 [闲时图片分类与关联](dev-notes/desk.md#闲时图片分类与关联) 可选用 Codex 订阅给重要图片建立可纠正的概念索引。默认关闭，同轮图片关联在本机完成。
 
+已有学习起点后，可在桌面「教材」中选择文件或直接拖入 PDF、Markdown、TXT。默认仅本机阅读。换版及整页图片授权仍使用终端。见[第三阶段首次使用记录](dev-notes/desk.md#第三阶段空白工作区首用)。
+
 [找回旧题图和教材图表](dev-notes/desk.md#找回旧题图和教材图表) 支持按外观、图中文字或相似截图检索。升级后在 v2 运行 `npm.cmd ci` 安装新增的 sharp 依赖，本地中英文 OCR 可选。
 
 [打开日用工作区](dev-notes/desk.md)　双击 [ToKnow.cmd](ToKnow.cmd) 使用正式库，或 [ToKnow-Demo.cmd](ToKnow-Demo.cmd) 在临时库体验。

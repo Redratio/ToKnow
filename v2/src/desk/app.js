@@ -235,14 +235,21 @@ async function ask(value,fromInput=false){
   let finished=false
   try {
     if(saving)await pendingSave
+    // Pressing Enter can beat the debounced checkpoint. Keep the same privacy
+    // and revision checks as autosave before waiting for a model or approval.
+    if(fromInput&&!change&&dirty)await flushDesk(true)
     const submitted=fromInput&&ready&&!paused&&!conflict&&!change?cursor():undefined
     const request={text:value,...payload,submitted,...(study?{topic:study.topic,version:study.version}:{})}
+    if(submitted){
+      request.requestId=crypto.randomUUID()
+      sessionStorage.setItem('pendingTurn',request.requestId)
+    }
     if(fromInput&&omitRecall)request.skipRecall=true
     else if(fromInput&&!attached)request.previewed=previewed
     let r=await api('ask',request)
     if(r.recall){
       const decision=await chooseRecall(r.recall)
-      if(!decision){sent?.remove();notice('未发送，输入已保留。');return}
+      if(!decision){sessionStorage.removeItem('pendingTurn');sent?.remove();notice('未发送，输入已保留。');return}
       r=await api('ask',{...request,...decision})
     }
     while(r.approval){
@@ -250,6 +257,7 @@ async function ask(value,fromInput=false){
       const yes=await confirmAction('请核对本次操作',message,'允许这一次')
       r=await api('answer',{id,yes})
     }
+    sessionStorage.removeItem('pendingTurn')
     if(r.error||r.recall){sent?.remove();notice(r.error??'依据已变，请重新核对。');return}
     finished=true
     if(r.checkpointRevision!=null)revision=r.checkpointRevision
@@ -274,7 +282,7 @@ async function ask(value,fromInput=false){
     if(payload.material && r.local && paused && !change)notice('停记期间无法引用教材，本轮未发送。')
   } catch {
     if(!finished)sent?.remove()
-    notice('连接中断，请核对是否已保存。')
+    notice('连接中断，刷新可核对进度并接回待确认操作。')
   } finally {busy=false;text.readOnly=false;updateButtons();text.focus();flushDesk();suggest()}
 }
 $('send').onclick=()=>ask(text.value,true)

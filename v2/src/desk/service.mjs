@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto'
+import {Worker} from 'node:worker_threads'
 import {z} from 'zod'
 import {openStore} from '../store.mjs'
 import {workspace} from '../paths.mjs'
@@ -58,8 +59,11 @@ const schema={
   read:z.object({uid}),
   image:z.object({uid,digest:z.string().regex(/^[a-f0-9]{64}$/)}),
   materials:materialQuery,material:materialRef,figure:materialRef,
+  importBook:z.object({topic:line.max(120).refine(allowed),version,share:z.boolean().default(false),
+    name:line.max(180).regex(/^[^\\/:\x00-\x1f]+\.(?:pdf|txt|md)$/i),bytes:z.instanceof(Buffer).refine(b=>b.length>0&&b.length<=128*1024*1024)}).strict(),
   draft:z.object({topic:line.max(120),version,question:line.max(2000),attempt:line.max(2000).refine(allowed)}),
-  ask:z.object({text:z.string().trim().max(16000),topic:line.max(120).optional(),version:version.optional(),
+  reconnect:z.object({requestId:uid}).strict(),
+  ask:z.object({requestId:uid.optional(),text:z.string().trim().max(16000),topic:line.max(120).optional(),version:version.optional(),
     pick:z.string().regex(/^[a-f0-9]{20}$/).optional(),skipRecall:z.boolean().optional(),
     previewed:z.string().max(20).optional(),
     submitted:checkpoint.pick({revision:true,picture:true,reader:true,folded:true}).optional(),
@@ -93,7 +97,7 @@ function scheduleFor(q,old){
 export function desk(dataDir,{demo=false,transport,classifier=demo||transport?null:inferRecall,budget=semanticBudget()}={}){
   const store=openStore(dataDir,workspace)
   const api=store.conversation()
-  let session,pending,deliver,busy=false,closed=false
+  let session,pending,deliver,importer,flight,busy=false,closed=false
   const life=q=>session?session.isDaily(q):!q.material&&!q.previous&&dailyTurn(q.text)
   let lastProfile=[]
   const refOf=({scope,facet,layer,version})=>({scope,facet,layer,version})
@@ -110,14 +114,14 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
     return new Promise(resolve=>{
       const id=randomUUID()
       const timer=setTimeout(()=>{if(pending?.id===id) pending.accept(false)},120000)
-      pending={id,accept(value){clearTimeout(timer);pending=undefined;resolve(value)}}
+      pending={id,message,accept(value){clearTimeout(timer);pending=undefined;resolve(value)}}
       deliver({approval:{id,message}})
       deliver=undefined
     })
   }
-  function turn(run){
+  function turn(run,requestId){
     busy=true
-    return new Promise(ok=>{
+    const reply=new Promise(ok=>{
       deliver=ok
       Promise.resolve().then(run).then(result=>{
         if(!result.local||result.privateMode)lastProfile=result.profileRefs??[]
@@ -130,8 +134,10 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
           const r=store.library.forAssistant().read(ref.data)
           return r.quote?[{...ref.data,title:r.title,heading:r.heading,page:r.page}]:[]
         }),privateMode:result.privateMode,once:result.once}}).catch(()=>({error:demo?'演示环境只开放本地操作。':'对话未完成，请检查订阅连接和当前进度。'}))
-        .then(result=>{busy=false;if(!closed)idle.touch();deliver?.(result);deliver=undefined})
+        .then(result=>{busy=false;flight=undefined;if(!closed)idle.touch();deliver?.(result);deliver=undefined})
     })
+    if(requestId)flight={requestId,reply,epoch:store.access.epoch()}
+    return reply
   }
   function original(id){
     let access
@@ -160,10 +166,20 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
     idle.touch()
     if(action==='answer'){
       if(!pending || pending.id!==q.id) return {error:'确认已过期，请核对当前进度。'}
-      return new Promise(ok=>{deliver=ok;pending.accept(q.yes)})
+      const reply=new Promise(ok=>{deliver=ok;pending.accept(q.yes)})
+      if(flight)flight.reply=reply
+      return reply
     }
     const paused=store.access.paused()
     if(paused && action!=='ask') return {paused,demo}
+    if(action==='reconnect'){
+      if(!flight||flight.requestId!==q.requestId||flight.epoch!==store.access.epoch())return {status:'inactive'}
+      const current=flight
+      if(!pending)await current.reply
+      if(closed||current.epoch!==store.access.epoch()||store.access.paused())return {status:'inactive'}
+      if(current===flight&&pending)return {approval:{id:pending.id,message:pending.message}}
+      return {status:'inactive'}
+    }
     if(action==='profileReview')return {items:review(q.refs)}
     if(action==='profileHistory')return {items:history(q)}
     if(action==='profileEdit'){
@@ -247,6 +263,24 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
         if(items.length===6)break
       }
       return {items,pending:store.visual.pending()}
+    }
+    if(action==='importBook'){
+      if(importer||busy)return {status:'busy'}
+      const valid=()=>!closed&&!store.access.paused()&&store.forAssistant('local').resume({topic:q.topic}).version===q.version
+      if(!valid())return {status:'stale'}
+      const epoch=store.access.epoch()
+      try{
+        const parsed=await new Promise((resolve,reject)=>{
+          importer=new Worker(new URL('./book-worker.mjs',import.meta.url),{workerData:q,execArgv:[]})
+          importer.once('message',resolve)
+          importer.once('error',reject)
+          importer.once('exit',()=>resolve({status:'invalid_file'}))
+        })
+        if(!parsed.book)return parsed
+        if(!valid()||epoch!==store.access.epoch())return {status:'stale'}
+        return store.library.put(parsed.book)
+      }catch{return {status:'invalid_file'}}
+      finally{importer=undefined}
     }
     if(action==='materials'){
       const page=store.library.find(q)
@@ -402,12 +436,13 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
           }catch{ /* The conversation is already archived. The browser can retry its checkpoint. */ }
         }
         return result
-      })
+      },q.requestId)
     }
   }
   return {handle,async close(){
     if(closed)return
     closed=true
+    await importer?.terminate()
     await idle.close()
     pending?.accept(false)
     await session?.close()
