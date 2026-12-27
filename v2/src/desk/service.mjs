@@ -94,7 +94,7 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
   const store=openStore(dataDir,workspace)
   const api=store.conversation()
   let session,pending,deliver,busy=false,closed=false
-  const life=q=>session?session.isDaily(q):!q.material&&!q.previous&&!q.images?.length&&dailyTurn(q.text)
+  const life=q=>session?session.isDaily(q):!q.material&&!q.previous&&dailyTurn(q.text)
   let lastProfile=[]
   const refOf=({scope,facet,layer,version})=>({scope,facet,layer,version})
   function history({scope,facet}){
@@ -240,6 +240,7 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
           const r=store.library.read(ref)
           if(r.current)items.push({ref,label:r.title+' · 第 '+r.page+' 页',reason,prediction})
         }else{
+          if(store.deskState.linked(uid,q.topic).other)continue
           const r=original(uid)
           if(r?.images.includes(key))items.push({uid,digest:key,label:r.user.slice(0,75)||'题图',reason,when:r.recordedAt,prediction})
         }
@@ -379,7 +380,7 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
           ...(demo?{transport:async()=>{throw Error('offline')},prepare:async()=>'skip'}:{transport}),
           confirm:update=>confirm(describeUpdate(update)),
           confirmSensitive:()=>confirm('可能含敏感内容。仅本轮发送至当前模型且不记入 ToKnow？')})
-        const result=await session.ask(q.text||(images.length?'请帮我看看题图。':'请讲解所选段落。'),
+        const result=await session.ask(q.text||(images.length?'请帮我看看这张图。':'请讲解所选段落。'),
           {visibleTopic:s?.topic,images,material:ref,previousUid:choice?.previous??q.previous,
             recall:choice?{daily,automatic,image:choice.image,digest:choice.digest,word:choice.word,semantic:plan.semantic}:undefined,
             freshContext:q.skipRecall||wantsFresh(q.text)})
@@ -395,7 +396,7 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
           try{
             const current=result.keepLesson?store.deskState.position():api.resume({})
             const cursor=await handle('checkpoint',{...q.submitted,text:'',anchor:result.keepLesson?current.anchor:result.archivedUid,
-              picture:images.length?result.archivedUid:q.submitted.picture,
+              picture:result.keepLesson?current.picture:images.length?result.archivedUid:q.submitted.picture,
               ...(current.version?{topic:current.topic,version:current.version}:{})})
             if(cursor.status==='saved')result.checkpointRevision=cursor.revision
           }catch{ /* The conversation is already archived. The browser can retry its checkpoint. */ }

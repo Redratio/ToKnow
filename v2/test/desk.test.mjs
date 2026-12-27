@@ -340,7 +340,7 @@ test('local books keep the cited edition and cannot be attached without current 
   assert.equal((await call('material',ref)).paused,true)
 })
 
-test('daily detour keeps the lesson cursor, bypasses stale progress and stays out of automatic recall',async t=>{
+function detourFixture(t){
   const threads=[]
   let seq=0
   async function transport(dir,receive,config){
@@ -364,6 +364,10 @@ test('daily detour keeps the lesson cursor, bypasses stale progress and stays ou
   const {db,call}=fixture(t,{transport})
   seed(db)
   const ask=(text,extra)=>call('ask',{topic,version:1,text,...extra})
+  return {ask,threads,db,call}
+}
+test('daily detour keeps the lesson cursor, bypasses stale progress and stays out of automatic recall',async t=>{
+  const {ask,threads,db,call}=detourFixture(t)
   const start=await ask('帮我分析参考方向')
   assert.ok(start.uid)
   const {revision}=await call('checkpoint',{revision:0,topic,version:1,text:'',anchor:start.uid})
@@ -398,6 +402,44 @@ test('daily detour keeps the lesson cursor, bypasses stale progress and stays ou
   assert.equal((await ask('结合待办和复习安排今天')).keepLesson,undefined)
   assert.ok(!threads.at(-1).options.some(x=>x.includes('TOKNOW_DAILY_ONLY')))
   assert.equal(db.resume({topic}).version,1)
+})
+test('daily images preserve lesson position, stay outside lesson indexing and reuse only the selected image',async t=>{
+  const {ask,threads,db,call}=detourFixture(t)
+  const sharp=(await import('sharp')).default
+  async function card(background){
+    const bytes=await sharp({create:{width:50,height:40,channels:3,background}}).png().toBuffer()
+    return 'data:image/png;base64,'+bytes.toString('base64')
+  }
+  const blue=await card('blue'),red=await card('red'),green=await card('green')
+  await call('recallMode',{mode:'auto'})
+  const lesson=await ask('这张题图的编号是什么',{images:[blue],submitted:{revision:0}})
+  const daily=await ask('这是快递取件单',{images:[red],submitted:{revision:lesson.checkpointRevision,picture:lesson.uid}})
+  assert.ok(daily.keepLesson)
+  assert.equal(db.deskState.position().picture,lesson.uid)
+  assert.equal(db.deskState.position().anchor,lesson.uid)
+  assert.ok((await ask('那它右下角呢？')).keepLesson)
+  assert.equal(threads.length,2)
+  const before=await call('suggest',{text:'刚才快递那张图',topic,version:1})
+  assert.equal(before.auto,true)
+  assert.equal(before.choices[0].preview.uid,daily.uid)
+  const back=await ask('回到刚才那张题图')
+  assert.equal(back.used.automatic,true)
+  assert.ok(JSON.stringify(threads.at(-1).items).includes(blue))
+  assert.ok(!JSON.stringify(threads.at(-1).items).includes(red))
+  assert.equal((await call('similar',{topic,url:red})).items.some(x=>x.uid===daily.uid),false)
+  const pair=await ask('另一个快递的取件单',{images:[green,red]})
+  const q='之前快递那张图是什么颜色'
+  const choices=await call('suggest',{text:q,topic,version:1})
+  assert.equal(choices.auto,false)
+  assert.equal(choices.choices.length,3)
+  const pick=choices.choices.find(c=>c.preview.uid===pair.uid)
+  await ask('讲解教材里的这道题')
+  const result=await ask(q,{pick:pick.id})
+  assert.ok(result.keepLesson)
+  const actual=JSON.stringify(threads.at(-1).items)
+  assert.ok(actual.includes(green)&&!actual.includes(red)&&!actual.includes(blue))
+  await call('recallMode',{mode:'off'})
+  assert.deepEqual(await call('suggest',{text:q,topic,version:1}),{})
 })
 test('image and book references survive the model turn and respect archive boundaries',async t=>{
   const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='

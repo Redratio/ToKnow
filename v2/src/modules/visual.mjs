@@ -32,7 +32,7 @@ export function visualIndex({sql,view,transaction},policy){
   const concepts=conceptIndex({sql,view,transaction},policy,sources)
   function sources(digest,topic,first=false,external=false){
     const hits=[]
-    for(const r of sql("SELECT o.id,o.uid,t.user_text,t.assistant_text FROM transcript_images i CROSS JOIN transcripts t ON t.source_id=i.source_id CROSS JOIN available o ON o.origin=i.source_id AND o.kind='turn' WHERE i.digest=? AND NOT EXISTS(SELECT 1 FROM excluded_threads WHERE id=t.conversation_id) LIMIT 24").all(digest)){
+    for(const r of sql("SELECT o.id,o.uid,t.user_text,t.assistant_text FROM transcript_images i CROSS JOIN transcripts t ON t.source_id=i.source_id CROSS JOIN available o ON o.origin=i.source_id AND o.kind='turn' WHERE i.digest=? AND t.daily_only=0 AND NOT EXISTS(SELECT 1 FROM excluded_threads WHERE id=t.conversation_id) LIMIT 24").all(digest)){
       if((g.level(r.id)??'ordinary')!=='ordinary'||!policy.receiptAllowed(r.uid,'local')||!safe(r.user_text)||!safe(r.assistant_text))continue
       if(external&&(!policy.receiptAllowed(r.uid,'external')||!sql("SELECT 1 FROM transcripts t JOIN objects o ON o.kind='turn' AND o.origin=t.source_id, json_each(t.messages) m, json_each(m.value,'$.parts') p WHERE o.id=? AND json_extract(m.value,'$.role')='user' AND json_extract(p.value,'$.type')='image' AND json_extract(p.value,'$.digest')=?").get(r.id,digest)))continue
       hits.push({uid:r.uid,digest})

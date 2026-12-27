@@ -7,7 +7,7 @@ import {requestedTags} from '../modules/visual-concepts.mjs'
 
 const past=/上次|上回|之前|刚才|昨天|前天|前面|先前|当时|那道|那张|那个|那本|那段|那页|说过|提过|聊过|讲过|还记得|接着|继续|再看|再讲|再解释|上一轮|上轮|last time|earlier|previous|continue/i
 const picture=/截图|题图|张图|图里|图上|图中|图片|照片|电路图|原图|图形|image|screenshot/i
-const visualPointer=/那张图|这张图|上次的图|原图|图中|图里|图上/
+const visualPointer=/[那这]张题?图|上次的图|原图|图中|图里|图上/
 const book=/教材|课本|书里|原文|那页|这页|这段|那段|这一节|章节|第\s*\d+\s*页|右侧|textbook/i
 const fresh=/(别|不|无需|不要|不用|忽略|跳过|忘掉).{0,8}(上次|之前|原话|历史|接续|旧|参考|引用|关联|回顾|带上|沿用|再用|那张图|那道题|教材)|换(一?个)?(话题|主题|问题)|从头来|重新开始|新话题|单独分析|start over/i
 const commands=/^(?:\/|保存草稿|存草稿|做备好的题|继续学习[。！!？?]?$|上次怎么判的|给点提示|查原话)|提醒我|添加待办|帮我记下|改期|创建日程/
@@ -50,20 +50,25 @@ function match(terms,user,reply=''){
 // Bounded FTS lookups, never a scan of every transcript or image. A cursor is a hint, not permission.
 export function recallDaily(store,original,q){
   const mode=store.deskState.mode()
-  if(mode==='off'||!past.test(q.text)||fresh.test(q.text)||commands.test(q.text)||q.text.length>600||
+  if(q.images?.length||mode==='off'||!past.test(q.text)||fresh.test(q.text)||commands.test(q.text)||q.text.length>600||
     recordingIntent(q.text)!=='normal'||likelySensitive(q.text)||store.access.paused())return
-  const choices=[],seen=new Set()
+  const choices=[],seen=new Set(),image=picture.test(q.text)||/那张|原图/.test(q.text)
   for(const word of keys(q.text)){
     for(const {uid} of store.search({kind:'turn',text:word,limit:6}).items){
       if(seen.has(uid)||!store.deskState.linked(uid).daily)continue
       seen.add(uid)
       const r=original(uid)
       if(!r?.reusable||store.profile.retiredEvidence(uid)||!r.user.includes(word))continue
-      choices.push({id:keyFor([uid,'daily']),previous:uid,label:r.user.slice(0,75),word,when:r.recordedAt,reason:'生活对话 · '+word})
-      if(choices.length===3)return {mode,auto:false,choices}
+      for(const digest of image?r.images:[undefined]){
+        choices.push({id:keyFor([uid,'daily',digest]),previous:uid,image,visual:image,digest,
+          label:r.user.slice(0,75),word,when:r.recordedAt,reason:(image?'生活图片':'生活对话')+' · '+word})
+        if(choices.length===4)return {mode,auto:false,choices}
+      }
     }
   }
-  if(choices.length)return {mode,auto:mode!=='ask'&&choices.length===1&&choices[0].word.length>=3,choices}
+  if(!choices.length)return
+  const precise=image?/快递|取件单|购物小票|外卖订单/.test(choices[0].word):choices[0].word.length>=3
+  return {mode,auto:mode!=='ask'&&choices.length===1&&precise,choices}
 }
 
 export function recall(store,original,q,expand=false){
@@ -176,7 +181,7 @@ export function recall(store,original,q,expand=false){
       ranked.push({score,word:hit.word,previous:uid,image,material:source?.ref,label,
         when:r.recordedAt,book:source?.title,reason:hit.word?'匹配「'+hit.word+'」':image?'上次的题图':'上次的问答',
         strong:!!(hit.score>=9 || hint && (!terms.length||image&&visualPointer.test(text)||hit.score)) &&
-          !(mode==='smart'&&hit.score<9&&terms.length&&(!image||!/上次那张图|刚才那张图/.test(text)))})
+          !(mode==='smart'&&hit.score<9&&terms.length&&(!image||!/(?:上次|刚才)那张题?图/.test(text)))})
     }
     ranked.sort((a,b)=>b.score-a.score)
     const top=ranked[0]

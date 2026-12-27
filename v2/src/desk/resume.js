@@ -176,7 +176,7 @@ function suggest(edited=false){
     let label
     if(semanticPending)label=demo?'演示只查本机，未调用语义模型':'本机匹配不确定，发送时尝试语义接续'
     else if(plan.choices.length>1)label='找到几处相近内容，发送前会请你选择'
-    else if(first.preview)label='发送前核对 · '+first.reason
+    else if(first.preview)label=(plan.auto?'将接续 · ':'发送前核对 · ')+first.reason
     else label=(plan.auto?'将接续 · ':'待确认 · ')+first.label+(first.book?' · '+first.book:'')
     const span=node('span',label)
     span.title=first?first.reason+' · '+label:label
@@ -198,7 +198,7 @@ function chooseRecall(plan){
         if(c.prediction)rejectButton(group,b,c.prediction)
     }
     const many=plan.choices.length>1,first=plan.choices[0]
-    const children=[node('small','选择后会将相关片段或题图交给当前模型。关闭窗口可返回编辑。'),group]
+    const children=[node('small','选择后会将相关片段或图片交给当前模型。关闭窗口可返回编辑。'),group]
     if(!many&&first.history&&plan.mode==='ask'&&!first.preview){
       children.push(button('这次使用，以后自动接续相关问答和题图',async()=>{
         const r=await api('recallMode',{mode:'auto'})

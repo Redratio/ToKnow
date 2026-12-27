@@ -239,7 +239,7 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
       skipLearning:!selected && !hint.resume})
   }
   function isDaily(q){
-    return !selected&&!clarify&&!q.material&&!q.previous&&!q.images?.length&&dailyTurn(q.text,dailyOnly)
+    return !selected&&!clarify&&!q.material&&!q.previous&&dailyTurn(q.text,dailyOnly&&!q.images?.length)
   }
   async function ask(text,{sensitive=false,visibleTopic,images=[],material,previousUid,recall,freshContext}={}) {
     if (closed) throw Error('会话已关闭')
@@ -395,7 +395,7 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
       const targets=previous.map(({scope,facet,layer,version})=>({scope,facet,layer,version}))
       if(material && (privateMode||!store.library.forAssistant().read(material).quote))
         return local('当前无法引用教材，本轮未发送。')
-      if(previousUid && !(recall&&inThread.has(previousUid))){
+      if(previousUid && (!(recall&&inThread.has(previousUid))||recall?.digest&&!recall.automatic)){
         if(recall&&store.profile.retiredEvidence(previousUid))return local('这条档案依据已变化，本轮未发送。')
         if(recall?.semantic&&store.deskState.mode()!=='smart')return local('语义接续权限已变化，本轮未发送。')
         if(recall?.automatic && !['auto','smart'].includes(store.deskState.mode()))return local('自动接续权限已变化，本轮未发送。')

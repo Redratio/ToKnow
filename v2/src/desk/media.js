@@ -5,11 +5,11 @@ const locator=({topic,uid,version,section,offset})=>({topic,uid,version,section,
 const attachmentPayload=()=>({images:pictures.map(p=>p.url),material:citation?locator(citation):undefined,previous:previousTurn?.uid})
 function picture(url){
   const img=node('img')
-  img.src=url;img.alt='题图'
+  img.src=url;img.alt='图片'
   return img
 }
 function thumbnail(url){
-  const b=button('',()=>open('查看题图',picture(url)),'thumb')
+  const b=button('',()=>open('查看图片',picture(url)),'thumb')
   b.append(picture(url))
   return b
 }
