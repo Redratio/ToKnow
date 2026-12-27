@@ -40,7 +40,8 @@ function status(result){
 }
 function updateButtons(){
   $('save').hidden=paused||!study?.question||study.needsCheck||hasAttachments()
-  $('books').hidden=paused||!study
+  $('books').hidden=paused
+  $('books').title=study||readingRef?'查看教材':'导入教材'
   $('attach').disabled=busy||restoring
   $('send').disabled=busy||loadingImages||restoring
   $('go').hidden=paused||!study||!!study.question&&!study.prepared
@@ -79,6 +80,7 @@ async function refresh(agendaOnly=false){
   drawTray()
   $('sources').replaceChildren()
   sourceLinks($('sources'),study?.sources)
+  publicLinks($('sources'),study?.references)
   $('mode').textContent=paused?'已停记':demo?'本机演示':'本机记录'
   $('pause').querySelector('span').textContent=paused?'恢复记录':'停记'
   $('pause').setAttribute('aria-label',paused?'恢复记录':'暂停记录')
@@ -86,7 +88,7 @@ async function refresh(agendaOnly=false){
   $('title').textContent=paused?'已暂停记录':study?.node??(study?.question?'接着上次的练习':'想从哪里开始？')
   $('question').textContent=paused?'本轮对话仍会发送给模型。恢复记录后再读取本机进度。':
     study?.needsCheck?'这道题的教材依据有变化，继续前请先核对。':
-    study?.question??(study?'上次没有留下题面，可以从这个知识点继续。':'直接说想做的事，或在右侧记下待办。')
+    study?.question??(study?'上次没有留下题面，可以从这个知识点继续。':'直接说想做的事。说「我想学…」会按新主题查公开资料，也可以拖入教材。')
   $('draftBlock').hidden=!study?.draft
   $('draft').textContent=study?.draft??''
   $('help').textContent=demo?'演示仅支持本机操作':paused?'停记中 · 发送给模型':'Enter 发送 · Shift + Enter 换行'
@@ -219,15 +221,16 @@ function message(value,mine=false,local=false){
   $('messages').append(block);$('feed').scrollTop=$('feed').scrollHeight
   return block
 }
-async function ask(value,fromInput=false){
+async function ask(value,fromInput=false,book){
   const attached=fromInput&&hasAttachments()
   if(busy||loadingImages||restoring||(!value.trim()&&!attached))return
   if(paused&&value==='/resume'&&!fromInput&&(text.value.trim()||hasAttachments())&&
     !await confirmAction('恢复记录','恢复后将清空停记中的未发送输入和图片，并接回先前的本机草稿。','清空并恢复'))return
   if(fromInput&&previousTurn&&!value.trim()&&!pictures.length&&!citation){notice('写下想接着问的问题。');return}
   if(attached && demo&&!['/pause','/resume'].includes(value)){notice('演示仅预览，未发送。正式工作区可图文提问。');return}
-  const payload=attached?attachmentPayload():{}
+  const payload=book?{material:book}:attached?attachmentPayload():{}
   busy=true;updateButtons();notice(fromInput&&semanticPending&&!demo?'正在核对指代并准备回答…':'正在处理…')
+  if(book||!study&&!paused&&!demo&&/^我想(?:学|备考)/.test(value))notice('正在准备学习起点，可能需要一两分钟…')
   const change=['/pause','/resume'].includes(value)
   const sent=change?null:message(value,true)
   if(attached)showSent(sent)
@@ -237,10 +240,10 @@ async function ask(value,fromInput=false){
     if(saving)await pendingSave
     // Pressing Enter can beat the debounced checkpoint. Keep the same privacy
     // and revision checks as autosave before waiting for a model or approval.
-    if(fromInput&&!change&&dirty)await flushDesk(true)
+    if((fromInput||book)&&!change&&dirty)await flushDesk(true)
     const submitted=fromInput&&ready&&!paused&&!conflict&&!change?cursor():undefined
     const request={text:value,...payload,submitted,...(study?{topic:study.topic,version:study.version}:{})}
-    if(submitted){
+    if(submitted||book){
       request.requestId=crypto.randomUUID()
       sessionStorage.setItem('pendingTurn',request.requestId)
     }
@@ -275,10 +278,15 @@ async function ask(value,fromInput=false){
     if(!change){
       const reply=message(r.text,false,r.local)
       sourceLinks(reply,r.sources)
+      if(r.investigation){
+        if(r.investigation.sources.length)publicLinks(reply,r.investigation.sources)
+        else reply.append(node('small','本轮没有可核对的公开来源。'))
+      }
       profileLinks(reply,r)
     }
     notice(r.once?'本轮未记录':!r.local&&!r.privateMode&&!['saved','duplicate'].includes(r.archive)?'本轮原文未归档。':'')
     await refresh()
+    if(book&&study?.topic===book.topic&&!paused)await readSection(book)
     if(payload.material && r.local && paused && !change)notice('停记期间无法引用教材，本轮未发送。')
   } catch {
     if(!finished)sent?.remove()

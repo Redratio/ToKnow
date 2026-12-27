@@ -5,13 +5,14 @@ import {join} from 'node:path'
 import {probeEnv} from './rpc.mjs'
 
 // The optional sanitized thumbnail lives only in this per-call temporary directory.
-export async function structuredTurn({instruction,packet,schema,model,effort,timeout,thumbnail}) {
+export async function structuredTurn({instruction,packet,schema,model,effort,timeout,thumbnail,publicSearch=false}) {
+  if(publicSearch&&thumbnail)throw Error('PUBLIC_TEXT_ONLY')
   const cwd=mkdtempSync(join(tmpdir(),'toknow-structured-'))
   try {
     writeFileSync(join(cwd,'output.json'),JSON.stringify(schema))
     const args=['exec','--ignore-user-config','--ephemeral','--no-subagents','--skip-git-repo-check',
       '--sandbox','read-only','--json','-m',model,'--output-schema','output.json']
-    for(const option of ['model_reasoning_effort="'+effort+'"','web_search="disabled"','features.shell_tool=false',
+    for(const option of ['model_reasoning_effort="'+effort+'"',publicSearch?'web_search="live"':'web_search="disabled"','features.shell_tool=false',
       'features.unified_exec=false','features.hooks=false','features.apps=false','project_doc_max_bytes=0'])
       args.push('-c',option)
     if(thumbnail){
@@ -24,7 +25,7 @@ export async function structuredTurn({instruction,packet,schema,model,effort,tim
       let data='',failed=false
       proc.stdout.setEncoding('utf8')
       proc.stdout.on('data',chunk=>{
-        if(data.length+chunk.length>65536) {failed=true;proc.kill()}
+        if(data.length+chunk.length>(publicSearch?1048576:65536)) {failed=true;proc.kill()}
         else data+=chunk
       })
       proc.on('error',()=>{failed=true})
@@ -33,10 +34,12 @@ export async function structuredTurn({instruction,packet,schema,model,effort,tim
         try {
           if(code!==0 || failed) throw Error()
           const events=data.trim().split(/\r?\n/).map(line=>JSON.parse(line))
+          const searches=events.filter(e=>e.type==='item.completed'&&e.item.type==='web_search')
           const replies=events.filter(e=>e.type==='item.completed' && e.item.type==='agent_message')
-          if(events.at(-1)?.type!=='turn.completed' || replies.length!==1 ||
-            events.some(e=>e.item && !['agent_message','reasoning'].includes(e.item.type))) throw Error()
-          resolve(JSON.parse(replies[0].item.text))
+          if(publicSearch&&!searches.length)throw Error()
+          if(events.at(-1)?.type!=='turn.completed' || (!publicSearch&&replies.length!==1) ||
+            events.some(e=>e.item && !(publicSearch&&(e.item.type==='web_search'||e.item.type==='tool_call'&&e.item.tool==='exec')) && !['agent_message','reasoning'].includes(e.item.type))) throw Error()
+          resolve(JSON.parse(replies.at(-1).item.text))
         } catch {reject(Error('STRUCTURED_TURN_UNAVAILABLE'))}
       })
       proc.stdin.end(instruction+'\n'+JSON.stringify(packet))

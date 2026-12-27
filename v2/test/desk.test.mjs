@@ -7,6 +7,7 @@ import {openStore} from '../src/store.mjs'
 import {operation} from '../src/modules/approval.mjs'
 import {desk} from '../src/desk/service.mjs'
 import {serve} from '../src/desk/http.mjs'
+import {openingSubject,investigate} from '../src/desk/research.mjs'
 import {runPrep} from '../src/prep-worker.mjs'
 
 const topic='模拟课程',day='2030-01-02',question='说明方向。'
@@ -365,7 +366,7 @@ test('local books keep the cited edition and cannot be attached without current 
   assert.equal((await call('material',ref)).paused,true)
 })
 
-function detourFixture(t){
+function detourFixture(t,options={}){
   const threads=[]
   let seq=0
   async function transport(dir,receive,config){
@@ -386,11 +387,69 @@ function detourFixture(t){
       return {turn:{id:turnId}}
     }}
   }
-  const {db,call}=fixture(t,{transport})
-  seed(db)
+  const {db,call}=fixture(t,{transport,...options})
+  if(!options.researcher)seed(db)
   const ask=(text,extra)=>call('ask',{topic,version:1,text,...extra})
   return {ask,threads,db,call}
 }
+
+test('only a new public subject crosses into research, with no file or profile context',async t=>{
+  const seen=[]
+  const {call,threads}=detourFixture(t,{researcher:async name=>{
+    seen.push(name)
+    return investigate(name,async request=>{
+      assert.deepEqual(request.packet,{topic:'电路基础'})
+      const entry={title:'模拟公告',url:'https://example.edu.cn/course',kind:'official',document:'notice',
+        opened:false,locator:'摘要',finding:'未核实',issue:'excerpt'}
+      return {sources:[{...entry,url:'file:///not-allowed'},entry,entry]}
+    })
+  }})
+  const name='电路基础'
+  const book={topic:name,name:'选读.md',bytes:Buffer.from('# 第一节\n本机资料')}
+  const r=await call('importBook',book)
+  assert.equal(r.status,'saved')
+  const ref={topic:name,uid:r.uid,version:r.version,section:1}
+  assert.equal((await call('material',ref)).canQuote,false)
+  assert.equal((await call('home',{day})).study,undefined)
+  assert.equal((await call('checkpoint',{revision:0,reader:ref,text:'草稿'})).status,'saved')
+  assert.deepEqual((await call('restore',{})).draft.reader,ref)
+  const request={text:'我想学习电路基础',material:ref}
+  assert.equal((await call('suggest',{text:request.text})).publicTopic,name)
+  assert.equal((await call('suggest',{text:request.text+'，本次不要联网查资料。'})).publicTopic,undefined)
+  assert.ok((await call('ask',request)).error)
+  assert.equal((await call('allowExcerpts',{...ref,version:2})).status,'skipped')
+  assert.equal((await call('allowExcerpts',ref)).status,'saved')
+  assert.equal((await call('material',ref)).canQuote,true)
+  assert.equal((await call('importBook',{...book,share:true})).status,'duplicate')
+  assert.deepEqual(seen,[])
+  const answer=await call('ask',request)
+  assert.deepEqual(seen,[name])
+  assert.equal(answer.investigation.sources.length,1)
+  assert.equal(answer.investigation.sources[0].usable,false)
+  assert.match(JSON.stringify(threads[0].items),/模拟公告/)
+  await call('ask',{text:'/pause'})
+  await call('ask',{text:'我想学习电路分析'})
+  assert.deepEqual(seen,[name])
+})
+
+test('a failed lookup still permits the lesson, existing courses and everyday turns skip it',async t=>{
+  const seen=[]
+  const {call,db}=detourFixture(t,{researcher:async name=>{seen.push(name);throw Error('offline')}})
+  seed(db)
+  await call('ask',{text:'我想学习'+topic})
+  await call('ask',{text:'我想学电路，不要联网'})
+  const r=await call('ask',{text:'我想备考国家电网二批电工类考试，我以前学过一点',topic,version:1})
+  assert.deepEqual(seen,['国家电网二批电工类考试'])
+  assert.deepEqual(r.investigation.sources,[])
+  assert.equal(r.text,'模拟回答')
+})
+
+test('public lookup declines private, hypothetical, negative and non-study statements',()=>{
+  for(const text of ['我准备明天去取快递','我想学习内部手册','我想学习电路，不记录','我想学电路，先别联网',
+    '我想学电路，仅用教材','我想学电路，可能以后再说','我想学电路，提醒我一下','我想学习电路，别查资料','我想学电路吗？'])
+    assert.equal(openingSubject(text),undefined,text)
+  assert.equal(openingSubject('我想准备国家电网二批电工类考试'),'国家电网二批电工类考试')
+})
 test('daily detour keeps the lesson cursor, bypasses stale progress and stays out of automatic recall',async t=>{
   const {ask,threads,db,call}=detourFixture(t)
   const start=await ask('帮我分析参考方向')

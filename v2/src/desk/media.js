@@ -129,6 +129,18 @@ function sourceLinks(box,sources){
     box.append(button('查看原文 · '+labelOf(r),()=>readSection(r),'source'))
   }
 }
+function publicLinks(box,sources){
+  if(!sources?.length)return
+  const list=node('details')
+  list.append(node('summary','公开资料 · '+sources.length))
+  for(const s of sources){
+    const link=node('a',s.title)
+    link.href=s.url;link.target='_blank';link.rel='noopener noreferrer'
+    const state=s.usable?'原文已定位':s.issue==='excerpt'?'仅摘要':s.tier==='reference'?'教学参考':'待核对'
+    list.append(node('small',[state,s.host,s.checked].join(' · ')),link,node('p',[s.locator,s.finding].filter(Boolean).join(' · ')))
+  }
+  box.append(list)
+}
 function foldReader(){
   panel.hidden=true;document.body.classList.remove('reading')
   changed()
@@ -153,15 +165,30 @@ $('books').onclick=()=>{
   changed()
 }
 $('shelf').onclick=()=>browse()
+function pickBook(){
+  const file=node('input')
+  file.type='file';file.accept='.pdf,.md,.txt'
+  file.onchange=()=>{if(file.files.length)importBook(file.files[0])}
+  file.click()
+}
+function startBook(ref){
+  if(busy||paused||study)return
+  return ask('我想学习'+ref.topic,false,ref)
+}
 async function importBook(file){
-  if(!file||busy||paused||!study||modal.open)return notice('先在对话中保存学习起点，再把教材拖进来。')
+  if(!file||busy||paused||modal.open)return notice('请在恢复记录、结束当前操作后再导入。')
   if(!file.size||file.size>128*1024*1024)return notice('请选择不超过 128 MB 的非空教材。')
-  const {topic,version}=study
+  const {topic:current,version}=study??{}
+  const [label,input]=field('学习主题','text',file.name.replace(/\.[^.]+$/,''))
+  input.maxLength=120
   const permissions=node('select')
   permissions.setAttribute('aria-label','教材使用范围')
-  permissions.append(new Option('仅本机阅读','local'),new Option('允许模型按需读取书名、来源和文字摘录','share'))
+  permissions.append(new Option('仅本机阅读','local'))
+  if(!demo||current)permissions.append(new Option(current?'允许模型按需读取书名、来源和文字摘录':'导入并备课 · 允许摘录和主题联网','share'))
   const submit=button('导入并打开',async()=>{
-    if(busy||paused||study?.topic!==topic||study.version!==version)return
+    if(busy||paused||study?.topic!==current||study?.version!==version)return
+    const topic=current??input.value.trim()
+    if(!topic||topic.length>120){input.focus();return}
     const meta={topic,version,name:file.name,share:permissions.value==='share'}
     modal.close()
     notice('正在本机整理教材…')
@@ -169,37 +196,37 @@ async function importBook(file){
       const res=await fetch('/importBook',{method:'POST',body:file,headers:{
         Authorization:'Bearer '+key,'Content-Type':'application/octet-stream','X-Book':encodeURIComponent(JSON.stringify(meta))}})
       const r=await res.json()
-      if(paused||study?.topic!==topic)return
+      if(paused||study?.topic!==current)return
       if(!['saved','duplicate'].includes(r.status)){
-        notice(({PDF_READER_MISSING:'本机缺少 PDF 读取组件，可先导入 TXT 或 Markdown。',
+        notice(({private_topic:'请改用简短的公开学习主题，或选择仅本机阅读。',PDF_READER_MISSING:'本机缺少 PDF 读取组件，可先导入 TXT 或 Markdown。',
           NO_TEXT_LAYER:'未找到可读文字，请选择有文字层的 PDF。',conflict:'已有同名教材，保留了原版本。',
           stale:'进度或权限已变化，请重新选择教材。',busy:'正在处理其他内容，请稍后重试。',skipped:'当前权限或内容不允许导入。'})[r.status]||
           '未导入。请检查 PDF 是否可以打开，文本是否为 UTF-8。')
         return
       }
       notice(r.status==='saved'?'已导入 '+r.sections+' 段':'已打开现有教材，未重复导入。')
-      await readSection({topic,uid:r.uid,version:r.version,section:1})
+      const ref={topic,uid:r.uid,version:r.version,section:1}
+      await readSection(ref)
+      if(!current&&meta.share&&readingRef?.uid===ref.uid)await startBook(ref)
     }catch{notice('连接中断，请先在教材目录核对是否已导入。')}
   },'primary')
-  open('导入教材',node('strong',file.name),node('p','用于「'+topic+'」。原文件和整页图片不会发送给模型。'),permissions,submit)
+  permissions.onchange=()=>{submit.textContent=!current&&permissions.value==='share'?'导入并备课':'导入并打开'}
+  open('导入教材',node('strong',file.name),current?node('p','用于「'+current+'」'):label,
+    node('small','原文件留在本机。'+(current?'':'备课会允许模型按需读取书名、来源和文字摘录。联网查询只用上方主题，请去掉个人信息。')),permissions,submit)
 }
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!modal.open&&!panel.hidden)foldReader()})
 function browse(uid,title){
-  if(!study||paused)return
-  readingRef=undefined;changed()
+  if(paused)return
+  const topic=study?.topic??readingRef?.topic
+  if(!topic)return pickBook()
+  if(study){readingRef=undefined;changed()}
   reveal()
-  const topic=study.topic
   const input=node('input'),hits=node('div',null,'hits')
   input.type='search';input.placeholder=uid?'在本书中查找':'搜索当前课程教材'
   input.setAttribute('aria-label',input.placeholder);input.maxLength=180
   pages.replaceChildren()
   if(uid)pages.append(button('← 全部教材',()=>browse()),node('strong',title))
-  else{
-    const file=node('input')
-    file.type='file';file.accept='.pdf,.md,.txt';file.hidden=true
-    file.onchange=()=>{if(file.files.length)importBook(file.files[0]);file.value=''}
-    pages.append(button('导入教材',()=>file.click()),file)
-  }
+  else pages.append(button('导入教材',pickBook))
   pages.append(input,hits)
   async function run(cursor={},id=++generation){
     const term=input.value.trim()
@@ -247,6 +274,15 @@ async function readSection(target){
     if(matchMedia('(max-width:740px)').matches)foldReader()
     text.focus()
   },'primary'))
+  else if(!study&&r.canQuote&&!demo)heading.append(button('按主题联网备课',()=>startBook(ref)))
+  else if(!study&&r.current&&r.fileHash&&!demo)heading.append(button('用这本书备课',async()=>{
+    if(busy||paused||!await confirmAction('允许读取本版摘录？',
+      '允许模型今后按需读取「'+r.title+'」本版的书名、来源和文字摘录，并按「'+ref.topic+'」联网查公开资料。原文件和整页图片留在本机。','允许并备课'))return
+    const res=await api('allowExcerpts',ref)
+    if(res.status!=='saved')return notice('未授权。请核对公开主题、教材版本与权限。')
+    await readSection(ref)
+    await startBook(ref)
+  }))
   else heading.append(node('small','仅本机阅读'))
   if(r.offset>0&&target.offset!=null)controls.append(button('本节开头',()=>readSection({...ref,offset:undefined})))
   if(r.section>1)controls.append(button('上一节',()=>readSection({...ref,section:r.section-1,offset:undefined})))

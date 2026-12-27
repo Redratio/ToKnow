@@ -11,6 +11,7 @@ import {idleIndex} from './idle.mjs'
 import {classifyImage} from './classify-image.mjs'
 import {inferRecall,resolveRecall} from './semantic-recall.mjs'
 import {semanticBudget} from '../semantic-budget.mjs'
+import {investigate,openingSubject} from './research.mjs'
 import {captureImage,imageInput} from '../images.mjs'
 import {describeUpdate} from '../confirmation.mjs'
 import {agendaLine} from '../agenda.mjs'
@@ -58,8 +59,8 @@ const schema={
   search:z.object({text:line.max(256).refine(allowed),before:version.optional()}),
   read:z.object({uid}),
   image:z.object({uid,digest:z.string().regex(/^[a-f0-9]{64}$/)}),
-  materials:materialQuery,material:materialRef,figure:materialRef,
-  importBook:z.object({topic:line.max(120).refine(allowed),version,share:z.boolean().default(false),
+  materials:materialQuery,material:materialRef,figure:materialRef,allowExcerpts:materialRef,
+  importBook:z.object({topic:line.max(120).refine(allowed),version:version.optional(),share:z.boolean().default(false),
     name:line.max(180).regex(/^[^\\/:\x00-\x1f]+\.(?:pdf|txt|md)$/i),bytes:z.instanceof(Buffer).refine(b=>b.length>0&&b.length<=128*1024*1024)}).strict(),
   draft:z.object({topic:line.max(120),version,question:line.max(2000),attempt:line.max(2000).refine(allowed)}),
   reconnect:z.object({requestId:uid}).strict(),
@@ -94,7 +95,7 @@ function scheduleFor(q,old){
 }
 
 // One browser conversation. Resolve approvals in the same turn, never by repeating a write.
-export function desk(dataDir,{demo=false,transport,classifier=demo||transport?null:inferRecall,budget=semanticBudget()}={}){
+export function desk(dataDir,{demo=false,transport,classifier=demo||transport?null:inferRecall,researcher=demo||transport?null:investigate,budget=semanticBudget()}={}){
   const store=openStore(dataDir,workspace)
   const api=store.conversation()
   let session,pending,deliver,importer,flight,busy=false,closed=false
@@ -126,7 +127,7 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
       Promise.resolve().then(run).then(result=>{
         if(!result.local||result.privateMode)lastProfile=result.profileRefs??[]
         const changes=result.profile?.status==='saved'?result.profile.changes.map(refOf):undefined
-        return {text:result.text,local:result.local,archive:result.archive,uid:result.archivedUid,
+        return {text:result.text,local:result.local,archive:result.archive,uid:result.archivedUid,investigation:result.investigation,
         profileRefs:result.profileRefs,profileChanges:changes,offered:result.offered,
         keepLesson:result.keepLesson,checkpointRevision:result.checkpointRevision,used:result.used,sources:(result.reads??[]).flatMap(value=>{
           const ref=materialRef.safeParse(value)
@@ -201,6 +202,9 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
     if(action==='recallMode')return q.mode?store.deskState.setMode(q.mode):{mode:store.deskState.mode()}
     if(action==='suggest'){
       if(profileQuestion(q.text))return {}
+      const subject=openingSubject(q.text)
+      if(subject&&!store.objects.locate('learning',subject))
+        return !demo&&researcher&&!life(q)&&api.guide({topic:subject}).status!=='skipped'?{publicTopic:subject}:{}
       if(life(q))return preview(recallDaily(store,original,q))
       if(q.topic&&api.resume({topic:q.topic}).version!==q.version)return {}
       return preview(recall(store,original,q))
@@ -264,9 +268,17 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
       }
       return {items,pending:store.visual.pending()}
     }
+    if(action==='allowExcerpts'){
+      if(busy||demo||api.resume({}).version||store.objects.locate('learning',q.topic)||
+        openingSubject('我想学习'+q.topic)!==q.topic)return {status:'skipped'}
+      return store.library.allowExcerpts(q)
+    }
     if(action==='importBook'){
       if(importer||busy)return {status:'busy'}
-      const valid=()=>!closed&&!store.access.paused()&&store.forAssistant('local').resume({topic:q.topic}).version===q.version
+      if(!q.version&&q.share&&openingSubject('我想学习'+q.topic)!==q.topic)return {status:'private_topic'}
+      const valid=()=>!closed&&!store.access.paused()&&(q.version?
+        store.forAssistant('local').resume({topic:q.topic}).version===q.version:
+        !api.resume({}).version&&!store.objects.locate('learning',q.topic))
       if(!valid())return {status:'stale'}
       const epoch=store.access.epoch()
       try{
@@ -312,6 +324,7 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
       const plan=s.version?api.guide({topic:s.topic}):undefined
       const active=session?.preparedQuestion(s.topic)
       const study=s.version && plan?.status!=='skipped'?{topic:s.topic,version:s.version,
+        references:plan?.sources,
         sources:active?[]:(store.forAssistant('local').resume({topic:s.topic}).sources??[])
           .filter(x=>x.role==='nextExercise').map(x=>({...x.original,topic:s.topic})),
         assessed:!!api.review({topic:s.topic,limit:10}).entries?.some(r=>r.assessment),
@@ -383,14 +396,17 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
       const images=q.images.map(url=>({type:'image',url}))
       if(q.previous && (paused||!original(q.previous)?.reusable))return {error:'这轮对话已不可引用，请移除后重试。'}
       if(images.some(part=>!captureImage(part,buffer)))return {error:'请检查图片格式与大小。'}
-      if(q.material && (paused || q.topic!==q.material.topic || !store.library.forAssistant().read(q.material).quote))
+      const subject=!paused&&!demo&&!q.previous&&!images.length&&!q.pick&&!q.skipRecall&&!life(q)&&
+        (!q.material||!q.topic)?openingSubject(q.text):undefined
+      const start=subject&&!store.objects.locate('learning',subject)&&api.guide({topic:subject}).status!=='skipped'?subject:undefined
+      if(q.material && (paused || (q.topic??start)!==q.material.topic || !store.library.forAssistant().read(q.material).quote))
         return {error:'该段当前仅可本机阅读，请移除引用。'}
       const daily=!paused&&life(q)
-      const s=q.topic && !paused&&!daily?api.resume({topic:q.topic}):undefined
+      const s=q.topic && !paused&&!daily&&!start?api.resume({topic:q.topic}):undefined
       if(s && (!s.version || s.version!==q.version)) return {error:'学习进度已变化，请刷新后核对。'}
-      let plan=!paused&&!q.skipRecall?(daily?recallDaily:recall)(store,original,q):undefined
+      let plan=!start&&!paused&&!q.skipRecall?(daily?recallDaily:recall)(store,original,q):undefined
       if(plan?.pending)plan=undefined
-      if(!daily && !paused && !q.skipRecall && classifier && store.deskState.mode()==='smart' && !plan?.auto&&!plan?.visual){
+      if(!start && !daily && !paused && !q.skipRecall && classifier && store.deskState.mode()==='smart' && !plan?.auto&&!plan?.visual){
         if(q.pick){
           if(!plan?.choices.some(c=>c.id===q.pick))plan=recall(store,original,q,true)
         }else{
@@ -409,7 +425,23 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
       if(demo&&choice)return {error:'演示仅本机匹配，未发送。已找到 '+choice.label}
       const ref=choice?.material??q.material
       const automatic=!!choice&&!q.pick
+      const epoch=store.access.epoch()
       return turn(async()=>{
+        let opening
+        if(start){
+          const ticket=researcher&&budget.begin(true)
+          let sources=[]
+          if(ticket?.finish){
+            try{sources=await researcher(start);ticket.finish(true)}
+            catch{ticket.finish(false)}
+          }
+          if(closed||epoch!==store.access.epoch()||store.objects.locate('learning',start)||
+            (ref&&!store.library.forAssistant().read(ref).quote))throw Error('stale')
+          const draft={scope:start,nodes:[{name:'起点'}],sources}
+          const report=api.guide({topic:start,draft})
+          if(report.status==='skipped')throw Error('restricted')
+          opening={topic:start,sources:report.sources??[]}
+        }
         session??=await chat({dataDir,archive:!demo,infer:demo?undefined:inferPreference,budget,
           ...(demo?{transport:async()=>{throw Error('offline')},prepare:async()=>'skip'}:{transport}),
           confirm:update=>confirm(describeUpdate(update)),
@@ -417,12 +449,14 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
         const result=await session.ask(q.text||(images.length?'请帮我看看这张图。':'请讲解所选段落。'),
           {visibleTopic:s?.topic,images,material:ref,previousUid:choice?.previous??q.previous,
             recall:choice?{daily,automatic,image:choice.image,digest:choice.digest,word:choice.word,semantic:plan.semantic}:undefined,
-            freshContext:q.skipRecall||wantsFresh(q.text)})
+            opening,freshContext:!!opening||q.skipRecall||wantsFresh(q.text)})
+        if(opening&&!result.privateMode&&!result.local)result.investigation=opening
         if(daily&&q.topic)result.keepLesson=true
         if(choice&&!result.local)result.used={label:choice.label,book:choice.book,reason:choice.reason,automatic}
-        if(result.archivedUid && s?.topic && !closed){
-          const read=materialRef.safeParse(result.reads?.find(v=>v?.topic===s.topic))
-          try{store.deskState.link(result.archivedUid,s.topic,ref??(read.success?read.data:undefined))}
+        const linked=s?.topic??(!closed&&start&&api.resume({topic:start}).version?start:undefined)
+        if(result.archivedUid && linked && !closed){
+          const read=materialRef.safeParse(result.reads?.find(v=>v?.topic===linked))
+          try{store.deskState.link(result.archivedUid,linked,ref??(read.success?read.data:undefined))}
           catch{ /* Optional index. The original conversation is already saved. */ }
         }
         // Advance before replying to HTTP. A concurrent editor owns its newer revision.

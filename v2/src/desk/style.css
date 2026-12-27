@@ -95,3 +95,7 @@ dialog:has(#content>img){width:min(1000px,95vw)}
 @media(max-width:1100px){#help{display:none}#send{margin-left:auto}}
 @media(max-width:740px){body.reading main{display:flex;flex-direction:column}.reading #reader{position:static;order:-1;height:42%;padding:10px 16px}.reading #desk{height:58%;visibility:visible}.reading #feed{padding-top:10px}.actions button{padding:6px}.compose{margin-bottom:10px}}
 @media(max-width:740px){header{height:56px;padding:0 14px}.logo{font-size:19px;gap:5px}.logo svg{width:25px}#mode{margin-left:8px;padding-left:8px;font-size:11px}nav{gap:1px}nav button{font-size:0;padding:8px;gap:0}main{height:calc(100dvh - 56px);display:block}#desk{height:100%}#feed{padding-top:28px}aside{display:none}.focus aside{display:block;position:fixed;inset:56px 0 0 0}.focus #desk{visibility:hidden}#help{display:none}#send{margin-left:auto}}
+#content>*{min-width:0;overflow-wrap:anywhere}
+details summary{cursor:pointer}
+details a,details small{display:block;overflow-wrap:anywhere}
+details a{color:inherit;text-decoration:underline}

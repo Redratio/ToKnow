@@ -170,6 +170,14 @@ function suggest(edited=false){
     const plan=await api('suggest',{text:text.value,topic:study?.topic,version:study?.version,submitted:cursor()}).catch(()=>null)
     if(id!==suggestionSeq||busy||!plan)return
     previewed=plan.auto?plan.choices[0].id:''
+    if(plan.publicTopic){
+      box.replaceChildren(node('span','发送时查公开资料 · '+plan.publicTopic),button('本次不联网',()=>{
+        if(id!==suggestionSeq||busy)return
+        put(text.value.trimEnd()+'，本次不要联网查资料。')
+      }))
+      box.hidden=false
+      return
+    }
     if(!plan.choices?.length&&!plan.pending)return
     const first=plan.choices?.[0]
     semanticPending=plan.mode==='smart'&&!plan.auto&&!first?.preview

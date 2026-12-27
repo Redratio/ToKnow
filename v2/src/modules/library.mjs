@@ -185,5 +185,27 @@ export function library({sql,transaction,view},catalog,policy,progress) {
     }
     return {find,read,figure}
   }
-  return {put,...reader(),forAssistant:scope=>reader({...scope,external:true})}
+  // Desk-only explicit consent, scoped to a single current edition and topic.
+  // Keep the original bytes, version, citations and page permissions intact.
+  function allowExcerpts(input){
+    const q=materialRef.parse(input)
+    return transaction(()=>{
+      if(!policy.projectBook(q.uid)||!progress.accessible(q.topic,'external'))return skipped
+      const row=sql(`SELECT o.id,b.digest,b.metadata,r.body FROM available o
+        JOIN books b ON b.object_id=o.id AND b.version=o.version
+        JOIN resources r ON r.object_id=o.id AND r.version=o.version
+        JOIN book_topics t ON t.object_id=o.id AND t.version=o.version
+        WHERE o.uid=? AND o.version=? AND t.topic=? AND b.shared=0
+          AND (SELECT count(*) FROM book_topics WHERE object_id=o.id AND version=o.version)=1`).get(q.uid,q.version,q.topic)
+      if(!row||!policy.guard.permitted(row.id,undefined,'reference')||!reader().read(q).quote||
+        likelySensitive(row.body)||containsSecret(row.body))return skipped
+      const meta=JSON.parse(row.metadata)
+      if(!meta.fileHash||meta.sharePages||Object.values(meta).some(v=>/^(?:[a-z]:[\\/]|\\\\|\/|file:)/i.test(v)))return skipped
+      const fingerprint=hash(JSON.stringify([row.digest,row.metadata,[q.topic],true]))
+      sql('UPDATE books SET shared=1,fingerprint=? WHERE object_id=? AND version=?').run(fingerprint,row.id,q.version)
+      policy.guard.bump()
+      return {status:'saved'}
+    })
+  }
+  return {put,allowExcerpts,...reader(),forAssistant:scope=>reader({...scope,external:true})}
 }
