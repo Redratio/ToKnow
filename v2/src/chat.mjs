@@ -47,8 +47,7 @@ function guideStage(item) {
 }
 
 // One thread per chat. After an opt-out, start a fresh isolated thread without memory tools.
-export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSensitive,transport=connect,topic,context,infer,onReply,onUsage,onStage,onWarmup,research=false,autoPrepare=false,prepare=launchPrep}={}) {
-  const budget=semanticBudget()
+export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSensitive,transport=connect,topic,context,infer,onReply,onUsage,onStage,onWarmup,research=false,autoPrepare=false,prepare=launchPrep,budget=semanticBudget()}={}) {
   const resolvePreference=infer && preferenceResolver(infer,onUsage,budget)
   const choice=chooseTopic({...context,explicit:query.parse({topic}).topic??context?.explicit})
   let selected=choice.topic,focus,localTopic,clarify=choice.via==='clarify'
@@ -355,7 +354,8 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
       if(material && (privateMode||!store.library.forAssistant().read(material).quote))
         return local('当前无法引用教材，本轮未发送。')
       if(previousUid && !(recall&&inThread.has(previousUid))){
-        if(recall?.automatic && store.deskState.mode()!=='auto')return local('自动接续权限已变化，本轮未发送。')
+        if(recall?.semantic&&store.deskState.mode()!=='smart')return local('语义接续权限已变化，本轮未发送。')
+        if(recall?.automatic && !['auto','smart'].includes(store.deskState.mode()))return local('自动接续权限已变化，本轮未发送。')
         if(privateMode || !store.deskState.reusable(previousUid))return local('当前不能带上这轮对话。')
         const old=store.transcripts.read(previousUid)
         if(!old || [old.user,old.assistant].some(s=>recordingIntent(s)!=='normal'||likelySensitive(s)))

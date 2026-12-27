@@ -59,12 +59,12 @@ export function deskState({sql,view,transaction},policy){
         && policy.receiptAllowed(uid,'external')
     })
   }
-  const mode=()=>sql('SELECT mode FROM desk_recall WHERE id=1').get().mode
+  const mode=()=>sql("SELECT CASE WHEN semantic=1 AND mode='auto' THEN 'smart' ELSE mode END AS mode FROM desk_recall WHERE id=1").get().mode
   function setMode(value){
     return transaction(()=>{
       if(policy.guard.paused())return {status:'skipped'}
       if(value!==mode()){
-        sql('UPDATE desk_recall SET mode=? WHERE id=1').run(value)
+        sql('UPDATE desk_recall SET mode=?,semantic=? WHERE id=1').run(value==='smart'?'auto':value,Number(value==='smart'))
         policy.guard.bump()
       }
       return {mode:mode()}
@@ -92,5 +92,11 @@ export function deskState({sql,view,transaction},policy){
     if(!row.topic||row.topic!==topic)return {other:true}
     return {same:true,material:row.uid?{...row,offset:row.offset??undefined}:undefined}
   }
-  return {load,save,recent,reusable,mode,setMode,position,link,linked}
+  function related(topic){
+    if(!topic||policy.guard.paused())return []
+    return sql(`SELECT t.uid FROM available l JOIN desk_context c ON c.learning=l.id
+      JOIN available t ON c.turn=t.id WHERE l.kind='learning' AND l.origin=? AND t.kind='turn'
+      ORDER BY c.turn DESC LIMIT 12`).all(topic)
+  }
+  return {load,save,recent,reusable,mode,setMode,position,link,linked,related}
 }

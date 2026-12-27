@@ -46,12 +46,13 @@ function match(terms,user,reply=''){
 }
 
 // Bounded FTS lookups, never a scan of every transcript or image. A cursor is a hint, not permission.
-export function recall(store,original,q){
+export function recall(store,original,q,expand=false){
   const {text,topic}=q
   const mode=store.deskState.mode()
   if(!text||text.length>600||store.access.paused()||recordingIntent(text)!=='normal'||likelySensitive(text)||
     fresh.test(text)||commands.test(text)||q.previous||q.material||q.images?.length)return
-  const reading=book.test(text),history=past.test(text)
+  const indirect=mode==='smart'&&/先前|前几|还没说完|说回|回到|回头|当初|提到过|没弄明白的|那(?:个|回|件|次|套|份|种|组|块|条|边|一步|会儿|时候)|它们?|咱们聊|前一阵|上周|earlier|that one/i.test(text)
+  const reading=book.test(text),history=past.test(text)||indirect
   const image=picture.test(text)&&(history||visualPointer.test(text))
   if(!history&&!reading&&!image)return
   const pos=store.deskState.position()
@@ -61,6 +62,7 @@ export function recall(store,original,q){
   if(date)date.setDate(date.getDate()-(text.includes('前天')?2:1))
   const shelf=store.library.forAssistant()
   const choices=[]
+  const broaden=expand&&mode==='smart'
   function material(ref){
     const input=materialRef.safeParse(ref)
     if(!input.success||!topic||input.data.topic!==topic)return
@@ -90,6 +92,10 @@ export function recall(store,original,q){
         if(ids.size<26)ids.add(r.uid)
       }
     }
+    if(broaden){
+      for(const row of store.deskState.related(topic))ids.add(row.uid)
+      for(const row of store.deskState.recent().slice(0,12))ids.add(row.uid)
+    }
     const ranked=[]
     for(const uid of ids){
       const linked=store.deskState.linked(uid,topic)
@@ -98,20 +104,24 @@ export function recall(store,original,q){
       if(!r?.reusable||image&&!r.images.length)continue
       if(date&&new Date(r.recordedAt).toDateString()!==date.toDateString())continue
       const user=plain(r.user)
+      // A repeated unresolved question is not evidence for its own referent.
+      if(mode==='smart'&&!image&&nameKey(user)===nameKey(text))continue
       const hit=match(terms,user,r.assistant)
       const pinned=same&&uid===(image?pos.picture:pos.anchor)
       const hint=pinned&&(/上次|上回|刚才|上一轮|接着|继续|那张|那道|那段|再看|再讲|last time|continue/i.test(text)||image&&visualPointer.test(text))
-      if(!hit.score&&!hint)continue
+      if(!hit.score&&!hint&&!broaden)continue
+      if(mode==='smart'&&!broaden&&!hit.score&&terms.length&&!image)continue
       const score=hit.score+(hint?2:0)
       const source=reading?(direct||page?current:linked.material?material(linked.material):current):undefined
       const label=(image?'题图 · ':'')+(user||'图片').slice(0,75)
       ranked.push({score,word:hit.word,previous:uid,image,material:source?.ref,label,
         when:r.recordedAt,book:source?.title,reason:hit.word?'匹配「'+hit.word+'」':image?'上次的题图':'上次的问答',
-        strong:!!(hit.score>=9 || hint && (!terms.length||image&&visualPointer.test(text)||hit.score))})
+        strong:!!(hit.score>=9 || hint && (!terms.length||image&&visualPointer.test(text)||hit.score)) &&
+          !(mode==='smart'&&hit.score<9&&terms.length&&(!image||!/上次那张图|刚才那张图/.test(text)))})
     }
     ranked.sort((a,b)=>b.score-a.score)
     const top=ranked[0]
-    if(top)choices.push(...ranked.filter(r=>r.score>=top.score-2).slice(0,3))
+    if(top)choices.push(...(broaden?ranked.slice(0,8):ranked.filter(r=>r.score>=top.score-2).slice(0,3)))
   }
   if(!choices.length&&reading&&topic&&!image){
     const picks=new Map()
@@ -139,15 +149,19 @@ export function recall(store,original,q){
     const ranked=[...picks.values()].sort((a,b)=>b.score-a.score)
     choices.push(...ranked.filter(r=>r.score>=ranked[0].score-2).slice(0,3))
   }
-  if(!choices.length)return
+  if(!choices.length){
+    if(needTurn&&mode==='smart'&&!expand)return {mode,auto:false,choices:[],pending:true}
+    return
+  }
   for(const c of choices)c.id=keyFor([c.previous,c.material,c.image])
   const pick=choices[0]
-  const auto=choices.length===1&&pick.strong&&(!pick.previous||mode==='auto')
+  const auto=choices.length===1&&pick.strong&&(!pick.previous||mode==='auto'||mode==='smart')
   return {auto,mode,choices}
 }
 
 export function preview(plan){
   if(!plan)return {}
+  if(plan.pending)return {pending:true,mode:plan.mode}
   return {auto:plan.auto,mode:plan.mode,choices:plan.choices.map(({id,label,reason,when,book,previous})=>
     ({id,label,reason,when,book,history:!!previous}))}
 }

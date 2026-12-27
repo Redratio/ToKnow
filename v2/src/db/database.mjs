@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 
-export const schemaVersion=25
+export const schemaVersion=26
 export const applicationId=0x544b5031
 export const databaseName='toknow-probe.sqlite'
 export function migrationSQL(n) {

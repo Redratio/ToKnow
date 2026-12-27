@@ -148,7 +148,7 @@ async function restoreDesk(){
     if(epoch===privacyGeneration){restoring=false;ready=true;text.readOnly=false;updateButtons();suggest()}
   }
 }
-let suggestionSeq=0,suggestionTimer,omitRecall=false,previewed
+let suggestionSeq=0,suggestionTimer,omitRecall=false,previewed,semanticPending=false
 function setOmission(value){
   omitRecall=value
   suggest();changed();flushDesk()
@@ -157,6 +157,7 @@ function suggest(edited=false){
   const id=++suggestionSeq,box=$('suggestion')
   clearTimeout(suggestionTimer)
   previewed=undefined
+  semanticPending=false
   if(edited&&!text.value.trim())omitRecall=false
   box.hidden=true
   if(!ready||paused||restoring||busy||hasAttachments()||!text.value.trim())return
@@ -169,12 +170,15 @@ function suggest(edited=false){
     const plan=await api('suggest',{text:text.value,topic:study?.topic,version:study?.version,submitted:cursor()}).catch(()=>null)
     if(id!==suggestionSeq||busy||!plan)return
     previewed=plan.auto?plan.choices[0].id:''
-    if(!plan.choices?.length)return
-    const first=plan.choices[0]
-    const label=plan.choices.length>1?'找到几处相近内容，发送前会请你选择':
-      (plan.auto?'将接续 · ':'待确认 · ')+first.label+(first.book?' · '+first.book:'')
+    if(!plan.choices?.length&&!plan.pending)return
+    const first=plan.choices?.[0]
+    semanticPending=plan.mode==='smart'&&!plan.auto
+    let label
+    if(semanticPending)label=demo?'演示只查本机，未调用语义模型':'本机匹配不确定，发送时尝试语义接续'
+    else if(plan.choices.length>1)label='找到几处相近内容，发送前会请你选择'
+    else label=(plan.auto?'将接续 · ':'待确认 · ')+first.label+(first.book?' · '+first.book:'')
     const span=node('span',label)
-    span.title=first.reason+' · '+label
+    span.title=first?first.reason+' · '+label:label
     box.replaceChildren(span,button('这次不用',()=>setOmission(true)))
     box.hidden=false
   },350)
@@ -207,7 +211,7 @@ function recallSettings(){
   const box=node('div',null,'recallMode')
   function show(mode){
     box.replaceChildren(node('small','旧问答与题图'))
-    for(const [value,title] of [['ask','先问我'],['auto','自动接续'],['off','不检索']]){
+    for(const [value,title] of [['ask','先问我'],['auto','自动接续'],['smart','语义接续'],['off','不检索']]){
       const b=button(title,async()=>{
         const result=await api('recallMode',{mode:value})
         if(result.mode){show(result.mode);suggest()}
@@ -215,7 +219,7 @@ function recallSettings(){
       b.setAttribute('aria-pressed',String(mode===value))
       box.append(b)
     }
-    box.append(node('small','自动接续会将匹配的普通问答片段和所问题图发给当前模型。'))
+    box.append(node('small','自动接续会把匹配的普通问答和相关题图交给对话模型。开启语义接续后，若本机拿不准，发送时会额外把问题和最多 8 条候选短摘交给 GPT-6 Luna 筛选，不含图片。'))
   }
   api('recallMode').then(r=>{if(r.mode)show(r.mode)})
   return box

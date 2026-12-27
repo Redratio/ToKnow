@@ -176,7 +176,7 @@ async function ask(value,fromInput=false){
   if(fromInput&&previousTurn&&!value.trim()&&!pictures.length&&!citation){notice('写下想接着问的问题。');return}
   if(attached && demo&&!['/pause','/resume'].includes(value)){notice('演示仅预览，未发送。正式工作区可图文提问。');return}
   const payload=attached?attachmentPayload():{}
-  busy=true;updateButtons();notice('正在处理…')
+  busy=true;updateButtons();notice(fromInput&&semanticPending&&!demo?'正在核对指代并准备回答…':'正在处理…')
   const change=['/pause','/resume'].includes(value)
   const sent=change?null:message(value,true)
   if(attached)showSent(sent)
@@ -202,7 +202,7 @@ async function ask(value,fromInput=false){
     if(r.error||r.recall){sent?.remove();notice(r.error??'依据已变，请重新核对。');return}
     finished=true
     if(r.checkpointRevision!=null)revision=r.checkpointRevision
-    if(r.used&&sent)sent.append(node('small','\n已接续 · '+r.used.label+(r.used.book?' · '+r.used.book:'')))
+    if(r.used&&sent)sent.append(node('small','\n'+(r.used.reason==='语义接续'?'语义接续':'已接续')+' · '+r.used.label+(r.used.book?' · '+r.used.book:'')))
     if(r.local&&(attached||r.text?.includes('未发送')))sent?.remove()
     else if(fromInput){put('');if(attached)clearAttachments()}
     if(r.uid){

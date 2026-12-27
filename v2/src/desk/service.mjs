@@ -5,6 +5,8 @@ import {workspace} from '../paths.mjs'
 import {chat} from '../chat.mjs'
 import {materialQuery,materialRef} from '../modules/library.mjs'
 import {recall,preview,wantsFresh} from './recall.mjs'
+import {inferRecall,resolveRecall} from './semantic-recall.mjs'
+import {semanticBudget} from '../semantic-budget.mjs'
 import {captureImage,imageInput} from '../images.mjs'
 import {describeUpdate} from '../confirmation.mjs'
 import {agendaLine} from '../agenda.mjs'
@@ -26,7 +28,7 @@ const checkpoint=z.object({
   images:z.array(z.union([z.object({digest}),z.object({url:z.string()})])).max(4).default([])
 })
 const schema={
-  recallMode:z.object({mode:z.enum(['auto','off','ask']).optional()}),
+  recallMode:z.object({mode:z.enum(['auto','smart','off','ask']).optional()}),
   suggest:z.object({text:z.string().trim().max(16000),topic:line.max(120).optional(),version:version.optional(),
     submitted:checkpoint.pick({reader:true,folded:true}).optional()}),
   restore:z.object({}),checkpoint,recent:z.object({before:version.optional()}),
@@ -54,7 +56,7 @@ function dated(day,time){
 }
 
 // One browser conversation. Resolve approvals in the same turn, never by repeating a write.
-export function desk(dataDir,{demo=false,transport}={}){
+export function desk(dataDir,{demo=false,transport,classifier=demo||transport?null:inferRecall,budget=semanticBudget()}={}){
   const store=openStore(dataDir,workspace)
   const api=store.conversation()
   let session,pending,deliver,busy=false,closed=false
@@ -216,8 +218,20 @@ export function desk(dataDir,{demo=false,transport}={}){
         return {error:'该段当前仅可本机阅读，请移除引用。'}
       const s=q.topic && !paused?api.resume({topic:q.topic}):undefined
       if(s && (!s.version || s.version!==q.version)) return {error:'学习进度已变化，请刷新后核对。'}
-      const plan=!paused&&!q.skipRecall?recall(store,original,q):undefined
-      if(plan?.auto&&!q.pick&&q.previewed!==undefined&&q.previewed!==plan.choices[0].id)
+      let plan=!paused&&!q.skipRecall?recall(store,original,q):undefined
+      if(plan?.pending)plan=undefined
+      if(!paused && !q.skipRecall && classifier && store.deskState.mode()==='smart' && !plan?.auto){
+        if(q.pick){
+          if(!plan?.choices.some(c=>c.id===q.pick))plan=recall(store,original,q,true)
+        }else{
+          busy=true
+          try{
+            plan=await resolveRecall({store,original,q,local:plan,infer:classifier,budget,closed:()=>closed})
+          }catch{return {error:'学习进度或权限变化，请重新核对。本轮未发送给对话模型。'}}
+          finally{busy=false}
+        }
+      }
+      if(plan?.auto&&!q.pick&&q.previewed!==undefined&&q.previewed!==plan.choices[0].id&&!(plan.semantic&&!q.previewed))
         return {recall:preview({...plan,auto:false})}
       const choice=q.pick?plan?.choices.find(c=>c.id===q.pick):plan?.auto?plan.choices[0]:undefined
       if(q.pick&&!choice)return {error:'接续依据已变化，请重新核对。'}
@@ -226,13 +240,13 @@ export function desk(dataDir,{demo=false,transport}={}){
       const ref=choice?.material??q.material
       const automatic=!!choice&&!q.pick
       return turn(async()=>{
-        session??=await chat({dataDir,archive:!demo,infer:demo?undefined:inferPreference,
+        session??=await chat({dataDir,archive:!demo,infer:demo?undefined:inferPreference,budget,
           ...(demo?{transport:async()=>{throw Error('offline')},prepare:async()=>'skip'}:{transport}),
           confirm:update=>confirm(describeUpdate(update)),
           confirmSensitive:()=>confirm('可能含敏感内容。仅本轮发送至当前模型且不记入 ToKnow？')})
         const result=await session.ask(q.text||(images.length?'请帮我看看题图。':'请讲解所选段落。'),
           {visibleTopic:s?.topic,images,material:ref,previousUid:choice?.previous??q.previous,
-            recall:choice?{automatic,image:choice.image,word:choice.word}:undefined,
+            recall:choice?{automatic,image:choice.image,word:choice.word,semantic:plan.semantic}:undefined,
             freshContext:q.skipRecall||wantsFresh(q.text)})
         if(choice&&!result.local)result.used={label:choice.label,book:choice.book,reason:choice.reason,automatic}
         if(result.archivedUid && s?.topic && !closed){
