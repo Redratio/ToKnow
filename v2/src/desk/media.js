@@ -66,6 +66,12 @@ function showSent(block){
 function drawTray(){
   const tray=$('tray')
   tray.replaceChildren()
+  if(review){
+    for(const p of pictures)tray.append(thumbnail(p.url))
+    if(citation)sourceLinks(tray,[citation])
+    updateButtons()
+    return
+  }
   for(const [i,p] of pictures.entries()){
     const remove=button('×',()=>{if(!busy){pictures.splice(i,1);drawTray();changed()}})
     remove.setAttribute('aria-label','移除图片 '+(i+1))
@@ -81,6 +87,7 @@ function drawTray(){
 }
 function clearAttachments(){pictures=[];citation=null;previousTurn=null;drawTray()}
 async function attach(files){
+  if(review)return notice('当前只读，未导入。')
   if(busy||loadingImages||restoring||!ready&&!paused||modal.open||!files.length)return
   if(files.some(f=>/\.(pdf|txt|md)$/i.test(f.name))){
     if(files.length!==1)return notice('每次导入一本教材，图片请单独发送。')
@@ -166,6 +173,7 @@ $('books').onclick=()=>{
 }
 $('shelf').onclick=()=>browse()
 function pickBook(){
+  if(review)return
   const file=node('input')
   file.type='file';file.accept='.pdf,.md,.txt'
   file.onchange=()=>{if(file.files.length)importBook(file.files[0])}
@@ -226,7 +234,7 @@ function browse(uid,title){
   input.setAttribute('aria-label',input.placeholder);input.maxLength=180
   pages.replaceChildren()
   if(uid)pages.append(button('← 全部教材',()=>browse()),node('strong',title))
-  else pages.append(button('导入教材',pickBook))
+  else if(!review)pages.append(button('导入教材',pickBook))
   pages.append(input,hits)
   async function run(cursor={},id=++generation){
     const term=input.value.trim()
@@ -240,7 +248,7 @@ function browse(uid,title){
       if(item.visual)previewImage(b,{ref:locator({...item,topic})})
     }
     if(r?.after||r?.before)hits.append(button('查看更多',()=>run({after:r.after??undefined,before:r.before??undefined})))
-    if(!hits.childElementCount)hits.textContent=!r?'查询未完成，请检查关键词。':term?'没有找到对应段落。':'可直接拖入 PDF、Markdown 或 TXT，默认仅本机阅读。'
+    if(!hits.childElementCount)hits.textContent=!r?'查询未完成，请检查关键词。':term?'没有找到对应段落。':review?'没有可查看的教材。':'可直接拖入 PDF、Markdown 或 TXT，默认仅本机阅读。'
   }
   let timer
   input.oninput=()=>{
@@ -268,7 +276,8 @@ async function readSection(target){
   heading.append(node('h3',r.heading||r.title))
   pages.replaceChildren(node('small',[r.source,r.edition||'版本 '+r.version,!r.current?'历史版本':'',r.page?'第 '+r.page+' 页':''].filter(Boolean).join(' · ')),
     heading,surface,body,controls)
-  if(r.canQuote&&study?.topic===ref.topic)heading.append(button('引用提问',()=>{
+  if(review)heading.append(node('small','只读'))
+  else if(r.canQuote&&study?.topic===ref.topic)heading.append(button('引用提问',()=>{
     if(busy)return
     citation=item;drawTray();changed()
     if(matchMedia('(max-width:740px)').matches)foldReader()

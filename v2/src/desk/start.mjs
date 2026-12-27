@@ -1,6 +1,6 @@
 import {mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
-import {join} from 'node:path'
+import {join,isAbsolute} from 'node:path'
 import {spawn} from 'node:child_process'
 import {root,workspace} from '../paths.mjs'
 import {openStore} from '../store.mjs'
@@ -10,7 +10,10 @@ import {serve} from './http.mjs'
 import {fingerprint} from '../images.mjs'
 
 const demo=process.argv.includes('--demo')
-const dataDir=demo?mkdtempSync(join(tmpdir(),'toknow-desk-')):root
+const review=process.argv.includes('--review')
+const folder=process.argv[process.argv.indexOf('--review')+1]
+if(review&&(demo||!folder||!isAbsolute(folder)))throw Error('请提供恢复工作区的绝对目录，不能与演示模式同时使用。')
+const dataDir=review?folder:demo?mkdtempSync(join(tmpdir(),'toknow-desk-')):root
 if(demo){
   const store=openStore(dataDir,workspace)
   const example='我平时喜欢详细回答'
@@ -40,8 +43,8 @@ if(demo){
     anchor:store.objects.locate('turn','demo').uid})
   store.close()
 }
-const app=await serve(desk(dataDir,{demo}))
-console.log('ToKnow '+(demo?'本机演示':'本机工作区')+' · Ctrl+C 退出\n'+app.url)
+const app=await serve(desk(dataDir,{demo,review}))
+console.log('ToKnow '+(review?'恢复核对 · 只读':demo?'本机演示':'本机工作区')+' · Ctrl+C 退出\n'+app.url)
 if(!process.argv.includes('--no-open') && process.platform==='win32')
   spawn('rundll32.exe',['url.dll,FileProtocolHandler',app.url],{windowsHide:true,stdio:'ignore'}).on('error',()=>console.log('请用上面的地址打开。'))
 async function stop(){

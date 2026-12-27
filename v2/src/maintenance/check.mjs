@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { lstatSync } from 'node:fs'
 import { applicationId,schemaVersion,wrapDatabase } from '../db/database.mjs'
-import { fingerprint } from '../images.mjs'
+import { fingerprint,imageInput } from '../images.mjs'
 import { decodeMessages } from '../modules/message-codec.mjs'
 import { checkSchema } from './schema.mjs'
 import { sourceText } from '../modules/passages.mjs'
@@ -191,11 +191,23 @@ export function checkConnection(db) {
   for (const row of db.prepare('SELECT digest,bytes FROM images').iterate()) {
     if (fingerprint(row.bytes)!==row.digest) throw Error('INVALID_IMAGE_DIGEST')
   }
+  // Unsent screenshots are not in the transcript attachment tables.
+  const state=get('SELECT revision,payload FROM desk_state WHERE id=1')
+  if(!state||state.revision<0)throw Error('INVALID_DESK_STATE')
+  const draft=state.payload===null?{text:'',images:[]}:JSON.parse(state.payload)
+  if(typeof draft?.text!=='string'||!Array.isArray(draft.images)||draft.images.length>4)
+    throw Error('INVALID_DESK_STATE')
+  const expected=new Set(draft.images)
+  for(const {digest,bytes} of db.prepare('SELECT digest,bytes FROM desk_images').iterate()){
+    if(!expected.delete(digest)||fingerprint(bytes)!==digest)throw Error('INVALID_DRAFT_IMAGE')
+    imageInput(Buffer.from(bytes))
+  }
+  if(expected.size)throw Error('MISSING_DRAFT_IMAGE')
   return {
     schema:schemaVersion,
     objects:get('SELECT count(*) n FROM objects').n,
     changes:get('SELECT count(*) n FROM changes').n,
-    images:get('SELECT count(*) n FROM (SELECT digest FROM images UNION SELECT digest FROM page_images)').n,
+    images:get('SELECT count(*) n FROM (SELECT digest FROM images UNION SELECT digest FROM page_images UNION SELECT digest FROM desk_images)').n,
     lastEvent:get('SELECT coalesce(max(seq),0) n FROM changes').n
   }
 }

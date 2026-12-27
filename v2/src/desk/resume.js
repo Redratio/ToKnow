@@ -17,7 +17,7 @@ function changePrivacy(){
   savedLabel()
 }
 function changed(){
-  if(!ready||paused||restoring||conflict)return
+  if(review||!ready||paused||restoring||conflict)return
   dirty=true;serial++
   savedLabel('正在保存到本机…')
   clearTimeout(saveTimer)
@@ -84,7 +84,7 @@ function showLast(last,pic){
       const full=await api('read',{uid:r.uid})
       if(full.user==null||paused){row.remove();notice('原话当前不可用。');return}
       const parts=[node('pre',full.user),node('pre',full.assistant)]
-      if(full.reusable)parts.push(button('带上这轮继续问',()=>{modal.close();selectPrevious(full)},'primary'))
+      if(!review&&full.reusable)parts.push(button('带上这轮继续问',()=>{modal.close();selectPrevious(full)},'primary'))
       open('上次的对话',...parts)
     },'preview')
     preview.title='查看原话'
@@ -97,7 +97,7 @@ function showLast(last,pic){
         else holder.textContent='原图不可用'
       }).catch(()=>{holder.textContent='原图不可用'})
     }
-    if(r.reusable)row.append(button(r===last?'带上这轮继续问':'带上题图所在轮',()=>selectPrevious(r),'source'))
+    if(!review&&r.reusable)row.append(button(r===last?'带上这轮继续问':'带上题图所在轮',()=>selectPrevious(r),'source'))
     box.append(row)
   }
 }
@@ -120,11 +120,12 @@ async function restoreDesk(){
       put(d.text);drawTray()
       anchor=r.last?.uid;lastPicture=r.picture?.uid??(r.last?.images.length?anchor:undefined)
       showLast(r.last,r.picture)
-      if(d.text||pictures.length||citation)savedLabel('已接回上次的草稿',button('清除',eraseDraft))
+      if(d.text||pictures.length||citation)savedLabel('已接回上次的草稿',review?null:button('清除',eraseDraft))
       else savedLabel()
       if(r.unavailable)notice('部分教材已不可用，没有自动替换为其他版本。')
     }
     if(d.topic!==study?.topic || d.version!==study?.version){
+      if(review){applyDraft(false);savedLabel('此草稿属于先前的进度。');return}
       if(!d.text&&!d.images.length&&!d.citation)return
       conflict=true
       savedLabel('学习进度已变。',button('查看上次草稿',()=>{
@@ -160,7 +161,7 @@ function suggest(edited=false){
   semanticPending=false
   if(edited&&!text.value.trim())omitRecall=false
   box.hidden=true
-  if(!ready||paused||restoring||busy||hasAttachments()||!text.value.trim())return
+  if(review||!ready||paused||restoring||busy||hasAttachments()||!text.value.trim())return
   if(omitRecall){
     box.replaceChildren(node('span','本次不带历史'),button('恢复',()=>setOmission(false)))
     box.hidden=false

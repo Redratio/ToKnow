@@ -8,7 +8,7 @@ const key=location.hash.slice(1)||sessionStorage.getItem('desk')
 if(key)sessionStorage.setItem('desk',key)
 history.replaceState(null,'','/')
 function iso(d=new Date()){return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
-let day=iso(),study,paused,busy=false,stamp=0,demo=false
+let day=iso(),study,paused,busy=false,stamp=0,demo=false,review=false
 async function api(action,data={}){
   const r=await fetch('/'+action,{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify(data)})
   if(!r.ok) throw Error('本机连接不可用，请重新打开 ToKnow。')
@@ -50,6 +50,12 @@ function updateButtons(){
   for(const id of ['save','pause','go','check','reuse','find']) $(id).disabled=busy
   $('find').hidden=paused
   $('plus').hidden=paused
+  if(review){
+    for(const id of ['attach','send','save','go','check','reuse','pause','plus'])$(id).hidden=true
+    text.readOnly=true
+    text.placeholder='恢复核对 · 只读'
+    $('books').hidden=paused||!study&&!readingRef
+  }
 }
 async function refresh(agendaOnly=false){
   const turn=++stamp
@@ -75,13 +81,13 @@ async function refresh(agendaOnly=false){
     $('last').hidden=true;$('last').replaceChildren()
   }
   if(paused!==r.paused || study?.topic!==r.study?.topic)resetReader()
-  study=r.study;paused=r.paused;demo=r.demo
+  study=r.study;paused=r.paused;demo=r.demo;review=!!r.review
   text.readOnly=busy||restoring||!paused&&!ready
   drawTray()
   $('sources').replaceChildren()
   sourceLinks($('sources'),study?.sources)
   publicLinks($('sources'),study?.references)
-  $('mode').textContent=paused?'已停记':demo?'本机演示':'本机记录'
+  $('mode').textContent=review?'恢复核对 · 只读':paused?'已停记':demo?'本机演示':'本机记录'
   $('pause').querySelector('span').textContent=paused?'恢复记录':'停记'
   $('pause').setAttribute('aria-label',paused?'恢复记录':'暂停记录')
   $('topic').textContent=paused?'隐私模式':study?.topic??'ToKnow'
@@ -91,7 +97,9 @@ async function refresh(agendaOnly=false){
     study?.question??(study?'上次没有留下题面，可以从这个知识点继续。':'直接说想做的事。说「我想学…」会按新主题查公开资料，也可以拖入教材。')
   $('draftBlock').hidden=!study?.draft
   $('draft').textContent=study?.draft??''
-  $('help').textContent=demo?'演示仅支持本机操作':paused?'停记中 · 发送给模型':'Enter 发送 · Shift + Enter 换行'
+  if(review&&paused)$('question').textContent='备份处于停记状态，内容保持隐藏。'
+  if(review&&!study&&!paused)$('question').textContent='查看已保存的草稿、教材、历史对话和日程。'
+  $('help').textContent=review?'不会发送或修改数据':demo?'演示仅支持本机操作':paused?'停记中 · 发送给模型':'Enter 发送 · Shift + Enter 换行'
   updateButtons()
   drawAgenda(r)
   if(!paused && !ready && !restoring)await restoreDesk()
@@ -110,7 +118,9 @@ function drawAgenda(r){
     done.setAttribute('aria-label','完成 '+t.title);done.append(icon('circle'))
     const label=button(t.title,()=>taskDialog(t),'itemText')
     label.append(node('small',t.description));label.title='调整截止时间和提醒'
-    row.append(done,label);$('items').append(row)
+    if(review)row.append(node('span',t.title+' · '+t.description))
+    else row.append(done,label)
+    $('items').append(row)
   }
   paint()
 }
@@ -222,6 +232,7 @@ function message(value,mine=false,local=false){
   return block
 }
 async function ask(value,fromInput=false,book){
+  if(review)return
   const attached=fromInput&&hasAttachments()
   if(busy||loadingImages||restoring||(!value.trim()&&!attached))return
   if(paused&&value==='/resume'&&!fromInput&&(text.value.trim()||hasAttachments())&&
@@ -241,6 +252,11 @@ async function ask(value,fromInput=false,book){
     // Pressing Enter can beat the debounced checkpoint. Keep the same privacy
     // and revision checks as autosave before waiting for a model or approval.
     if((fromInput||book)&&!change&&dirty)await flushDesk(true)
+    if(!change&&navigator.onLine===false&&!demo){
+      sent?.remove()
+      notice('当前离线，未发送。可继续阅读、查历史或改日程。联网后请手动发送。')
+      return
+    }
     const submitted=fromInput&&ready&&!paused&&!conflict&&!change?cursor():undefined
     const request={text:value,...payload,submitted,...(study?{topic:study.topic,version:study.version}:{})}
     if(submitted||book){
@@ -290,7 +306,7 @@ async function ask(value,fromInput=false,book){
     if(payload.material && r.local && paused && !change)notice('停记期间无法引用教材，本轮未发送。')
   } catch {
     if(!finished)sent?.remove()
-    notice('连接中断，刷新可核对进度并接回待确认操作。')
+    notice('本机连接中断。请先保留未存草稿，服务仍在时刷新可接回确认，已退出时请重新打开 ToKnow。')
   } finally {busy=false;text.readOnly=false;updateButtons();text.focus();flushDesk();suggest()}
 }
 $('send').onclick=()=>ask(text.value,true)
@@ -331,7 +347,7 @@ function search(){
         hits.append(view)
       }
       if(r.assistant)hits.append(node('small','ToKnow'),node('pre',r.assistant))
-      if(r.reusable)hits.append(button('带上这轮继续问',()=>{modal.close();selectPrevious(r)}))
+      if(!review&&r.reusable)hits.append(button('带上这轮继续问',()=>{modal.close();selectPrevious(r)}))
       })
       result.prepend(node('small',new Date(h.recordedAt).toLocaleString('zh-CN')))
       hits.append(result)
@@ -339,7 +355,9 @@ function search(){
     }
     if(page.before)hits.append(button('更多结果',()=>run(page.before)))
   }
-  open('历史对话',label,button('核对个人档案',()=>profileReview()),recallSettings(),hits);input.focus();run()
+  if(review)open('历史对话',label,hits)
+  else open('历史对话',label,button('核对个人档案',()=>profileReview()),recallSettings(),hits)
+  input.focus();run()
   let timer
   input.oninput=()=>{clearTimeout(timer);timer=setTimeout(()=>run(),200)}
 }

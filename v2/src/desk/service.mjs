@@ -1,7 +1,10 @@
 import {randomUUID} from 'node:crypto'
 import {Worker} from 'node:worker_threads'
 import {z} from 'zod'
-import {openStore} from '../store.mjs'
+import {openStore,services} from '../store.mjs'
+import {join} from 'node:path'
+import {databaseName,wrapDatabase} from '../db/database.mjs'
+import {readDatabase} from '../maintenance/check.mjs'
 import {workspace} from '../paths.mjs'
 import {chat} from '../chat.mjs'
 import {dailyTurn} from '../core/continuity.mjs'
@@ -95,8 +98,9 @@ function scheduleFor(q,old){
 }
 
 // One browser conversation. Resolve approvals in the same turn, never by repeating a write.
-export function desk(dataDir,{demo=false,transport,classifier=demo||transport?null:inferRecall,researcher=demo||transport?null:investigate,budget=semanticBudget()}={}){
-  const store=openStore(dataDir,workspace)
+const inspectionReads=new Set(['home','agenda','restore','recent','read','search','image','thumbnail','materials','material','figure'])
+export function desk(dataDir,{demo=false,review=false,transport,classifier=demo||transport?null:inferRecall,researcher=demo||transport?null:investigate,budget=semanticBudget()}={}){
+  const store=review?services(wrapDatabase(readDatabase(join(dataDir,databaseName)))):openStore(dataDir,workspace)
   const api=store.conversation()
   let session,pending,deliver,importer,flight,busy=false,closed=false
   const life=q=>session?session.isDaily(q):!q.material&&!q.previous&&dailyTurn(q.text)
@@ -105,11 +109,11 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
   function history({scope,facet}){
     return store.profile.recall({scope,facet,history:true,limit:8}).items??[]
   }
-  function review(refs){
+  function reviewProfile(refs){
     if(!refs)return store.profile.recall({scope:'近期变化',limit:8}).items??[]
     return refs.flatMap(ref=>history(ref).filter(r=>r.layer===ref.layer&&r.version===ref.version))
   }
-  const idle=idleIndex(store.visual,()=>busy,12000,undefined,demo||transport?undefined:{infer:classifyImage,budget})
+  const idle=review?{touch(){},close:async()=>{}}:idleIndex(store.visual,()=>busy,12000,undefined,demo||transport?undefined:{infer:classifyImage,budget})
   function confirm(message){
     if(closed || pending || !deliver) return false
     return new Promise(resolve=>{
@@ -134,7 +138,7 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
           if(!ref.success)return []
           const r=store.library.forAssistant().read(ref.data)
           return r.quote?[{...ref.data,title:r.title,heading:r.heading,page:r.page}]:[]
-        }),privateMode:result.privateMode,once:result.once}}).catch(()=>({error:demo?'演示环境只开放本地操作。':'对话未完成，请检查订阅连接和当前进度。'}))
+        }),privateMode:result.privateMode,once:result.once}}).catch(()=>({error:demo?'演示环境只开放本地操作。':'对话未完成。教材、历史和日程仍可用。若已确认保存，请先核对进度再重试。'}))
         .then(result=>{busy=false;flight=undefined;if(!closed)idle.touch();deliver?.(result);deliver=undefined})
     })
     if(requestId)flight={requestId,reply,epoch:store.access.epoch()}
@@ -159,10 +163,11 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
       .sort((a,b)=>a.key.localeCompare(b.key))
       .map(({item:t,key,text})=>({uid:t.uid,version:t.version,title:t.title,due:t.due,remindAt:t.remindAt,
         time:key==='25'?'全天':key,description:text.slice(t.title.length+3)}))
-    return {tasks,demo,paused:store.access.paused()}
+    return {tasks,demo,...(review?{review:true}:{}),paused:store.access.paused()}
   }
   async function handle(action,input){
     if(closed || !Object.hasOwn(schema,action)) throw Error('invalid')
+    if(review&&!inspectionReads.has(action))return {status:'readonly',error:'恢复核对仅可查看。'}
     const q=schema[action].parse(input)
     idle.touch()
     if(action==='answer'){
@@ -172,7 +177,7 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
       return reply
     }
     const paused=store.access.paused()
-    if(paused && action!=='ask') return {paused,demo}
+    if(paused && action!=='ask') return {paused,demo,...(review?{review:true}:{})}
     if(action==='reconnect'){
       if(!flight||flight.requestId!==q.requestId||flight.epoch!==store.access.epoch())return {status:'inactive'}
       const current=flight
@@ -181,7 +186,7 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
       if(current===flight&&pending)return {approval:{id:pending.id,message:pending.message}}
       return {status:'inactive'}
     }
-    if(action==='profileReview')return {items:review(q.refs)}
+    if(action==='profileReview')return {items:reviewProfile(q.refs)}
     if(action==='profileHistory')return {items:history(q)}
     if(action==='profileEdit'){
       if(busy)return {status:'busy'}
