@@ -305,6 +305,19 @@ test('public research, graph ordering, cold start and no implicit writes',t=>{
   for(const requires of [['支路'],['缺课']])
     assert.throws(()=>guideInput.parse({topic,draft:{...course,nodes:[{name:'支路',requires}]}}))
 })
+test('temporary fatigue limits practice, current input overrides, and a correction removes the cap',t=>{
+  const {s,api,save}=setup(t)
+  save(0,{course})
+  const user='我今天有点累'
+  s.archive({policy:'record',conversationId:'fixture',sourceId:'energy',user,assistant:'知道了'})
+  const {changes:[ref]}=s.profile.fromTurn('energy',user)
+  const guide=overrides=>api.guide({topic,today:true,...overrides})
+  assert.equal(guide().minutes,8)
+  assert.equal(guide({energy:'normal',minutes:16}).minutes,16)
+  assert.equal(s.profile.revise({...ref,action:'replace',text:'我今天状态不错'}).status,'saved')
+  assert.equal(guide().minutes,25)
+  assert.equal(guide({minutes:4}).minutes,4)
+})
 test('only a daily request uses an active time window and the current statement wins',t=>{
   const {s,api,save}=setup(t)
   save(0,{course})

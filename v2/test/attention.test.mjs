@@ -107,6 +107,28 @@ test('crash recovery, permission check after claim, bounded backoff and forgetti
   assert.equal(q.next(),undefined)
   checkDatabase(file)
 })
+test('no time leaves the offer available, a correction shortens it without rescheduling reminders',t=>{
+  const {q,db,d}=fixture(t)
+  const topic='国家电网二批电工类考试'
+  let clock=Date.now()-4*86400000
+  t.mock.method(Date,'now',()=>clock)
+  db.save({...first,topic,nextExercise:'参考方向'})
+  db.conversation().propose({topic,version:1,expectedRevision:0,route:['参考方向'],intervalDays:1})
+  clock=new Date().setHours(12,0,0,0)
+  const deadline=new Date(clock+60000).toISOString()
+  d.create({...task,due:deadline,remindAt:deadline})
+  const user='我今天没空'
+  db.archive({sourceId:'availability',conversationId:'fixture',policy:'record',user,assistant:'好的'})
+  const {changes:[ref]}=db.profile.fromTurn('availability',user)
+  assert.deepEqual(q.offer(planning),{})
+  assert.equal(db.profile.revise({...ref,action:'replace',text:'我今天有5分钟'}).status,'saved')
+  const {suggestion}=q.offer(planning)
+  assert.equal(suggestion.minutes,5)
+  assert.match(suggestion.reason,/一个关键点/)
+  assert.doesNotMatch(JSON.stringify(suggestion),/我今天|寄资料/)
+  assert.equal(q.next(),Date.parse(deadline))
+  assert.deepEqual(q.offer(planning),{})
+})
 test('silence, focus and night block optional suggestions but not an explicit reminder',t=>{
   const {q,d}=fixture(t)
   d.create({...task,due:'2030-04-04',remindAt:null})

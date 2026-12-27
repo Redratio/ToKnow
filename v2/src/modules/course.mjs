@@ -119,6 +119,19 @@ function judgments(sql,q,nodes,now,history,reuse) {
   if(history.reusable()) summaries.set(sql,{topic:q.topic,generation,writes,at:now,states:structuredClone(states)})
   return states
 }
+// Share only the derived duration with optional review offers. No task names or profile excerpts.
+export function studyWindow(q,services,now){
+  const date=new Date(now-new Date(now).getTimezoneOffset()*60000).toISOString().slice(0,10)
+  const tasks=q.today&&services?services.daily.find({category:'task',day:date,limit:20}).items??[]:[]
+  const hints=q.today&&services?services.profile.forQuestion('安排今天的学习',q.topic)
+    .filter(x=>!x.verify && (x.scope!=='日程'||['可用时间','精力'].includes(x.facet))):[]
+  const time=hints.find(x=>x.facet==='可用时间')?.statement??''
+  const span=/(半|\d{1,3})\s*(小时|分钟)/.exec(time)
+  const available=span?(span[1]==='半'?0.5:Number(span[1]))*(span[2]==='小时'?60:1):25
+  const minutes=q.minutes??(/没空|没时间/.test(time)?0:Math.floor(available))
+  const low=q.energy?q.energy==='low':hints.some(x=>x.facet==='精力' && /很累|有点累|疲惫|没什么精神/.test(x.statement))
+  return {budget:Math.min(minutes,low?8:tasks.length>=3?12:25),dueTasks:tasks.length,hints}
+}
 export function guidance(sql,q,allowed,services,now=Date.now(),history=historyReader(sql,q.topic,now,allowed,q.preview),reuse=false) {
   const current=latestCourse(sql,q.topic)
   if(current && !allowed(current.version)) return {status:'skipped'}
@@ -176,16 +189,7 @@ export function guidance(sql,q,allowed,services,now=Date.now(),history=historyRe
   const requested=q.lesson?.mode==='review'?undefined:q.lesson?.focus?nodes.find(n=>n.name===q.lesson.focus):continuing
   const next=requested ?? choices.find(n=>n.name===queue[0]?.node) ??
     (services?.prepareAhead && Date.parse(due)<=now+day?upcoming:undefined)
-  const dayKey=new Date(now-new Date(now).getTimezoneOffset()*60000).toISOString().slice(0,10)
-  const tasks=q.today && services?services.daily.find({category:'task',day:dayKey,limit:20}).items??[]:[]
-  const hints=q.today && services?services.profile.forQuestion('安排今天的学习',q.topic)
-    .filter(x=>!x.verify && (x.scope!=='日程' || ['可用时间','精力'].includes(x.facet))):[]
-  const time=hints.find(x=>x.facet==='可用时间')?.statement??''
-  const span=/(半|\d{1,3})\s*(小时|分钟)/.exec(time)
-  const available=span?(span[1]==='半'?0.5:Number(span[1]))*(span[2]==='小时'?60:1):25
-  const minutes=q.minutes??(/没空|没时间/.test(time)?0:Math.floor(available))
-  const low=q.energy?q.energy==='low':hints.some(x=>x.facet==='精力' && /很累|有点累|疲惫|没什么精神/.test(x.statement))
-  const budget=Math.min(minutes,low?8:tasks.length>=3?12:25)
+  const {budget,dueTasks,hints}=studyWindow(q,services,now)
   const action=!next?'rest':!budget?'rest':['demonstrated','retained'].includes(next.state)?'recall':
     ({unknown:'diagnose',checkReason:'explain',checkStep:'selfCheck',checkBoundary:'boundary',guided:'fadeHints',rebuild:'workedExample',checkTransfer:'variation'})[next.state]
   const lesson=teaching(action,budget)
@@ -197,6 +201,6 @@ export function guidance(sql,q,allowed,services,now=Date.now(),history=historyRe
     sources:sources.sort((a,b)=>Number(b.usable)-Number(a.usable) ||
       ['primary','reference','lead','recheck'].indexOf(a.tier)-['primary','reference','lead','recheck'].indexOf(b.tier)),
     nodes,action,teaching:lesson,next:next?.name,minutes:action==='rest'?0:budget,nextReview:due,reviewNode:upcoming?.name,
-    ...(q.today && services?{dueTasks:tasks.length,hints}:{}),
+    ...(q.today && services?{dueTasks,hints}:{}),
     route:nodes.map(n=>n.name),intervalDays:upcoming?.review.days??1}
 }

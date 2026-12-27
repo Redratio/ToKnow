@@ -285,7 +285,7 @@ export function profile({sql,transaction,view},catalog,policy,ledger,messages) {
   function forQuestion(text,topic) {
     if(!eligible(text) || /开发|调试|代码审查|改代码|测试|软件架构|数据库|前端|后端/.test(text)) return []
     const scopes=[]
-    if(/规划|安排|有空|日程|今天做什么|空档/.test(text)) scopes.push('日程')
+    if(/规划|安排|有(?:点|一会儿)?空|日程|今天做什么|空档/.test(text)) scopes.push('日程')
     if(/操作系统|电脑|装软件|安装环境/.test(text)) scopes.push('设备')
     if(/学|练习|继续|复习|讲解|教我|讲讲/.test(text)) {
       const named=/^(?:请|帮我)?(?:教我|讲讲|讲解|学习|复习|练习|继续学习|继续学|接着学|继续)\s*([\p{L}\p{N}+#.-]{1,24}?)(?:的|[，,。？?！!\s]|$)/u.exec(text.trim())

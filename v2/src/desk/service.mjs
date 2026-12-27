@@ -121,7 +121,7 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
         if(!result.local||result.privateMode)lastProfile=result.profileRefs??[]
         const changes=result.profile?.status==='saved'?result.profile.changes.map(refOf):undefined
         return {text:result.text,local:result.local,archive:result.archive,uid:result.archivedUid,
-        profileRefs:result.profileRefs,profileChanges:changes,
+        profileRefs:result.profileRefs,profileChanges:changes,offered:result.offered,
         checkpointRevision:result.checkpointRevision,used:result.used,sources:(result.reads??[]).flatMap(value=>{
           const ref=materialRef.safeParse(value)
           if(!ref.success)return []

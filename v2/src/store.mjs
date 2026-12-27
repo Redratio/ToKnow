@@ -63,7 +63,7 @@ export function services(db) {
   return {
     ...progress.public,...messages.public,access:policy.public,
     daily:agenda,localDaily:daily(db,registry,policy,'local'),
-    attention:attention(db,policy,progress),
+    attention:attention(db,policy,progress,{daily:agenda,profile:persona}),
     conversation:conversations,prep,deskState:deskState(db,policy),visual:visualIndex(db,policy),
     objects:registry.public,relations:relations(db,registry,policy),
     resources:resources(db,registry,policy),documents:documents(db,registry),...queries(db),

@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto'
 import {z} from 'zod'
 import {likelySensitive,recordingIntent} from '../core/privacy.mjs'
-import {guidance} from './course.mjs'
+import {guidance,studyWindow} from './course.mjs'
 
 const minute=60000
 const day=1440*minute
@@ -11,7 +11,7 @@ export const opening=z.object({moment:z.enum(['planning','break','focused'])}).s
 export const setting=z.object({minutes:z.number().int().min(0).max(525600)}).strict()
 
 // Explicit reminders and optional suggestions never spend each other's budgets.
-export function attention({sql,transaction,view},policy,progress) {
+export function attention({sql,transaction,view},policy,progress,services) {
   const next=()=>sql('SELECT wake FROM reminders WHERE wake IS NOT NULL ORDER BY wake LIMIT 1').get()?.wake
   const permitted=id=>{
     const item=sql(`SELECT o.origin FROM available o JOIN daily_entries d ON d.object_id=o.id
@@ -90,8 +90,13 @@ export function attention({sql,transaction,view},policy,progress) {
           const plan=guidance(sql,{topic:item.origin},progress.historyAccess(item.origin,'external'),undefined,now)
           if(plan.status==='skipped' || (plan.nodes && !plan.queue[0]?.due)) continue
           const target=plan.queue?.[0]
-          suggestion={kind:'review',topic:item.origin,reason:target?
-            target.node+' · '+target.reason:'到了原定复习时间，可以做一道短练习'}
+          const {budget,hints}=studyWindow({today:true,topic:item.origin},services,now)
+          if(!budget)return {}
+          const reason=target?target.node+' · '+target.reason:'到了原定复习时间'
+          const timed=budget<25||hints.some(x=>x.facet==='可用时间'&&/分钟|小时/.test(x.statement))
+          suggestion=timed?{kind:'review',topic:item.origin,minutes:budget,
+            reason:reason+'。最多 '+budget+' 分钟，'+(budget<=10?'只回忆一个关键点，不加新题。':'先独立回忆，再核对一处易错点。')}:
+            {kind:'review',topic:item.origin,reason:target?reason:reason+'，可以做一道短练习'}
         }
         sql('INSERT OR REPLACE INTO attention VALUES(?,?,?)').run(item.id,item.version,now)
         sql('UPDATE attention_settings SET last_offer=? WHERE id=1').run(now)

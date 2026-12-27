@@ -365,6 +365,20 @@ test('daily questions avoid startup learning injection and edit approvals resolv
   assert.equal(runs[0].injections.length,0)
   assert.match(describeUpdate(seen[1]),/取书.*待办.*已完成/s)
 })
+test('a later planning turn uses new availability without repeating it or reviving an old version',async t=>{
+  const {session,store,runs}=await simulation(t)
+  await session.ask('先聊别的')
+  const user='我每天有20分钟学习时间'
+  store.archive({policy:'record',conversationId:'fixture',sourceId:'hours',user,assistant:'知道了'})
+  const {changes:[ref]}=store.profile.fromTurn('hours',user)
+  await session.ask('我现在有点空可以做点什么？')
+  await session.ask('帮我规划今天')
+  assert.equal(JSON.stringify(runs[0].injections).match(/20分钟/g)?.length,1)
+  store.profile.revise({...ref,action:'replace',text:'我每天有5分钟学习时间'})
+  await session.ask('帮我规划今天')
+  assert.match(JSON.stringify(runs[1].injections),/5分钟/)
+  assert.doesNotMatch(JSON.stringify(runs[1].injections),/20分钟/)
+})
 test('planning receives one contextual suggestion while routine, paused and focused turns stay silent',async t=>{
   const time=new Date(2030,3,4,12).getTime()
   t.mock.method(Date,'now',()=>time)
