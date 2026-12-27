@@ -6,6 +6,7 @@ import {chat} from '../chat.mjs'
 import {materialQuery,materialRef} from '../modules/library.mjs'
 import {recall,preview,wantsFresh,keys} from './recall.mjs'
 import {idleIndex} from './idle.mjs'
+import {classifyImage} from './classify-image.mjs'
 import {inferRecall,resolveRecall} from './semantic-recall.mjs'
 import {semanticBudget} from '../semantic-budget.mjs'
 import {captureImage,imageInput} from '../images.mjs'
@@ -29,6 +30,8 @@ const checkpoint=z.object({
   images:z.array(z.union([z.object({digest}),z.object({url:z.string()})])).max(4).default([])
 })
 const schema={
+  visualMode:z.object({enabled:z.boolean().optional()}),
+  rejectVisual:z.object({digest}),
   similar:z.object({url:z.string(),topic:line.max(120).refine(allowed).optional()}),
   thumbnail:z.union([z.object({uid,digest}),z.object({ref:materialRef})]),
   recallMode:z.object({mode:z.enum(['auto','smart','off','ask']).optional()}),
@@ -63,7 +66,7 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
   const store=openStore(dataDir,workspace)
   const api=store.conversation()
   let session,pending,deliver,busy=false,closed=false
-  const idle=idleIndex(store.visual,()=>busy)
+  const idle=idleIndex(store.visual,()=>busy,12000,undefined,demo||transport?undefined:{infer:classifyImage,budget})
   function confirm(message){
     if(closed || pending || !deliver) return false
     return new Promise(resolve=>{
@@ -119,6 +122,13 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
     }
     const paused=store.access.paused()
     if(paused && action!=='ask') return {paused,demo}
+    if(action==='visualMode'){
+      if(demo||transport)return {enabled:false,offline:true}
+      const result=store.visual.concepts.configure(q.enabled)
+      idle.touch()
+      return result
+    }
+    if(action==='rejectVisual')return store.visual.concepts.reject(q.digest)
     if(action==='recallMode')return q.mode?store.deskState.setMode(q.mode):{mode:store.deskState.mode()}
     if(action==='suggest'){
       if(q.topic&&api.resume({topic:q.topic}).version!==q.version)return {}
@@ -170,13 +180,13 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
       const features=await (await import('./pixels.mjs')).describePixels(bytes).catch(()=>null)
       if(closed||store.access.paused())return {items:[]}
       const items=[]
-      for(const {uid,ref,reason,digest:key} of store.visual.lookup({digest,signature:features?.signature,topic:q.topic})){
+      for(const {uid,ref,reason,digest:key,prediction} of store.visual.lookup({digest,signature:features?.signature,topic:q.topic})){
         if(ref){
           const r=store.library.read(ref)
-          if(r.current)items.push({ref,label:r.title+' · 第 '+r.page+' 页',reason})
+          if(r.current)items.push({ref,label:r.title+' · 第 '+r.page+' 页',reason,prediction})
         }else{
           const r=original(uid)
-          if(r?.images.includes(key))items.push({uid,digest:key,label:r.user.slice(0,75)||'题图',reason,when:r.recordedAt})
+          if(r?.images.includes(key))items.push({uid,digest:key,label:r.user.slice(0,75)||'题图',reason,when:r.recordedAt,prediction})
         }
         if(items.length===6)break
       }

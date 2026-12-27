@@ -6,7 +6,7 @@ import { readDatabase } from './check.mjs'
 const groups={
   registry:['objects','changes','aliases'],
   transcripts:['transcripts','excluded_threads'],
-  images:['images','transcript_images','book_pages','page_images','desk_images','visuals','visual_bands','visual_words'],
+  images:['images','transcript_images','book_pages','page_images','desk_images','visuals','visual_bands','visual_words','visual_tasks','visual_settings','visual_tags'],
   learning:['revisions','learning_receipts','study_refs','citation_reviews','exercise_edits'],
   daily:['daily_entries','reminders','attention','attention_settings'],resources:['resources','books','book_topics','book_sections'],
   evidence:['links','claims','claim_evidence'],

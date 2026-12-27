@@ -1,6 +1,7 @@
 import {terms} from '../core/index.mjs'
 import {containsSecret,likelySensitive,recordingIntent} from '../core/privacy.mjs'
 import {fingerprint} from '../images.mjs'
+import {conceptIndex} from './visual-concepts.mjs'
 
 const safe=s=>!containsSecret(s)&&!likelySensitive(s)&&recordingIntent(s)==='normal'
 const aliases=[['红色',/红/],['蓝色',/蓝/],['绿色',/绿/],['黄色',/黄/],['表格',/表格|网格|表里|那张表|数据表/],
@@ -28,16 +29,19 @@ function distance(a,b){
 
 export function visualIndex({sql,view,transaction},policy){
   const g=policy.guard
-  function sources(digest,topic,first=false){
+  const concepts=conceptIndex({sql,view,transaction},policy,sources)
+  function sources(digest,topic,first=false,external=false){
     const hits=[]
     for(const r of sql("SELECT o.id,o.uid,t.user_text,t.assistant_text FROM transcript_images i CROSS JOIN transcripts t ON t.source_id=i.source_id CROSS JOIN available o ON o.origin=i.source_id AND o.kind='turn' WHERE i.digest=? AND NOT EXISTS(SELECT 1 FROM excluded_threads WHERE id=t.conversation_id) LIMIT 24").all(digest)){
       if((g.level(r.id)??'ordinary')!=='ordinary'||!policy.receiptAllowed(r.uid,'local')||!safe(r.user_text)||!safe(r.assistant_text))continue
+      if(external&&(!policy.receiptAllowed(r.uid,'external')||!sql("SELECT 1 FROM transcripts t JOIN objects o ON o.kind='turn' AND o.origin=t.source_id, json_each(t.messages) m, json_each(m.value,'$.parts') p WHERE o.id=? AND json_extract(m.value,'$.role')='user' AND json_extract(p.value,'$.type')='image' AND json_extract(p.value,'$.digest')=?").get(r.id,digest)))continue
       hits.push({uid:r.uid,digest})
       if(first)return hits
     }
     if(first||topic){
       for(const r of sql("SELECT o.id,o.uid,o.version,p.page FROM book_pages p CROSS JOIN available o ON o.id=p.book AND o.version=p.edition JOIN books b ON b.object_id=p.book AND b.version=p.edition WHERE p.image=? AND b.shared=1 LIMIT 24").all(digest)){
         if(!g.permitted(r.id,undefined,'reference')||!policy.projectBook(r.uid))continue
+        if(external&&(g.level(r.id)??'ordinary')!=='ordinary')continue
         if(first)return [r]
         const part=sql("SELECT ordinal FROM book_sections s JOIN book_topics t USING(object_id,version) WHERE object_id=? AND version=? AND page=? AND topic=? ORDER BY ordinal LIMIT 1").get(r.id,r.version,r.page,topic)
         if(part)hits.push({ref:{uid:r.uid,version:r.version,section:part.ordinal,topic},page:r.page})
@@ -80,13 +84,21 @@ export function visualIndex({sql,view,transaction},policy){
   function lookup({text='',keys=[],topic,digest,signature}){
     return view(()=>{
       if(g.paused()||!safe(text))return []
-      const found=new Map()
-      function add(r,score,reason){
-        if(!found.has(r.id)||found.get(r.id).score<score)found.set(r.id,{...r,score,reason})
+      const found=new Map(),hitsFromTurn=[]
+      function add(r,score,reason,predicted=false){
+        if(!found.has(r.id)||found.get(r.id).score<score)found.set(r.id,{...r,score,reason,predicted})
       }
       if(digest){
         const exact=sql('SELECT * FROM visuals WHERE digest=? AND state>=0').get(digest)
         if(exact)add(exact,100,'相同原图')
+        if(exact){
+          concepts.related(digest,add)
+          for(const row of sources(digest)){
+            for(const r of sql("SELECT v.* FROM objects o JOIN transcript_images i ON o.origin=i.source_id JOIN visuals v ON v.digest=i.digest WHERE o.uid=? AND o.kind='turn' AND i.digest<>? AND v.state=1 LIMIT 8").all(row.uid,digest)){
+              hitsFromTurn.push({uid:row.uid,digest:r.digest,score:95,reason:'同一轮上传'})
+            }
+          }
+        }
         if(signature)for(const bucket of bands(signature)){
           for(const r of sql('SELECT v.* FROM visual_bands b CROSS JOIN visuals v ON v.id=b.feature WHERE b.bucket=? ORDER BY b.feature DESC LIMIT 64').all(bucket)){
             const delta=distance(signature,r.signature)
@@ -95,6 +107,7 @@ export function visualIndex({sql,view,transaction},policy){
         }
       }else{
         const labels=descriptors(text)
+        concepts.match(text,labels,add)
         const shape=labels.map(quote).join(' AND ')
         const tokens=new Set([...(text.match(/[a-z0-9]{3,}/gi)??[]).map(w=>w.toLowerCase()),...keys])
         const probes=[...tokens].filter(k=>k.length>=2&&/^[\p{L}\p{N}]+$/u.test(k)&&!labels.includes(k)).slice(0,6)
@@ -109,9 +122,17 @@ export function visualIndex({sql,view,transaction},policy){
       }
       const hits=[]
       for(const r of [...found.values()].sort((a,b)=>b.score-a.score).slice(0,24)){
-        for(const source of sources(r.digest,topic))hits.push({...source,reason:[r.reason,r.labels].filter(Boolean).join(' · '),score:r.score})
+        for(const source of sources(r.digest,topic,false,r.predicted))hits.push({...source,reason:[r.reason,r.labels].filter(Boolean).join(' · '),score:r.score,...(r.predicted?{prediction:r.digest}:{})})
       }
-      return hits
+      if(!hitsFromTurn.length)return hits
+      const seen=new Set()
+      return [...hits,...hitsFromTurn].sort((a,b)=>b.score-a.score).filter(hit=>{
+        if(!hit.uid)return true
+        const key=hit.uid+hit.digest
+        if(seen.has(key))return false
+        seen.add(key)
+        return true
+      })
     })
   }
   function rebuild(){
@@ -123,5 +144,5 @@ export function visualIndex({sql,view,transaction},policy){
       return true
     })
   }
-  return {pending,prepare,lookup,rebuild}
+  return {pending,prepare,lookup,rebuild,concepts}
 }

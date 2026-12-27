@@ -21,6 +21,13 @@ async function previewImage(target,query){
     target.prepend(img)
   }
 }
+function rejectButton(group,candidate,digest){
+  const undo=button('这张图分类有误，移除它的模型标签',async()=>{
+    const r=await api('rejectVisual',{digest})
+    if(r.removed){candidate.remove();undo.replaceWith(node('small','已移除，保留原图和本机外观检索。'));suggest()}
+  })
+  group.append(undo)
+}
 async function similar(p){
   if(paused||busy||modal.open)return
   const hits=node('div','正在本机比对…','hits')
@@ -45,6 +52,7 @@ async function similar(p){
     b.prepend(node('small',h.reason+(h.when?' · '+new Date(h.when).toLocaleDateString('zh-CN'):'')))
     hits.append(b)
     previewImage(b,h.ref?{ref:h.ref}:{uid:h.uid,digest:h.digest})
+    if(h.prediction)rejectButton(hits,b,h.prediction)
   }
 }
 function showSent(block){

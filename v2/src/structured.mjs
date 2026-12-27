@@ -4,8 +4,8 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {probeEnv} from './rpc.mjs'
 
-// Only the schema touches disk. Never put conversation data on the command line.
-export async function structuredTurn({instruction,packet,schema,model,effort,timeout}) {
+// The optional sanitized thumbnail lives only in this per-call temporary directory.
+export async function structuredTurn({instruction,packet,schema,model,effort,timeout,thumbnail}) {
   const cwd=mkdtempSync(join(tmpdir(),'toknow-structured-'))
   try {
     writeFileSync(join(cwd,'output.json'),JSON.stringify(schema))
@@ -14,6 +14,10 @@ export async function structuredTurn({instruction,packet,schema,model,effort,tim
     for(const option of ['model_reasoning_effort="'+effort+'"','web_search="disabled"','features.shell_tool=false',
       'features.unified_exec=false','features.hooks=false','features.apps=false','project_doc_max_bytes=0'])
       args.push('-c',option)
+    if(thumbnail){
+      writeFileSync(join(cwd,'preview.jpg'),thumbnail,{mode:0o600})
+      args.push('--image=preview.jpg')
+    }
     return await new Promise((resolve,reject)=>{
       const proc=spawn('codex',[...args,'-'],{cwd,windowsHide:true,env:probeEnv(process.env.CODEX_HOME),
         stdio:['pipe','pipe','ignore'],timeout})

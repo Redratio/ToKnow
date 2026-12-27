@@ -195,6 +195,7 @@ function chooseRecall(plan){
       b.prepend(node('small',date+c.reason))
       group.append(b)
       if(c.preview)previewImage(b,c.preview)
+        if(c.prediction)rejectButton(group,b,c.prediction)
     }
     const many=plan.choices.length>1,first=plan.choices[0]
     const children=[node('small','选择后会将相关片段或题图交给当前模型。关闭窗口可返回编辑。'),group]
@@ -222,6 +223,20 @@ function recallSettings(){
       box.append(b)
     }
     box.append(node('small','自动接续会把匹配的普通问答和相关题图交给对话模型。开启语义接续后，若本机拿不准，发送时会额外把问题和最多 8 条候选短摘交给 GPT-6 Luna 筛选，不含图片。'))
+    const control=node('div')
+    box.append(control)
+    function render({enabled,offline}){
+      if(offline)return
+      const toggle=button(enabled?'关闭闲时分类并清除标签':'设置闲时图片分类',()=>{
+        const detail=enabled?'停止后续分类并清除模型标签。已发送的图片无法撤回。':'允许通过 Codex 订阅将普通对话的重要题图和已共享的教材图表缩略图交给 GPT-6 Luna 分类？含历史图片，每 15 分钟最多一次。图片里的文字也可能被看到。不会附加对话原文。此选项独立于上方的对话接续设置。'
+        control.replaceChildren(node('small',detail),button(enabled?'确认关闭':'允许后台看图',async()=>{
+          const r=await api('visualMode',{enabled:!enabled})
+          if(r.enabled!==undefined){render(r);suggest()}
+        }),button('取消',()=>render({enabled})))
+      })
+      control.replaceChildren(toggle)
+    }
+    api('visualMode').then(render)
   }
   api('recallMode').then(r=>{if(r.mode)show(r.mode)})
   return box

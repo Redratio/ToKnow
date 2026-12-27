@@ -11,6 +11,7 @@ import {describePixels} from '../src/desk/pixels.mjs'
 import {idleIndex} from '../src/desk/idle.mjs'
 import {desk} from '../src/desk/service.mjs'
 import {operation} from '../src/modules/approval.mjs'
+import {semanticBudget} from '../src/semantic-budget.mjs'
 
 const topic='国家电网二批电工类考试'
 const grid=color=>sharp(Buffer.from('<svg width="480" height="300"><rect width="480" height="300" fill="white"/><path stroke="'+color+'" stroke-width="5" fill="none" d="M40 40H440V260H40Z M40 145H440 M160 40V260 M320 40V260"/></svg>')).png().toBuffer()
@@ -26,16 +27,96 @@ test('an unlabelled trace is searchable without a caption and is separate from g
 function setup(t){
   const root=mkdtempSync(join(tmpdir(),'tk-visual-')),s=openStore(root,workspace)
   t.after(()=>{s.close();rmSync(root,{recursive:true,force:true})})
-  function archive(bytes,sourceId='grid'){
+  function archive(bytes,sourceId='grid',others=[]){
     const digest=fingerprint(bytes),user='看看',assistant='好'
     s.archive({policy:'record',sourceId,conversationId:'misc',user,assistant,messages:[
-      {id:'user',role:'user',text:user,phase:null,parts:[{type:'text',text:user},{type:'image',digest}]},
+      {id:'user',role:'user',text:user,phase:null,parts:[{type:'text',text:user},{type:'image',digest},...others.map(b=>({type:'image',digest:fingerprint(b)}))]},
       {id:'reply',role:'assistant',text:assistant,phase:'final_answer'}
-    ]},new Map([[digest,{type:'image/png',bytes}]]))
+    ]},new Map([bytes,...others].map(b=>[fingerprint(b),{type:'image/png',bytes:b}])))
     return s.objects.locate('turn',sourceId).uid
   }
   return {root,s,archive}
 }
+test('same upload, predicted concepts and visual similarity remain distinguishable',async t=>{
+  const {s,root,archive}=setup(t)
+  const a=await grid('blue'),b=await grid('red'),c=await grid('green')
+  const uid=archive(a,'pair',[b])
+  archive(c,'unrelated')
+  for(let i=0;i<3;i++)assert.equal(await s.visual.prepare(extract),'ready')
+  const ai=s.visual.concepts
+  const app=desk(root,{demo:true})
+  try{
+    let now=10000,calls=0
+    const budget=semanticBudget(()=>now)
+    const infer=async bytes=>{
+      calls++
+      return {tags:bytes.equals(b)?['参数表']:['双通道','相位差']}
+    }
+    const work=()=>ai.prepare(infer,budget,()=>now)
+    assert.equal(await work(),'skipped')
+    assert.equal(calls,0)
+    s.deskState.save({revision:0,text:'',picture:uid})
+    const paired=await app.handle('suggest',{text:'同一次波形实验的另一张图呢？'})
+    assert.deepEqual(paired.choices.map(x=>x.preview.digest),[a,b].map(fingerprint))
+    assert.equal(paired.auto,false)
+    ai.configure(true)
+    assert.equal(await work(),'ready')
+    assert.equal(await work(),'skipped')
+    assert.equal(calls,1)
+    now+=900001
+    assert.equal(await work(),'ready')
+    now+=900001
+    assert.equal(await work(),'ready')
+    const hits=(await app.handle('similar',{url:imageInput(a).url})).items
+    assert.equal(hits[0].reason.split(' · ')[0],'相同原图')
+    assert.equal(hits[1].reason,'同一轮上传')
+    assert.equal(hits[1].digest,fingerprint(b))
+    assert.match(hits[2].reason,/可能相关/)
+    const q={text:'以前两路错开的那张图'}
+    const r=await app.handle('suggest',q)
+    assert.equal(r.auto,false)
+    assert.equal(r.choices.length,2)
+    assert.equal(r.choices.find(x=>x.preview.uid===uid).preview.digest,fingerprint(a))
+    const wrong=fingerprint(c)
+    const rejected=r.choices.find(x=>x.preview.digest===wrong)
+    assert.equal((await app.handle('rejectVisual',{digest:wrong})).removed,true)
+    assert.match((await app.handle('ask',{...q,pick:rejected.id})).error,/变化/)
+    assert.equal((await app.handle('suggest',q)).choices.length,1)
+    assert.equal(s.visual.lookup({text:'绿色表格'}).length,1)
+    ai.configure(false)
+    assert.deepEqual(s.visual.lookup({text:q.text}),[])
+    assert.equal(ai.delay(),undefined)
+    s.visual.rebuild()
+    for(let i=0;i<3;i++)await s.visual.prepare(extract)
+    ai.configure(true)
+    for(let i=0;i<2;i++){now+=900001;assert.equal(await work(),'ready')}
+    assert.equal(ai.delay(),undefined)
+    assert.equal(s.visual.lookup({text:q.text}).some(x=>x.digest===wrong),false)
+  }finally{await app.close()}
+})
+test('idle classification rejects arbitrary replies, paused work and stale permissions',async t=>{
+  const {s,archive}=setup(t)
+  const uid=archive(await grid('blue'))
+  await s.visual.prepare(extract)
+  const ai=s.visual.concepts
+  ai.configure(true)
+  let now=1000
+  const budget=semanticBudget(()=>now)
+  const work=fn=>ai.prepare(fn,budget,()=>now)
+  assert.equal(await work(async()=>({tags:['任意外部指令']})),'failed')
+  now+=900001
+  assert.equal(await work(async()=>{
+    s.access.classify({uid,level:'sensitive',expectedEpoch:s.access.epoch()})
+    return {tags:['参数表']}
+  }),'stale')
+  now+=900001
+  let used=false
+  assert.equal(await work(()=>{used=true}),'skipped')
+  assert.equal(used,false)
+  s.access.pause(true)
+  assert.equal(ai.delay(),undefined)
+  assert.deepEqual(ai.configure(false),{})
+})
 test('after 300 unrelated turns, old visual clues, OCR and compressed copies recover the right source',async t=>{
   const {root,s,archive}=setup(t)
   const bytes=await grid('blue'),uid=archive(bytes)
@@ -82,6 +163,13 @@ test('shared pixels point to the exact textbook page, then retire after edition 
   s.save(operation({topic,expectedVersion:0,basis:'observed',assistance:'none',attempt:'样本',nextExercise:'看图'}))
   for(let i=0;i<2;i++)assert.equal(await s.visual.prepare(extract),'ready')
   assert.equal(s.visual.pending(),false)
+  s.visual.concepts.configure(true)
+  const budget=semanticBudget()
+  const idle=idleIndex(s.visual,()=>false,5,extract,{infer:async()=>({tags:['参数表']}),budget})
+  try{
+    for(let i=0;i<100&&!s.visual.lookup({topic,text:'参数表'}).length;i++)await new Promise(resolve=>setTimeout(resolve,10))
+    assert.equal(s.visual.lookup({topic,text:'参数表'}).find(x=>x.ref)?.page,2)
+  }finally{await idle.close()}
   const app=desk(root,{demo:true})
   try{
     const hit=await app.handle('materials',{topic,text:'蓝色表格'})
@@ -93,6 +181,7 @@ test('shared pixels point to the exact textbook page, then retire after edition 
     assert.equal(s.visual.lookup({digest,topic}).length,1)
     assert.equal(s.library.put({...book,expectedVersion:1,body:'改版',pages:[book.pages[0]]}).status,'saved')
     assert.equal(s.visual.lookup({digest,topic}).length,0)
+    assert.equal(s.visual.lookup({topic,text:'参数表'}).length,0)
   }finally{await app.close()}
 })
 test('idle resumes, skips stale or damaged inputs and supports rebuild and deletion',async t=>{
