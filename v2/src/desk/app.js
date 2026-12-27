@@ -107,7 +107,7 @@ function drawAgenda(r){
     const done=button('',()=>complete(t))
     done.setAttribute('aria-label','完成 '+t.title);done.append(icon('circle'))
     const label=button(t.title,()=>taskDialog(t),'itemText')
-    label.append(node('small',t.description));label.title='调整日期'
+    label.append(node('small',t.description));label.title='调整截止时间和提醒'
     row.append(done,label);$('items').append(row)
   }
   paint()
@@ -133,20 +133,71 @@ async function complete(t){
 }
 function taskDialog(item){
   const [name,title]=field('待办','text','')
-  const [date,input]=field('截止日期','date',item?.due?.slice(0,10)??day)
-  const [clock,time]=field('截止时间（可选，不发送提醒）','time','')
+  title.maxLength=180
+  const [date,input]=field('截止日期','date',item?item.due?.slice(0,10)??'':day)
+  const [clock,time]=field('截止时间（可选）','time',item?.due?.slice(11,16)??'')
+  const deadline=node('div',null,'scheduleFields')
+  deadline.append(date,clock)
+  const label=node('label','提醒'),mode=node('select')
+  mode.setAttribute('aria-label','提醒')
+  for(const [key,text] of [['none',item?.remindAt?'取消提醒':'不提醒'],['due','截止时提醒'],['custom','另外选时间']]){
+    const option=node('option',text)
+    option.value=key;mode.append(option)
+  }
+  mode.value=!item?.remindAt?'none':item.due===item.remindAt?'due':'custom'
+  label.append(mode)
+  const [on,when]=field('提醒日期','date',item?.remindAt?.slice(0,10)??day)
+  const [at,hour]=field('提醒时间','time',item?.remindAt?.slice(11,16)??'')
+  const separate=node('div',null,'scheduleFields')
+  separate.append(on,at)
+  const hint=node('small')
   const error=node('span','','warn')
-  const submit=button(item?'确认改期':'添加',async()=>{
-    if(!input.value||!item&&!title.value.trim()){error.textContent='请填写待办和日期。';return}
-    const r=item?await api('edit',{uid:item.uid,version:item.version,day:input.value}):
-      await api('add',{title:title.value,day:input.value,time:time.value||undefined})
+  error.setAttribute('role','alert')
+  function describe(){
+    separate.hidden=mode.value!=='custom'
+    error.textContent=''
+    hint.textContent=mode.value==='custom'?'调整截止时间时，提醒时间保持不变。':mode.value==='due'?'改期时，提醒跟着截止时间移动。':item?.remindAt?'保存后将取消原提醒。':''
+    if(mode.value==='custom'&&input.value&&when.value&&hour.value){
+      const sameDay=when.value===input.value
+      if(sameDay&&hour.value===time.value)hint.textContent='两个时间相同，保存后将按截止时提醒。'
+      else if(when.value>input.value||sameDay&&time.value&&hour.value>time.value)hint.textContent='提醒晚于截止时间，请核对。'
+    }
+    if(mode.value==='none'&&item?.remindAt&&!input.value)hint.textContent='取消提醒后，请给待办选一个截止日期，方便在日程中找到它。'
+    if(demo&&mode.value!=='none')hint.textContent+=' 演示仅保存，不会通知。'
+    hint.hidden=!hint.textContent
+  }
+  mode.onchange=()=>{
+    if(mode.value==='custom'&&!item?.remindAt&&!hour.value)when.value=input.value||day
+    describe()
+  }
+  for(const control of [input,time,when,hour])control.oninput=describe
+  describe()
+  const submit=button(item?'保存修改':'添加',async()=>{
+    if(!item&&(!input.value||!title.value.trim())){error.textContent='请填写待办和日期。';return}
+    if(mode.value==='custom'&&(!when.value||!hour.value)){error.textContent='请填完整提醒日期和时间。';return}
+    if(mode.value==='due'&&(!input.value||!time.value)){error.textContent='请先设置截止日期和时刻。';return}
+    const reminder=mode.value==='custom'?{day:when.value,time:hour.value}:mode.value==='due'?'due':null
+    const data={day:input.value||null,time:time.value||undefined,reminder}
+    submit.disabled=true
+    let r
+    try{
+      r=item?await api('reschedule',{uid:item.uid,version:item.version,...data}):await api('add',{title:title.value,...data})
+    }catch{error.textContent='未能确认保存结果，请刷新日程核对。';return}
+    finally{submit.disabled=false}
+    if(!submit.isConnected){await refresh(true);return}
+    if(r.status==='conflict')await refresh(true)
+    const problem={past_reminder:'提醒时间已过，请选择未来的时间。',invalid_time:'该本地时刻不存在，请换个时间。',missing_deadline:'请填写截止日期或保留单独的提醒。'}
+    if(problem[r.status]){error.textContent=problem[r.status];return}
     if(r.status!=='saved'){error.textContent=status(r);return}
-    modal.close();day=input.value
-    $('receipt').textContent=r.background==='unavailable'?'已保存，提醒后台未启动。':item?'已改期':'已添加'
+    modal.close()
+    const remindDay=reminder==='due'?data.day:reminder?.day
+    day=day===remindDay?day:data.day??remindDay
+    $('receipt').textContent=r.background==='unavailable'?'已保存，提醒后台未启动。':
+      r.remindAt&&demo?'演示已保存，不会通知。':r.remindAt&&r.background==='running'?'已保存，提醒服务运行中。':
+      item?.remindAt&&!r.remindAt?'已取消提醒，保留待办。':item?'已修改':'已添加'
     await refresh(true)
   },'primary')
-  open(item?'调整日期':'添加待办',item?node('strong',item.title):name,date,
-    item?node('small',item.remindAt?'同步改动同一时刻的提醒。分开设置的提醒请在对话里调整。':'保留原来的截止时刻。'):clock,error,submit)
+  open(item?'调整待办':'添加待办',item?node('strong',item.title):name,deadline,label,separate,hint,error,submit)
   ;(item?input:title).focus()
   title.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)submit.click()}
 }

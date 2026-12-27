@@ -23,6 +23,9 @@ const version=z.number().int().positive()
 const line=z.string().trim().min(1)
 const allowed=text=>recordingIntent(text)==='normal'&&!likelySensitive(text)
 const digest=z.string().regex(/^[a-f0-9]{64}$/)
+const clock=z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+const reminder=z.union([z.literal('due'),z.object({day,time:clock}).strict(),z.null()])
+const schedule=z.object({day:day.nullable(),time:clock.optional(),reminder}).strict()
 const checkpoint=z.object({
   revision:z.number().int().nonnegative().safe(),text:z.string().max(16000),omitRecall:z.boolean().optional(),
   topic:line.max(120).refine(allowed).optional(),version:version.optional(),
@@ -40,7 +43,8 @@ const schema={
   restore:z.object({}),checkpoint,recent:z.object({before:version.optional()}),
   home:z.object({day}),
   agenda:z.object({day}),
-  add:z.object({day,title:line.max(180),time:z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional()}),
+  add:z.object({day,title:line.max(180),time:clock.optional(),reminder:reminder.optional()}),
+  reschedule:schedule.extend({uid,version}),
   edit:z.object({uid,version,done:z.boolean().optional(),day:day.optional()}).refine(x=>('done' in x)!==('day' in x)),
   search:z.object({text:line.max(256).refine(allowed),before:version.optional()}),
   read:z.object({uid}),
@@ -57,8 +61,24 @@ const schema={
 function dated(day,time){
   if(!time) return day
   const stamp=day+'T'+time+':00',d=new Date(stamp),offset=-d.getTimezoneOffset()
-  if(d.getHours()!==Number(time.slice(0,2))) throw Error('Invalid clock time')
+  if(!Number.isFinite(offset)||d.getHours()!==Number(time.slice(0,2))||d.getDate()!==Number(day.slice(-2))) throw Error('Invalid clock time')
   return stamp+(offset>=0?'+':'-')+[Math.floor(Math.abs(offset)/60),Math.abs(offset)%60].map(x=>String(x).padStart(2,'0')).join(':')
+}
+
+// Round-tripping a calendar entry must not change a saved offset, seconds or delivery receipt.
+function scheduleFor(q,old){
+  function stamp(date,time,previous){
+    if(!date)return null
+    if(previous?.slice(0,10)===date&&(previous.slice(11,16)||undefined)===time)return previous
+    return dated(date,time)
+  }
+  if(!q.day&&(q.time||q.reminder==='due'))return {status:'missing_deadline'}
+  const due=stamp(q.day,q.time,old?.due)
+  if(q.reminder==='due'&&!q.time)return {status:'missing_time'}
+  const remindAt=q.reminder==='due'?due:q.reminder?stamp(q.reminder.day,q.reminder.time,old?.remindAt):null
+  if(!due&&!remindAt)return {status:'missing_deadline'}
+  if(remindAt&&remindAt!==old?.remindAt&&Date.parse(remindAt)<=Date.now())return {status:'past_reminder'}
+  return {due,remindAt}
 }
 
 // One browser conversation. Resolve approvals in the same turn, never by repeating a write.
@@ -248,7 +268,18 @@ export function desk(dataDir,{demo=false,transport,classifier=demo||transport?nu
     }
     if(action==='read') return original(q.uid)??{error:'原文当前不可用。'}
     if(action==='ask' && q.text==='/pause' && !busy && paused) return {local:true,privateMode:true}
-    if(action==='add') return store.localDaily.create({category:'task',title:q.title,due:dated(q.day,q.time)})
+    if(action==='add'||action==='reschedule'){
+      const old=action==='reschedule'?store.localDaily.lookup(q.uid):undefined
+      if(action==='reschedule'&&(old?.version!==q.version||old.category!=='task'||old.done))return {status:'conflict'}
+      let times
+      try{times=scheduleFor(q,old)}catch{return {status:'invalid_time'}}
+      if(times.status)return times
+      const result=old?store.localDaily.edit({uid:q.uid,expectedVersion:q.version,...times})
+        :store.localDaily.create({category:'task',title:q.title,...times})
+      if(!old?.remindAt&&!times.remindAt)return result
+      if(demo)return {...result,background:'demo'}
+      return withWorker(store,result,dataDir,workspace)
+    }
     if(action==='edit'){
       const item=store.localDaily.lookup(q.uid)
       if(item?.version!==q.version || item.category!=='task') return {status:'conflict'}

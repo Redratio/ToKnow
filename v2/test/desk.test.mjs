@@ -45,6 +45,54 @@ test('browser entry limits access to known assets and same-origin requests with 
     assert.deepEqual((await (await post(headers)).json()).tasks,[])
   }finally{await http.close()}
 })
+test('a separate reminder stays on its own day through edits and cancellation preserves the task',async t=>{
+  const {db,call}=fixture(t)
+  const later='2030-01-03',reminder={day,time:'20:00'}
+  const r=await call('add',{day:later,time:'15:00',title:'打印报名回执',reminder})
+  assert.equal(r.background,'demo')
+  assert.equal(db.attention.next(),Date.parse(r.remindAt))
+  const list=async day=>(await call('agenda',{day})).tasks
+  assert.match((await list(day))[0].description,/20:00 提醒，2030-01-03 15:00 截止/)
+  assert.match((await list(later))[0].description,/15:00 截止，2030-01-02 20:00 提醒/)
+  const change={uid:r.uid,version:1,day:'2030-01-04',time:'08:30',reminder}
+  const moved=await call('reschedule',change)
+  assert.equal(moved.remindAt,r.remindAt)
+  assert.equal((await list(later)).length,0)
+  assert.equal((await call('reschedule',{...change,reminder:null})).status,'conflict')
+  assert.equal(db.attention.next(),Date.parse(r.remindAt))
+  const cancel=await call('reschedule',{...change,version:moved.version,reminder:null})
+  assert.equal(cancel.status,'saved')
+  assert.equal(db.attention.next(),undefined)
+  assert.equal((await list(day)).length,0)
+  assert.equal((await list(change.day))[0].remindAt,null)
+})
+test('a deadline alone is silent, linked alarms move once, and invalid times never change the queue',async t=>{
+  const {call,db}=fixture(t)
+  const r=await call('add',{day,time:'12:00',title:'模拟练习'})
+  assert.equal(db.attention.next(),undefined)
+  const edit={uid:r.uid,version:1,day,reminder:'due'}
+  assert.equal((await call('reschedule',edit)).status,'missing_time')
+  const past={day:'2000-01-01',time:'08:00'}
+  assert.equal((await call('reschedule',{...edit,reminder:past})).status,'past_reminder')
+  const linked=await call('reschedule',{...edit,time:'12:00'})
+  assert.equal(linked.remindAt,db.daily.lookup(r.uid).due)
+  const moved=await call('reschedule',{...edit,time:'14:00',version:2})
+  assert.equal(db.attention.next(),Date.parse(moved.remindAt))
+  assert.notEqual(linked.remindAt,moved.remindAt)
+  assert.equal((await call('agenda',{day})).tasks.length,1)
+  db.access.pause(true)
+  assert.equal((await call('reschedule',{...edit,version:3,reminder:null})).paused,true)
+  db.access.pause(false)
+  assert.equal(db.attention.next(),Date.parse(moved.remindAt))
+})
+test('editing the due date keeps a preexisting reminder offset and seconds intact',async t=>{
+  const {db,call}=fixture(t)
+  const remindAt=day+'T09:30:37-04:00'
+  const {uid}=db.daily.create({category:'task',title:'模拟记录',remindAt})
+  const result=await call('reschedule',{uid,version:1,day:'2030-01-03',reminder:{day,time:'09:30'}})
+  assert.equal(result.remindAt,remindAt)
+  assert.equal(db.attention.next(),Date.parse(remindAt))
+})
 test('one workspace keeps a draft through rescheduling, undo and a stale second editor',async t=>{
   const {db,call,home}=fixture(t)
   seed(db)
