@@ -13,7 +13,7 @@ const groups={
   topics:['topic_entries','chronology','event_times'],
   plans:['study_plans','plan_history','lesson_jobs','lesson_help','lesson_spend'],
   privacy:['policy_clock','recording_pause','privacy_labels','consents','withdrawals','hidden'],
-  operations:['checkpoints','delivery_leases','delivery_issues','access_rules','desk_state']
+  operations:['checkpoints','delivery_leases','delivery_issues','access_rules','desk_state','desk_context','desk_recall']
 }
 const category=new Map(Object.entries(groups).flatMap(([key,names])=>names.map(name=>[name,key])))
 function size(path) {

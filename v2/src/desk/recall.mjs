@@ -1,0 +1,153 @@
+import {createHash} from 'node:crypto'
+import {nameKey} from '../core/index.mjs'
+import {likelySensitive,recordingIntent} from '../core/privacy.mjs'
+import {materialRef} from '../modules/library.mjs'
+
+const past=/上次|上回|之前|刚才|昨天|前天|前面|先前|当时|那道|那张|那个|那本|那段|那页|说过|提过|聊过|讲过|还记得|接着|继续|再看|再讲|再解释|上一轮|上轮|last time|earlier|previous|continue/i
+const picture=/截图|题图|张图|图里|图上|图中|图片|照片|电路图|原图|图形|image|screenshot/i
+const visualPointer=/那张图|这张图|上次的图|原图|图中|图里|图上/
+const book=/教材|课本|书里|原文|那页|这页|这段|那段|这一节|章节|第\s*\d+\s*页|右侧|textbook/i
+const fresh=/(别|不|无需|不要|不用|忽略|跳过|忘掉).{0,8}(上次|之前|原话|历史|接续|旧|参考|引用|关联|回顾|带上|沿用|再用|那张图|那道题|教材)|换(一?个)?(话题|主题|问题)|从头来|重新开始|新话题|单独分析|start over/i
+const commands=/^(?:\/|保存草稿|存草稿|做备好的题|继续学习[。！!？?]?$|上次怎么判的|给点提示|查原话)|提醒我|添加待办|帮我记下|改期|创建日程/
+export const wantsFresh=text=>fresh.test(text)
+const stop=/上次|上回|之前|昨天|前天|接着|继续|想问|我想|我们|帮我|请你|那个|这道|那道|那张|这张|那本|那段|这段|这页|那页|当时|问题|为什么|怎么|可以|一下|说过|讲过|再讲|再看|解释|刚才|前面|里面|截图|图片|题图|教材|课本|原文|图里|图上|图中|记得|能否|还是|上一轮|的|在|和|吗|了|[，。？、：！\s]/gu
+const segmenter=new Intl.Segmenter('zh',{granularity:'word'})
+const generic=new Set('the last time previous continue image screenshot earlier 原来 上面 这个 什么 哪个 不是 再次 一个 还有 那个 现在 方块 根据 里面 需要 觉得 确认 讨论 这个 解释 对照 相关'.split(' '))
+function keys(text){
+  const words=nameKey(text).replace(stop,' ').match(/[\p{Script=Han}]{2,}|[a-z][a-z0-9_+#-]{2,}/gu)??[]
+  const terms=new Set()
+  for(const w of words.slice(0,6)){
+    if(w.length<=14)terms.add(w)
+  }
+  for(const w of words.slice(0,6)){
+    if(w.length>=4)for(const {segment} of segmenter.segment(w)){
+      if(segment.length>=2&&segment.length<=14)terms.add(segment)
+    }
+  }
+  for(const w of words.slice(0,6)){
+    if(w.length>=4&&/^\p{Script=Han}/u.test(w)){
+      for(let i=0;i<Math.min(w.length-2,5);i++)terms.add(w.slice(i,i+3))
+    }
+  }
+  return [...terms].filter(w=>!generic.has(w)).slice(0,8)
+}
+const keyFor=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex').slice(0,20)
+const locate=({topic,uid,version,section,offset})=>({topic,uid,version,section,offset})
+const plain=s=>s.split('\n请用 read_material 核对所选段落')[0]
+function match(terms,user,reply=''){
+  const a=nameKey(user),b=nameKey(reply)
+  let score=0,word=''
+  for(const w of terms){
+    const n=a.includes(w)?w.length*3:b.includes(w)?w.length*2:0
+    if(n>score){score=n;word=w}
+  }
+  const extra=word&&terms.some(w=>!word.includes(w)&&!w.includes(word)&&a.includes(w))
+  return {score:Math.min(score+(extra?3:0),21),word}
+}
+
+// Bounded FTS lookups, never a scan of every transcript or image. A cursor is a hint, not permission.
+export function recall(store,original,q){
+  const {text,topic}=q
+  const mode=store.deskState.mode()
+  if(!text||text.length>600||store.access.paused()||recordingIntent(text)!=='normal'||likelySensitive(text)||
+    fresh.test(text)||commands.test(text)||q.previous||q.material||q.images?.length)return
+  const reading=book.test(text),history=past.test(text)
+  const image=picture.test(text)&&(history||visualPointer.test(text))
+  if(!history&&!reading&&!image)return
+  const pos=store.deskState.position()
+  const same=topic===pos.topic && (!topic||pos.version===q.version)
+  const terms=keys(text)
+  const date=/昨天|前天/.test(text)?new Date():null
+  if(date)date.setDate(date.getDate()-(text.includes('前天')?2:1))
+  const shelf=store.library.forAssistant()
+  const choices=[]
+  function material(ref){
+    const input=materialRef.safeParse(ref)
+    if(!input.success||!topic||input.data.topic!==topic)return
+    const r=shelf.read(input.data)
+    if(!r.quote || !r.current)return
+    return {ref:input.data,title:r.title+(r.page?' · 第 '+r.page+' 页':' · '+(r.heading||'第 '+r.section+' 节'))}
+  }
+  const reader=q.submitted?.reader??(same?pos.reader:undefined)
+  let current=reading&&material(reader)
+  const direct=/这页|这段|这一节|右侧|当前页|刚才那页/.test(text)
+  const page=Number(/第\s*(\d+)\s*页/.exec(text)?.[1])
+  if(page && (!Number.isSafeInteger(page)||!current))return
+  if(page){
+    const [found]=shelf.find({topic,uid:reader.uid,page,limit:1}).items??[]
+    if(!found)return
+    current=material(locate({...found,topic}))
+  }
+  const needTurn=mode!=='off' && (history||image) && (!reading||image||/回答|原话|聊过|说过|讲过|讨论/.test(text))
+  if(needTurn){
+    const ids=new Set()
+    if(same){
+      if(image&&pos.picture)ids.add(pos.picture)
+      if(pos.anchor)ids.add(pos.anchor)
+    }
+    for(const term of terms){
+      for(const r of store.search({kind:'turn',text:term,limit:6}).items){
+        if(ids.size<26)ids.add(r.uid)
+      }
+    }
+    const ranked=[]
+    for(const uid of ids){
+      const linked=store.deskState.linked(uid,topic)
+      if(linked.other)continue
+      const r=original(uid)
+      if(!r?.reusable||image&&!r.images.length)continue
+      if(date&&new Date(r.recordedAt).toDateString()!==date.toDateString())continue
+      const user=plain(r.user)
+      const hit=match(terms,user,r.assistant)
+      const pinned=same&&uid===(image?pos.picture:pos.anchor)
+      const hint=pinned&&(/上次|上回|刚才|上一轮|接着|继续|那张|那道|那段|再看|再讲|last time|continue/i.test(text)||image&&visualPointer.test(text))
+      if(!hit.score&&!hint)continue
+      const score=hit.score+(hint?2:0)
+      const source=reading?(direct||page?current:linked.material?material(linked.material):current):undefined
+      const label=(image?'题图 · ':'')+(user||'图片').slice(0,75)
+      ranked.push({score,word:hit.word,previous:uid,image,material:source?.ref,label,
+        when:r.recordedAt,book:source?.title,reason:hit.word?'匹配「'+hit.word+'」':image?'上次的题图':'上次的问答',
+        strong:!!(hit.score>=9 || hint && (!terms.length||image&&visualPointer.test(text)||hit.score))})
+    }
+    ranked.sort((a,b)=>b.score-a.score)
+    const top=ranked[0]
+    if(top)choices.push(...ranked.filter(r=>r.score>=top.score-2).slice(0,3))
+  }
+  if(!choices.length&&reading&&topic&&!image){
+    const picks=new Map()
+    function add(ref,reason,score){
+      const found=material(ref)
+      if(!found)return
+      const id=ref.uid+'/'+ref.section
+      if(!picks.has(id)||score>picks.get(id).score)picks.set(id,{label:found.title,material:found.ref,reason,score,strong:score>=9})
+    }
+    if(current && !page && (direct||!terms.length||/上次|那页|那段/.test(text)))add(current.ref,'上次阅读的位置',direct?40:9)
+    if(current && page)add(current.ref,'当前教材指定页',30)
+    const exercise=/这道题|这题|本题|当前题/.test(text)
+    if(exercise&&!direct&&!page){
+      const s=store.conversation().resume({topic})
+      if(!s.needsCheck)for(const item of s.sources??[]){
+        if(item.role==='nextExercise')add(locate({...item.original,topic}),'本题已核实的依据',32)
+      }
+    }
+    if(!page&&!direct&&!exercise)for(const term of terms.slice(0,5)){
+      for(const r of shelf.find({topic,text:term,limit:3}).items??[]){
+        const hit=match(terms,r.heading+' '+r.quote)
+        if(hit.score)add(locate({...r,topic}),'教材匹配「'+hit.word+'」',hit.score)
+      }
+    }
+    const ranked=[...picks.values()].sort((a,b)=>b.score-a.score)
+    choices.push(...ranked.filter(r=>r.score>=ranked[0].score-2).slice(0,3))
+  }
+  if(!choices.length)return
+  for(const c of choices)c.id=keyFor([c.previous,c.material,c.image])
+  const pick=choices[0]
+  const auto=choices.length===1&&pick.strong&&(!pick.previous||mode==='auto')
+  return {auto,mode,choices}
+}
+
+export function preview(plan){
+  if(!plan)return {}
+  return {auto:plan.auto,mode:plan.mode,choices:plan.choices.map(({id,label,reason,when,book,previous})=>
+    ({id,label,reason,when,book,history:!!previous}))}
+}

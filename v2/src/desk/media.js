@@ -33,6 +33,7 @@ function drawTray(){
   if(citation)tray.append(button('引用 · '+labelOf(citation)+' ×',()=>{if(!busy){citation=null;drawTray();changed()}}))
   if(previousTurn)tray.append(button('附上这轮原话'+(previousTurn.images.length?'和图片':'')+' ×',()=>{if(!busy){previousTurn=null;drawTray()}}))
   if(hasAttachments())tray.append(node('small',loadingImages?'读取中…':demo?'仅本机预览':paused?'发送给模型 · 停记中':'发送给模型并记录 · 请先遮挡隐私'))
+  suggest()
   updateButtons()
 }
 function clearAttachments(){pictures=[];citation=null;previousTurn=null;drawTray()}
@@ -146,7 +147,7 @@ async function readSection(target){
   if(id!==generation)return
   if(!r?.quote){pages.textContent='原文当前不可用，请从目录重新选择。';return}
   const item={...r,topic:ref.topic}
-  readingRef=locator(item);changed()
+  readingRef=locator(item);changed();suggest()
   const body=node('pre'),controls=node('div',null,'controls'),surface=node('div')
   if(target.length){
     const mark=node('mark',r.quote.slice(0,target.length))

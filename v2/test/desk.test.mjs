@@ -104,8 +104,9 @@ test('restart restores unsent bytes, an independent book position and a citation
     assert.deepEqual(restored.draft.reader,reader)
     assert.equal(restored.draft.citation.section,1)
     assert.equal((await again.handle('checkpoint',draft)).status,'conflict')
-    const edit={...draft,revision:saved.revision,text:'接着写',images:[{digest:saved.images[0]}]}
+    const edit={...draft,revision:saved.revision,text:'接着写',omitRecall:true,images:[{digest:saved.images[0]}]}
     assert.equal((await again.handle('checkpoint',edit)).status,'saved')
+    assert.equal((await again.handle('restore',{})).draft.omitRecall,true)
     assert.equal((await again.handle('restore',{})).draft.images[0].url,url)
     db.library.put({...book,expectedVersion:1,share:false})
     const current=await again.handle('restore',{})
@@ -151,6 +152,64 @@ test('recent history paginates by stable position despite new turns',async t=>{
   const b=await call('recent',{before:a.before})
   assert.deepEqual(b.items.map(x=>x.snippet),['样例3','样例2','样例1'])
   assert.equal(b.before,undefined)
+})
+test('recall finds older evidence via FTS, asks on ties and never uses blocked or unrelated turns',async t=>{
+  const {db,call,root}=fixture(t)
+  seed(db)
+  const add=(sourceId,user)=>{
+    db.archive({sourceId,user,conversationId:'sample',policy:'record',assistant:'旧回答'})
+    return db.objects.locate('turn',sourceId).uid
+  }
+  const uid=add('one','电流方向是怎么规定的')
+  for(let i=0;i<50;i++)add('day'+i,'打印回执'+i)
+  const q={topic,version:1,text:'接着上次的电流方向'}
+  const initial=await call('ask',q)
+  assert.equal(initial.recall.auto,false)
+  assert.match(initial.recall.choices[0].label,/电流方向/)
+  assert.equal(JSON.stringify(initial).includes('旧回答'),false)
+  await call('recallMode',{mode:'auto'})
+  assert.equal((await call('suggest',{...q,text:'上次的电流，方向怎么判断'})).auto,true)
+  assert.deepEqual(await call('suggest',{...q,text:'昨天聊过的电流方向'}),{})
+  const again=desk(root,{demo:true})
+  try{assert.equal((await again.handle('suggest',q)).auto,true)}finally{await again.close()}
+  const other=add('two','电流方向还有第二种画法')
+  const ambiguous=await call('ask',q)
+  assert.equal(ambiguous.recall.choices.length,2)
+  const pick=ambiguous.recall.choices.find(c=>c.label.includes('第二种')).id
+  db.access.classify({uid:other,level:'sensitive',expectedEpoch:db.access.epoch()})
+  assert.match((await call('ask',{...q,pick})).error,/变化/)
+  assert.equal((await call('ask',{...q,previewed:pick})).recall.auto,false)
+  assert.equal((await call('suggest',q)).choices.length,1)
+  for(const text of ['这次不看上次的电流方向','帮我记下上次的电流方向','/once 上次的电流方向','上次的电流方向，我的病历','换个话题，电流方向','我想学习电路图','今天有空吗']){
+    assert.deepEqual(await call('suggest',{...q,text}),{},text)
+  }
+  await call('recallMode',{mode:'off'})
+  assert.deepEqual(await call('suggest',q),{})
+  await call('recallMode',{mode:'auto'})
+  db.access.configure({target:{uid},expectedVersion:0,allow:{store:true,assist:true,send:false}})
+  assert.deepEqual(await call('suggest',q),{})
+  await call('ask',{text:'/pause'})
+  assert.ok((await call('suggest',q)).paused)
+  assert.ok((await call('recallMode',{mode:'off'})).paused)
+})
+test('recall prefers the specified page, filters unshared books and never substitutes a new edition',async t=>{
+  const {db,call}=fixture(t)
+  seed(db)
+  const book={key:'main',title:'电路教材',format:'pdf',source:'模拟',topics:[topic],share:true,body:'参考方向\f电流方向判定'}
+  const {uid}=db.library.put(book)
+  db.library.put({...book,key:'private',title:'本机专用',share:false})
+  const reader={topic,uid,version:1,section:1}
+  await call('checkpoint',{revision:0,text:'',reader,topic,version:1})
+  const ask=text=>call('suggest',{text,topic,version:1})
+  assert.match((await ask('教材第 2 页')).choices[0].label,/第 2 页/)
+  assert.match((await ask('解释这页')).choices[0].label,/第 1 页/)
+  const r=await ask('教材里的电流方向判定')
+  assert.equal(r.auto,true)
+  assert.equal(r.choices.length,1)
+  assert.match(r.choices[0].label,/电路教材/)
+  db.library.put({...book,expectedVersion:1,body:'新版内容'})
+  assert.deepEqual(await ask('解释这页'),{})
+  assert.deepEqual(await ask('教材第 2 页'),{})
 })
 test('working on an already prepared question saves the displayed task with its real help level',async t=>{
   const {db,call,home}=fixture(t)
@@ -230,6 +289,15 @@ test('image and book references survive the model turn and respect archive bound
   assert.equal(restored.draft.folded,true)
   assert.equal(restored.last.uid,result.uid)
   assert.equal(restored.last.images.length,1)
+  const auto={topic,version:1,text:'接着上次那张图，对照教材'}
+  assert.equal((await call('suggest',auto)).auto,false)
+  await call('recallMode',{mode:'auto'})
+  const choice=await call('suggest',auto)
+  assert.equal(choice.auto,true)
+  assert.match(choice.choices[0].book,/模拟题/)
+  assert.match(choice.choices[0].label,/题图/)
+  assert.equal(JSON.stringify(choice).includes('base64'),false)
+  assert.deepEqual(await call('suggest',{...auto,text:'换个话题，上次那张图'}),{})
   assert.equal(result.sources[0].uid,ref.uid)
   assert.deepEqual(input[1],{type:'image',url:png})
   assert.match(input[0].text,/read_material/)

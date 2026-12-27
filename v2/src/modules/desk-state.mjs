@@ -51,7 +51,7 @@ export function deskState({sql,view,transaction},policy){
       return {status:blocked?'blocked':'saved',revision:revision+1,images:refs}
     })
   }
-  // Explicit one-turn reuse only. An explicit deny on either scope wins.
+  // A one-turn selection or a desk-specific grant. Explicit denies always win.
   function reusable(uid){
     return view(()=>{
       const row=sql("SELECT id FROM available WHERE uid=? AND kind='turn'").get(uid)
@@ -59,5 +59,38 @@ export function deskState({sql,view,transaction},policy){
         && policy.receiptAllowed(uid,'external')
     })
   }
-  return {load,save,recent,reusable}
+  const mode=()=>sql('SELECT mode FROM desk_recall WHERE id=1').get().mode
+  function setMode(value){
+    return transaction(()=>{
+      if(policy.guard.paused())return {status:'skipped'}
+      if(value!==mode()){
+        sql('UPDATE desk_recall SET mode=? WHERE id=1').run(value)
+        policy.guard.bump()
+      }
+      return {mode:mode()}
+    })
+  }
+  function position(){
+    return view(()=>{
+      if(!enabled())return {}
+      const {anchor,picture,reader,folded,topic,version}=JSON.parse(state().payload??'{}')
+      return {anchor,picture,reader,folded,topic,version}
+    })
+  }
+  function link(uid,topic,ref){
+    if(!uid||!topic||policy.guard.paused())return
+    sql(`INSERT OR IGNORE INTO desk_context
+      SELECT t.id,l.id,b.id,?,?,? FROM available t JOIN available l ON l.kind='learning' AND l.origin=?
+      LEFT JOIN available b ON b.kind='resource' AND b.uid=? WHERE t.kind='turn' AND t.uid=?`)
+      .run(ref?.version??null,ref?.section??null,ref?.offset??null,topic,ref?.uid??null,uid)
+  }
+  function linked(uid,topic){
+    const row=sql(`SELECT l.origin AS topic,b.uid,c.edition AS version,c.section,c.start AS offset
+      FROM objects t JOIN desk_context c ON t.id=c.turn LEFT JOIN available l ON l.id=c.learning
+      LEFT JOIN available b ON b.id=c.book WHERE t.uid=?`).get(uid)
+    if(!row)return {}
+    if(!row.topic||row.topic!==topic)return {other:true}
+    return {same:true,material:row.uid?{...row,offset:row.offset??undefined}:undefined}
+  }
+  return {load,save,recent,reusable,mode,setMode,position,link,linked}
 }

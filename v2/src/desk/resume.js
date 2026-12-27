@@ -8,6 +8,7 @@ function savedLabel(label,action){
   if(action)checkpoint.append(action)
 }
 function changePrivacy(){
+  omitRecall=false;previewed=undefined
   ++privacyGeneration
   clearTimeout(saveTimer)
   ready=dirty=restoring=conflict=unsaved=false
@@ -38,7 +39,7 @@ async function saveDesk(){
   clearTimeout(saveTimer)
   if(!ready||paused||!dirty||saving||restoring||conflict||busy||loadingImages)return
   const seq=serial,epoch=privacyGeneration,snapshot=[...pictures]
-  const body={...cursor(),text:text.value,topic:study?.topic,version:study?.version,anchor,
+  const body={...cursor(),text:text.value,omitRecall,topic:study?.topic,version:study?.version,anchor,
     citation:citation?locator(citation):undefined,
     images:snapshot.map(p=>p.digest?{digest:p.digest}:{url:p.url})}
   saving=true
@@ -113,6 +114,7 @@ async function restoreDesk(){
     if(!d)return
     function applyDraft(same){
       if(epoch!==privacyGeneration)return
+      omitRecall=!!d.omitRecall
       pictures=d.images
       citation=same?d.citation:undefined
       put(d.text);drawTray()
@@ -143,8 +145,80 @@ async function restoreDesk(){
     conflict=true
     savedLabel('未能恢复本机内容，请刷新重试。')
   }finally{
-    if(epoch===privacyGeneration){restoring=false;ready=true;text.readOnly=false;updateButtons()}
+    if(epoch===privacyGeneration){restoring=false;ready=true;text.readOnly=false;updateButtons();suggest()}
   }
+}
+let suggestionSeq=0,suggestionTimer,omitRecall=false,previewed
+function setOmission(value){
+  omitRecall=value
+  suggest();changed();flushDesk()
+}
+function suggest(edited=false){
+  const id=++suggestionSeq,box=$('suggestion')
+  clearTimeout(suggestionTimer)
+  previewed=undefined
+  if(edited&&!text.value.trim())omitRecall=false
+  box.hidden=true
+  if(!ready||paused||restoring||busy||hasAttachments()||!text.value.trim())return
+  if(omitRecall){
+    box.replaceChildren(node('span','本次不带历史'),button('恢复',()=>setOmission(false)))
+    box.hidden=false
+    return
+  }
+  suggestionTimer=setTimeout(async()=>{
+    const plan=await api('suggest',{text:text.value,topic:study?.topic,version:study?.version,submitted:cursor()}).catch(()=>null)
+    if(id!==suggestionSeq||busy||!plan)return
+    previewed=plan.auto?plan.choices[0].id:''
+    if(!plan.choices?.length)return
+    const first=plan.choices[0]
+    const label=plan.choices.length>1?'找到几处相近内容，发送前会请你选择':
+      (plan.auto?'将接续 · ':'待确认 · ')+first.label+(first.book?' · '+first.book:'')
+    const span=node('span',label)
+    span.title=first.reason+' · '+label
+    box.replaceChildren(span,button('这次不用',()=>setOmission(true)))
+    box.hidden=false
+  },350)
+}
+function chooseRecall(plan){
+  return new Promise(resolve=>{
+    let result
+    const group=node('div',null,'hits recallChoices')
+    const finish=choice=>{result=choice;modal.close()}
+    for(const c of plan.choices){
+      const date=c.when?new Date(c.when).toLocaleString('zh-CN')+' · ':''
+      const b=button(c.label+(c.book?'\n'+c.book:''),()=>finish({pick:c.id}))
+      b.prepend(node('small',date+c.reason))
+      group.append(b)
+    }
+    const many=plan.choices.length>1,first=plan.choices[0]
+    const children=[node('small','选择后会将相关片段或题图交给当前模型。关闭窗口可返回编辑。'),group]
+    if(!many&&first.history&&plan.mode==='ask'){
+      children.push(button('这次使用，以后自动接续相关问答和题图',async()=>{
+        const r=await api('recallMode',{mode:'auto'})
+        if(r.mode==='auto'&&modal.open)finish({pick:first.id})
+      },'primary'),node('small','仅限本工作区的普通对话，可在历史对话里关闭。'))
+    }
+    children.push(button('本次不带历史，直接发送',()=>finish({skipRecall:true})))
+    open(many?'接着哪一处？':'要接着这里问吗？',...children)
+    modal.addEventListener('close',()=>resolve(result),{once:true})
+  })
+}
+function recallSettings(){
+  const box=node('div',null,'recallMode')
+  function show(mode){
+    box.replaceChildren(node('small','旧问答与题图'))
+    for(const [value,title] of [['ask','先问我'],['auto','自动接续'],['off','不检索']]){
+      const b=button(title,async()=>{
+        const result=await api('recallMode',{mode:value})
+        if(result.mode){show(result.mode);suggest()}
+      })
+      b.setAttribute('aria-pressed',String(mode===value))
+      box.append(b)
+    }
+    box.append(node('small','自动接续会将匹配的普通问答片段和所问题图发给当前模型。'))
+  }
+  api('recallMode').then(r=>{if(r.mode)show(r.mode)})
+  return box
 }
 document.addEventListener('visibilitychange',()=>{if(document.hidden)flushDesk()})
 refresh()

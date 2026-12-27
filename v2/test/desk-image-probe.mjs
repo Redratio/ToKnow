@@ -46,8 +46,15 @@ try{
       const restored=await again.handle('restore',{})
       assert.equal(restored.last.images[0],digest)
       assert.deepEqual(restored.draft.reader,reader)
-      const follow=await again.handle('ask',{topic,version:1,previous:restored.last.uid,
-        text:restored.draft.text+'再重复上一轮的核对码。仅做只读核对。'})
+      const auto=process.argv.includes('--auto')
+      if(auto)await again.handle('recallMode',{mode:'auto'})
+      const follow=await again.handle('ask',{topic,version:1,previous:auto?undefined:restored.last.uid,
+        text:'接着上次那张图，'+restored.draft.text+'再从教材核对上一轮的核对码。仅做只读核对。'})
+      if(auto){
+        assert.equal(follow.used?.automatic,true)
+        assert.ok(follow.used.book)
+        assert.ok(follow.sources.some(s=>s.uid===book.uid))
+      }
       assert.match(follow.text??follow.error??'',/白/)
       assert.match(follow.text,/TK583/)
       console.log('Verified fresh thread with restored image detail and old reply.')

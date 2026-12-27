@@ -66,6 +66,13 @@ body.reading main{display:grid;grid-template-columns:minmax(0,1fr) minmax(340px,
 #checkpoint{color:var(--muted);font-size:12px;margin:0 3px 8px}
 #checkpoint button{font-size:12px;color:var(--blue);padding:3px 8px}
 #last{margin:-6px 0 8px;max-height:14vh;overflow:auto}
+#suggestion{display:flex;align-items:center;color:var(--blue);gap:6px;margin:0 3px 6px;font-size:13px}
+.input:has(#suggestion:not([hidden])) #last{display:none}
+#suggestion span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+#suggestion button,.recallMode button{font-size:12px;padding:4px 6px}
+.recallMode{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+.recallMode [aria-pressed=true]{background:var(--blue);color:white}
+.recallChoices button{text-align:left;overflow-wrap:anywhere;white-space:pre-line}
 .past{display:flex;align-items:center;gap:6px}
 .past .preview{display:block;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;font-size:13px;color:var(--muted);padding:6px 3px}
 .past .thumb{min-width:0;flex-shrink:1}

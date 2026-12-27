@@ -153,7 +153,7 @@ function taskDialog(item){
 $('plus').onclick=()=>taskDialog()
 function put(value){text.value=value;text.dispatchEvent(new Event('input'));text.focus()}
 $('reuse').onclick=()=>{if(text.value.trim()){notice('输入框里还有内容，请先保存或发送。');return}put(study.draft)}
-text.oninput=()=>{text.rows=Math.min(8,Math.max(2,text.value.split('\n').length+Math.floor(text.value.length/55)));changed()}
+text.oninput=()=>{text.rows=Math.min(8,Math.max(2,text.value.split('\n').length+Math.floor(text.value.length/55)));changed();suggest(true)}
 $('save').onclick=async()=>{
   if(!text.value.trim()){notice('先写下你的思路。');text.focus();return}
   const attempt=text.value
@@ -185,16 +185,25 @@ async function ask(value,fromInput=false){
   try {
     if(saving)await pendingSave
     const submitted=fromInput&&ready&&!paused&&!conflict&&!change?cursor():undefined
-    let r=await api('ask',{text:value,...payload,submitted,...(study?{topic:study.topic,version:study.version}:{})})
+    const request={text:value,...payload,submitted,...(study?{topic:study.topic,version:study.version}:{})}
+    if(fromInput&&omitRecall)request.skipRecall=true
+    else if(fromInput&&!attached)request.previewed=previewed
+    let r=await api('ask',request)
+    if(r.recall){
+      const decision=await chooseRecall(r.recall)
+      if(!decision){sent?.remove();notice('未发送，输入已保留。');return}
+      r=await api('ask',{...request,...decision})
+    }
     while(r.approval){
       const {id,message}=r.approval
       const yes=await confirmAction('请核对本次操作',message,'允许这一次')
       r=await api('answer',{id,yes})
     }
-    if(r.error){sent?.remove();notice(r.error);return}
+    if(r.error||r.recall){sent?.remove();notice(r.error??'依据已变，请重新核对。');return}
     finished=true
     if(r.checkpointRevision!=null)revision=r.checkpointRevision
-    if(attached && r.local)sent?.remove()
+    if(r.used&&sent)sent.append(node('small','\n已接续 · '+r.used.label+(r.used.book?' · '+r.used.book:'')))
+    if(r.local&&(attached||r.text?.includes('未发送')))sent?.remove()
     else if(fromInput){put('');if(attached)clearAttachments()}
     if(r.uid){
       anchor=r.uid
@@ -211,7 +220,7 @@ async function ask(value,fromInput=false){
   } catch {
     if(!finished)sent?.remove()
     notice('连接中断，请核对是否已保存。')
-  } finally {busy=false;text.readOnly=false;updateButtons();text.focus();flushDesk()}
+  } finally {busy=false;text.readOnly=false;updateButtons();text.focus();flushDesk();suggest()}
 }
 $('send').onclick=()=>ask(text.value,true)
 text.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('send').click()}}
@@ -258,7 +267,7 @@ function search(){
     }
     if(page.before)hits.append(button('更多结果',()=>run(page.before)))
   }
-  open('历史对话',label,hits);input.focus();run()
+  open('历史对话',label,recallSettings(),hits);input.focus();run()
   let timer
   input.oninput=()=>{clearTimeout(timer);timer=setTimeout(()=>run(),200)}
 }

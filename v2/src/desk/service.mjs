@@ -4,6 +4,7 @@ import {openStore} from '../store.mjs'
 import {workspace} from '../paths.mjs'
 import {chat} from '../chat.mjs'
 import {materialQuery,materialRef} from '../modules/library.mjs'
+import {recall,preview,wantsFresh} from './recall.mjs'
 import {captureImage,imageInput} from '../images.mjs'
 import {describeUpdate} from '../confirmation.mjs'
 import {agendaLine} from '../agenda.mjs'
@@ -19,12 +20,15 @@ const line=z.string().trim().min(1)
 const allowed=text=>recordingIntent(text)==='normal'&&!likelySensitive(text)
 const digest=z.string().regex(/^[a-f0-9]{64}$/)
 const checkpoint=z.object({
-  revision:z.number().int().nonnegative().safe(),text:z.string().max(16000),
+  revision:z.number().int().nonnegative().safe(),text:z.string().max(16000),omitRecall:z.boolean().optional(),
   topic:line.max(120).refine(allowed).optional(),version:version.optional(),
   anchor:uid.optional(),picture:uid.optional(),reader:materialRef.optional(),folded:z.boolean().optional(),citation:materialRef.optional(),
   images:z.array(z.union([z.object({digest}),z.object({url:z.string()})])).max(4).default([])
 })
 const schema={
+  recallMode:z.object({mode:z.enum(['auto','off','ask']).optional()}),
+  suggest:z.object({text:z.string().trim().max(16000),topic:line.max(120).optional(),version:version.optional(),
+    submitted:checkpoint.pick({reader:true,folded:true}).optional()}),
   restore:z.object({}),checkpoint,recent:z.object({before:version.optional()}),
   home:z.object({day}),
   agenda:z.object({day}),
@@ -36,6 +40,8 @@ const schema={
   materials:materialQuery,material:materialRef,figure:materialRef,
   draft:z.object({topic:line.max(120),version,question:line.max(2000),attempt:line.max(2000).refine(allowed)}),
   ask:z.object({text:z.string().trim().max(16000),topic:line.max(120).optional(),version:version.optional(),
+    pick:z.string().regex(/^[a-f0-9]{20}$/).optional(),skipRecall:z.boolean().optional(),
+    previewed:z.string().max(20).optional(),
     submitted:checkpoint.pick({revision:true,picture:true,reader:true,folded:true}).optional(),
     images:z.array(z.string()).max(4).default([]),material:materialRef.optional(),previous:uid.optional()}).refine(q=>q.text||q.images.length||q.material),
   answer:z.object({id:uid,yes:z.boolean()})
@@ -67,7 +73,7 @@ export function desk(dataDir,{demo=false,transport}={}){
     return new Promise(ok=>{
       deliver=ok
       Promise.resolve().then(run).then(result=>({text:result.text,local:result.local,archive:result.archive,uid:result.archivedUid,
-        checkpointRevision:result.checkpointRevision,sources:(result.reads??[]).flatMap(value=>{
+        checkpointRevision:result.checkpointRevision,used:result.used,sources:(result.reads??[]).flatMap(value=>{
           const ref=materialRef.safeParse(value)
           if(!ref.success)return []
           const r=store.library.forAssistant().read(ref.data)
@@ -106,6 +112,11 @@ export function desk(dataDir,{demo=false,transport}={}){
     }
     const paused=store.access.paused()
     if(paused && action!=='ask') return {paused,demo}
+    if(action==='recallMode')return q.mode?store.deskState.setMode(q.mode):{mode:store.deskState.mode()}
+    if(action==='suggest'){
+      if(q.topic&&api.resume({topic:q.topic}).version!==q.version)return {}
+      return preview(recall(store,original,q))
+    }
     if(action==='checkpoint'){
       if(q.topic){
         const obj=store.objects.locate('learning',q.topic)
@@ -124,7 +135,7 @@ export function desk(dataDir,{demo=false,transport}={}){
       const reader=draft.reader && store.library.read(draft.reader).quote?draft.reader:undefined
       const ref=draft.citation,r=ref&&store.library.forAssistant().read(ref)
       const citation=r?.quote?{...ref,title:r.title,heading:r.heading,page:r.page}:undefined
-      return {revision,last,picture,draft:{text:draft.text,images:draft.images,reader,folded:draft.folded,citation,
+      return {revision,last,picture,draft:{text:draft.text,images:draft.images,reader,folded:draft.folded,citation,omitRecall:draft.omitRecall,
         topic:draft.topic,version:draft.version},unavailable:!!((ref&&!citation)||(draft.reader&&!reader))}
     }
     if(action==='recent'){
@@ -205,12 +216,30 @@ export function desk(dataDir,{demo=false,transport}={}){
         return {error:'该段当前仅可本机阅读，请移除引用。'}
       const s=q.topic && !paused?api.resume({topic:q.topic}):undefined
       if(s && (!s.version || s.version!==q.version)) return {error:'学习进度已变化，请刷新后核对。'}
+      const plan=!paused&&!q.skipRecall?recall(store,original,q):undefined
+      if(plan?.auto&&!q.pick&&q.previewed!==undefined&&q.previewed!==plan.choices[0].id)
+        return {recall:preview({...plan,auto:false})}
+      const choice=q.pick?plan?.choices.find(c=>c.id===q.pick):plan?.auto?plan.choices[0]:undefined
+      if(q.pick&&!choice)return {error:'接续依据已变化，请重新核对。'}
+      if(plan&&!choice)return {recall:preview(plan)}
+      if(demo&&choice)return {error:'演示仅本机匹配，未发送。已找到 '+choice.label}
+      const ref=choice?.material??q.material
+      const automatic=!!choice&&!q.pick
       return turn(async()=>{
         session??=await chat({dataDir,archive:!demo,infer:demo?undefined:inferPreference,
           ...(demo?{transport:async()=>{throw Error('offline')},prepare:async()=>'skip'}:{transport}),
           confirm:update=>confirm(describeUpdate(update)),
           confirmSensitive:()=>confirm('可能含敏感内容。仅本轮发送至当前模型且不记入 ToKnow？')})
-        const result=await session.ask(q.text||(images.length?'请帮我看看题图。':'请讲解所选段落。'),{visibleTopic:s?.topic,images,material:q.material,previousUid:q.previous})
+        const result=await session.ask(q.text||(images.length?'请帮我看看题图。':'请讲解所选段落。'),
+          {visibleTopic:s?.topic,images,material:ref,previousUid:choice?.previous??q.previous,
+            recall:choice?{automatic,image:choice.image,word:choice.word}:undefined,
+            freshContext:q.skipRecall||wantsFresh(q.text)})
+        if(choice&&!result.local)result.used={label:choice.label,book:choice.book,reason:choice.reason,automatic}
+        if(result.archivedUid && s?.topic && !closed){
+          const read=materialRef.safeParse(result.reads?.find(v=>v?.topic===s.topic))
+          try{store.deskState.link(result.archivedUid,s.topic,ref??(read.success?read.data:undefined))}
+          catch{ /* Optional index. The original conversation is already saved. */ }
+        }
         // Advance before replying to HTTP. A concurrent editor owns its newer revision.
         if(q.submitted && result.archivedUid && !closed && !store.access.paused()){
           try{

@@ -2,6 +2,8 @@
 
 [打开日用工作区](dev-notes/desk.md)　双击 [ToKnow.cmd](ToKnow.cmd) 使用正式库，或 [ToKnow-Demo.cmd](ToKnow-Demo.cmd) 在临时库体验。
 
+[按当前问题接续](dev-notes/desk.md#按当前问题接续)　直接说「接着上次那张图，对照教材再看看」。首次匹配旧问答时可选以后自动接续，随时在「历史对话」调整。
+
 工作区支持在对话旁查看题目原文和 PDF 页，粘贴、拖放或选择题图。升级后需在 v2 目录运行一次 `npm.cmd install` 安装本地 PDF 阅读组件。
 
 [轻量日程](dev-notes/agenda.md) 在终端说“今天有什么安排”，可直接查看、完成、改期和撤销。
