@@ -99,3 +99,9 @@ dialog:has(#content>img){width:min(1000px,95vw)}
 details summary{cursor:pointer}
 details a,details small{display:block;overflow-wrap:anywhere}
 details a{color:inherit;text-decoration:underline}
+#completed{color:var(--muted);font-size:13px;margin-left:6px}
+body:not(.reading):not(.focus) #quickTask{display:none}
+@media(max-width:740px){
+  body:not(.reading):not(.focus) #quickTask:not([hidden]){display:inline-flex}
+  body.focus:not(.reading) #quickTask{display:none}
+}

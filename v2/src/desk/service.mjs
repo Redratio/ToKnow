@@ -57,8 +57,10 @@ const schema={
   home:z.object({day}),
   agenda:z.object({day}),
   add:z.object({day,title:line.max(180),time:clock.optional(),reminder:reminder.optional()}),
-  reschedule:schedule.extend({uid,version}),
-  edit:z.object({uid,version,done:z.boolean().optional(),day:day.optional()}).refine(x=>('done' in x)!==('day' in x)),
+  reschedule:schedule.extend({uid,version,title:line.max(180).optional()}),
+  completed:z.object({before:version.optional()}).strict(),
+  edit:z.object({uid,version,done:z.boolean().optional(),day:day.optional()})
+    .refine(x=>('done' in x)!==('day' in x)||x.done===false),
   search:z.object({text:line.max(256).refine(allowed),before:version.optional()}),
   read:z.object({uid}),
   image:z.object({uid,digest:z.string().regex(/^[a-f0-9]{64}$/)}),
@@ -343,6 +345,10 @@ export function desk(dataDir,{demo=false,review=false,transport,classifier=demo|
       return r?{url:imageInput(r.bytes).url}:{status:'skipped'}
     }
     if(action==='agenda')return agenda(q.day)
+    if(action==='completed'){
+      const {items,before}=store.localDaily.find({category:'task',state:'done',before:q.before,limit:12})
+      return {items:items.map(({uid,version,title,due})=>({uid,version,title,due})),before}
+    }
     if(action==='home'){
       const s=api.resume({})
       const plan=s.version?api.guide({topic:s.topic}):undefined
@@ -376,12 +382,13 @@ export function desk(dataDir,{demo=false,review=false,transport,classifier=demo|
     if(action==='read') return original(q.uid)??{error:'原文当前不可用。'}
     if(action==='ask' && q.text==='/pause' && !busy && paused) return {local:true,privateMode:true}
     if(action==='add'||action==='reschedule'){
+      if(q.title&&!allowed(q.title))return {status:'skipped'}
       const old=action==='reschedule'?store.localDaily.lookup(q.uid):undefined
       if(action==='reschedule'&&(old?.version!==q.version||old.category!=='task'||old.done))return {status:'conflict'}
       let times
       try{times=scheduleFor(q,old)}catch{return {status:'invalid_time'}}
       if(times.status)return times
-      const result=old?store.localDaily.edit({uid:q.uid,expectedVersion:q.version,...times})
+      const result=old?store.localDaily.edit({uid:q.uid,expectedVersion:q.version,...times,...(q.title?{title:q.title}:{})})
         :store.localDaily.create({category:'task',title:q.title,...times})
       if(!old?.remindAt&&!times.remindAt)return result
       if(demo)return {...result,background:'demo'}
@@ -391,6 +398,10 @@ export function desk(dataDir,{demo=false,review=false,transport,classifier=demo|
       const item=store.localDaily.lookup(q.uid)
       if(item?.version!==q.version || item.category!=='task') return {status:'conflict'}
       const patch=q.day?{due:q.day+(item.due?.slice(10)??'')}:{done:q.done}
+      if(q.day&&q.done===false){
+        if(!item.done||item.due)return {status:'conflict'}
+        patch.done=false
+      }
       if(q.day && item.remindAt && item.due!==item.remindAt) return {status:'clarify_reminder'}
       if(q.day && item.remindAt && Date.parse(patch.due)<=Date.now()) return {status:'invalid_request'}
       const result=store.localDaily.edit({uid:q.uid,expectedVersion:q.version,...patch})

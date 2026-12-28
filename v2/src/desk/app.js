@@ -70,6 +70,8 @@ function updateButtons(){
   for(const id of ['save','pause','go','check','reuse','find']) $(id).disabled=busy
   $('find').hidden=paused
   $('plus').hidden=paused
+  $('quickTask').hidden=$('completed').hidden=paused||review
+  $('quickTask').disabled=$('completed').disabled=busy
   if(review){
     for(const id of ['attach','send','save','go','check','reuse','pause','plus'])$(id).hidden=true
     text.readOnly=true
@@ -138,7 +140,7 @@ function drawAgenda(r){
     const done=button('',()=>complete(t))
     done.setAttribute('aria-label','完成 '+t.title);done.append(icon('circle'))
     const label=button(t.title,()=>taskDialog(t),'itemText')
-    label.append(node('small',t.description));label.title='调整截止时间和提醒'
+    label.append(node('small',t.description));label.title='修改待办、截止时间和提醒'
     if(review)row.append(node('span',t.title+' · '+t.description))
     else row.append(done,label)
     $('items').append(row)
@@ -158,16 +160,23 @@ async function complete(t){
   await refresh(true)
   const box=$('receipt')
   if(r.status!=='saved'){box.textContent=status(r);return}
-  box.replaceChildren('已完成 · '+t.title,button('撤销',async()=>{
-    const undo=await api('edit',{uid:t.uid,version:r.version,done:false})
+  box.replaceChildren('已完成 · '+t.title,button(t.due?'撤销':'放回今天',async()=>{
+    const undo=await reopenTask({...t,version:r.version})
     box.textContent=undo.status==='saved'?'已重新打开':status(undo)
     await refresh(true)
   }))
 }
-function taskDialog(item){
-  const [name,title]=field('待办','text','')
+async function reopenTask(t){
+  const date=t.due?.slice(0,10)??iso()
+  const result=await api('edit',{uid:t.uid,version:t.version,done:false,...(!t.due?{day:date}:{})})
+  if(result.status==='saved')day=date
+  return result
+}
+function taskDialog(item,quick=false){
+  const initialDay=quick?iso():day
+  const [name,title]=field('待办','text',item?.title??'')
   title.maxLength=180
-  const [date,input]=field('截止日期','date',item?item.due?.slice(0,10)??'':day)
+  const [date,input]=field('截止日期','date',item?item.due?.slice(0,10)??'':initialDay)
   const [clock,time]=field('截止时间（可选）','time',item?.due?.slice(11,16)??'')
   const deadline=node('div',null,'scheduleFields')
   deadline.append(date,clock)
@@ -179,7 +188,7 @@ function taskDialog(item){
   }
   mode.value=!item?.remindAt?'none':item.due===item.remindAt?'due':'custom'
   label.append(mode)
-  const [on,when]=field('提醒日期','date',item?.remindAt?.slice(0,10)??day)
+  const [on,when]=field('提醒日期','date',item?.remindAt?.slice(0,10)??initialDay)
   const [at,hour]=field('提醒时间','time',item?.remindAt?.slice(11,16)??'')
   const separate=node('div',null,'scheduleFields')
   separate.append(on,at)
@@ -206,7 +215,7 @@ function taskDialog(item){
   for(const control of [input,time,when,hour])control.oninput=describe
   describe()
   const submit=button(item?'保存修改':'添加',async()=>{
-    if(!item&&(!input.value||!title.value.trim())){error.textContent='请填写待办和日期。';return}
+    if(!title.value.trim()||!item&&!input.value){error.textContent='请填写待办和日期。';return}
     if(mode.value==='custom'&&(!when.value||!hour.value)){error.textContent='请填完整提醒日期和时间。';return}
     if(mode.value==='due'&&(!input.value||!time.value)){error.textContent='请先设置截止日期和时刻。';return}
     const reminder=mode.value==='custom'?{day:when.value,time:hour.value}:mode.value==='due'?'due':null
@@ -214,7 +223,7 @@ function taskDialog(item){
     submit.disabled=true
     let r
     try{
-      r=item?await api('reschedule',{uid:item.uid,version:item.version,...data}):await api('add',{title:title.value,...data})
+      r=item?await api('reschedule',{uid:item.uid,version:item.version,title:title.value,...data}):await api('add',{title:title.value,...data})
     }catch{error.textContent='未能确认保存结果，请刷新日程核对。';return}
     finally{submit.disabled=false}
     if(!submit.isConnected){await refresh(true);return}
@@ -224,17 +233,61 @@ function taskDialog(item){
     if(r.status!=='saved'){error.textContent=status(r);return}
     modal.close()
     const remindDay=reminder==='due'?data.day:reminder?.day
-    day=day===remindDay?day:data.day??remindDay
+    if(!quick)day=day===remindDay?day:data.day??remindDay
     $('receipt').textContent=r.background==='unavailable'?'已保存，提醒后台未启动。':
       r.remindAt&&demo?'演示已保存，不会通知。':r.remindAt&&r.background==='running'?'已保存，提醒服务运行中。':
       item?.remindAt&&!r.remindAt?'已取消提醒，保留待办。':item?'已修改':'已添加'
+    if(quick)notice($('receipt').textContent+' · '+data.day+' '+title.value.trim())
     await refresh(true)
   },'primary')
-  open(item?'调整待办':'添加待办',item?node('strong',item.title):name,deadline,label,separate,hint,error,submit)
-  ;(item?input:title).focus()
+  open(item?'调整待办':'添加待办',name,deadline,label,separate,hint,error,submit)
+  title.focus()
   title.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)submit.click()}
 }
 $('plus').onclick=()=>taskDialog()
+function quickTask(){
+  if(ready&&!busy&&!paused&&!review&&!modal.open)taskDialog(null,true)
+}
+$('quickTask').onclick=quickTask
+window.addEventListener('keydown',e=>{
+  if(e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.isComposing&&e.code==='KeyN'){
+    e.preventDefault()
+    quickTask()
+  }
+})
+$('completed').onclick=()=>{
+  const list=node('div'),more=button('更早的记录',load),message=node('small','重新打开不会恢复已取消的提醒。')
+  let before
+  async function load(){
+    more.disabled=true
+    const result=await api('completed',{before})
+    if(!list.isConnected)return
+    if(result.paused){modal.close();await refresh();return}
+    for(const t of result.items){
+      const row=node('div',null,'row')
+      const label=node('span',t.title,'itemText')
+      if(t.due)label.append(node('small','截止 '+t.due.slice(0,10)))
+      const action=t.due?'重新打开':'放回今天'
+      const restore=button(action,async()=>{
+        restore.disabled=true
+        const r=await reopenTask(t)
+        if(r.status==='saved'){
+          if(list.isConnected)modal.close()
+          $('receipt').textContent='已重新打开 · '+t.title
+        }else message.textContent=status(r)
+        await refresh(true)
+      })
+      restore.setAttribute('aria-label',action+' '+t.title)
+      row.append(label,restore);list.append(row)
+    }
+    before=result.before
+    more.hidden=!before
+    more.disabled=false
+    if(!before&&!list.childElementCount)message.textContent='还没有已完成的待办。'
+  }
+  open('最近完成',message,list,more)
+  load()
+}
 function put(value){text.value=value;text.dispatchEvent(new Event('input'));text.focus()}
 $('reuse').onclick=()=>{if(text.value.trim()){notice('输入框里还有内容，请先保存或发送。');return}put(study.draft)}
 text.oninput=()=>{text.rows=Math.min(8,Math.max(2,text.value.split('\n').length+Math.floor(text.value.length/55)));changed();suggest(true)}
