@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import {spawn,spawnSync} from 'node:child_process'
 import {once} from 'node:events'
 import {createInterface} from 'node:readline'
-import {existsSync,mkdirSync,mkdtempSync,readFileSync,writeFileSync,rmSync,renameSync} from 'node:fs'
+import {Client} from '@modelcontextprotocol/sdk/client/index.js'
+import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js'
+import {existsSync,mkdirSync,mkdtempSync,readFileSync,writeFileSync,rmSync,renameSync,readdirSync} from 'node:fs'
 import {join,resolve} from 'node:path'
 import {tmpdir} from 'node:os'
 import {legacy} from './legacy.mjs'
@@ -40,6 +42,22 @@ function run(q,bundle,...args){
   assert.equal(r.status,0,r.stderr)
   return r.stdout.trim().split(/\r?\n/)[0]
 }
+async function assistant(q,bundle){
+  const cwd=join(q,'install','Assistant')
+  const config=readFileSync(join(cwd,'.codex','config.toml'),'utf8')
+  const command=JSON.parse(config.match(/^command = (.+)$/m)[1])
+  const args=JSON.parse(config.match(/^args = (.+)$/m)[1])
+  assert.equal(command,join(bundle,'node.exe'))
+  assert.deepEqual(args,[join(bundle,'learning','memory.mjs')])
+  const client=new Client({name:'clean-project',version:'1'})
+  try{
+    await client.connect(new StdioClientTransport({command,args,cwd,env:{USERPROFILE:home(q),PATH:join(q,'empty')}}))
+    const reply=await client.callTool({name:'resume_learning',arguments:{}})
+    const record=JSON.parse(reply.content[0].text)
+    assert.equal(record.topic,topic)
+    assert.equal(record.version,1)
+  }finally{await client.close()}
+}
 async function managedDesk(q,bundle,review){
   const args=['src/desk/start.mjs','--managed','--no-open']
   if(review)args.push('--review',join(root(q),'learning'))
@@ -52,6 +70,11 @@ async function managedDesk(q,bundle,review){
     for await(const line of log){
       if(!line.startsWith('http://127.0.0.1:'))continue
       const {origin,hash}=new URL(line)
+      for(const path of ['/icons.js','/pdf.mjs','/pdf.worker.mjs','/md.js']){
+        const asset=await fetch(origin+path)
+        assert.equal(asset.status,200)
+        assert.ok((await asset.arrayBuffer()).byteLength>1000)
+      }
       const post=(action,payload={},signal)=>fetch(origin+'/'+action,{method:'POST',signal,body:JSON.stringify(payload),
         headers:{authorization:'Bearer '+hash.slice(1),origin,'content-type':'application/json'}})
       live=new AbortController()
@@ -64,7 +87,12 @@ async function managedDesk(q,bundle,review){
       const state=await (await post('restore')).json()
       assert.equal(state.draft.text,'写到第二步')
       assert.match((await (await post('material',state.draft.reader)).json()).quote,/节选乙/)
-      if(!review)child.stdin.write('open\n')
+      if(!review){
+        child.stdin.write('open\n')
+        const second=new AbortController()
+        assert.equal((await post('presence',{},second.signal)).status,200)
+        second.abort()
+      }
       live.abort()
       break
     }
@@ -78,6 +106,12 @@ async function managedDesk(q,bundle,review){
 }
 try{
   const a=join(base,'旧电脑 A'),b=join(base,'新电脑 B')
+  const incomplete=join(root(a),'learning')
+  mkdirSync(incomplete,{recursive:true})
+  assert.throws(()=>install(a),/缺少数据库/)
+  assert.deepEqual(readdirSync(join(a,'install')),[])
+  assert.ok(!existsSync(join(a,'menu','ToKnow.lnk')))
+  renameSync(incomplete,join(root(a),'incomplete'))
   const old=legacy(root(a),3)
   const data={topic,policy:'record',sourceId:'turn1',requestId:'test1',expectedVersion:0,basis:'self_report',
     assistance:'unknown',attempt:'模拟学习起点',nextExercise:'模拟首题'}
@@ -95,8 +129,21 @@ try{
     assert.equal((await app.handle('checkpoint',{revision:0,topic,version:1,text:'写到第二步',reader})).status,'saved')
     await app.handle('add',{day:'2031-04-01',title:'模拟取件',reminder:null})
   }finally{await app.close()}
+  assert.equal(first,install(a))
+  assert.equal(run(a,first,'assistant'),'created')
+  writeFileSync(join(first,'src','desk','app.js'),'damaged')
   const updated=install(a)
-  assert.equal(first,updated)
+  assert.notEqual(first,updated)
+  await assistant(a,updated)
+  assert.ok(readFileSync(join(updated,'src','desk','app.js')).length>1000)
+  const config=join(a,'install','current.txt')
+  const current=readFileSync(config,'utf8')
+  const future=current.replace(version,'999.0.0')
+  writeFileSync(config,future)
+  assert.throws(()=>install(a),/取消降级/)
+  assert.equal(readFileSync(config,'utf8'),future)
+  writeFileSync(config,current)
+  console.log('Failed setup retry, repair and downgrade refusal passed')
   const vault=join(base,'移动存储.toknow-vault'),key=join(a,'独立密钥.toknow-key')
   assert.equal(run(a,updated,'export',vault,key),'exported')
   const fresh=install(b)
@@ -110,7 +157,12 @@ try{
   assert.equal(check.status,0,String(check.stderr))
   assert.equal(existsSync(join(root(b),'learning')),false)
   assert.equal(run(b,fresh,'import',vault,key),'installed')
+  assert.equal(run(b,fresh,'assistant'),'created')
+  await assistant(b,fresh)
+  console.log('New MCP clients resumed after update and transfer without chat history')
   assert.equal(run(b,fresh,'import',vault,key),'separate')
+  const side=join(root(b),readdirSync(root(b)).find(item=>item.startsWith('review-')))
+  assert.equal(run(b,fresh,'review',side),'review')
   const copy=desk(root(b),{demo:true})
   try{
     const {study,tasks}=await copy.handle('home',{day:'2031-04-01'})

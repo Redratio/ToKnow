@@ -1,6 +1,6 @@
 import {backup} from 'node:sqlite'
 import {existsSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,renameSync,rmSync,writeFileSync} from 'node:fs'
-import {join,dirname,resolve,isAbsolute} from 'node:path'
+import {join,dirname,resolve,isAbsolute,basename} from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {databaseName,schemaVersion,workspaceDirectory} from '../db/database.mjs'
 import {openStore} from '../store.mjs'
@@ -9,6 +9,24 @@ import {backupDue,listPoints,recoverPoint,recoveryKey} from './vault.mjs'
 
 const name='learning'
 const target=root=>workspaceDirectory(root,name)
+
+// Counts only. Keep names, screenshots and even snippets out of process
+// output. The directory and the database must both be regular local entries.
+function inventory(folder){
+  if(!lstatSync(folder).isDirectory())throw Error('INVALID_REVIEW')
+  const db=readDatabase(join(folder,databaseName))
+  try{
+    return {...db.prepare('SELECT (SELECT count(*) FROM transcripts) turns,'+
+      '(SELECT count(*) FROM revisions) progress,(SELECT count(*) FROM books) editions,'+
+      '(SELECT count(*) FROM daily_entries) daily,(SELECT count(*) FROM desk_images) attachments').get()}
+  }finally{db.close()}
+}
+export function reviewCopy(root,path){
+  if(!isAbsolute(path)||resolve(dirname(path))!==resolve(root)||
+    !/^review-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(basename(path)))
+    throw Error('INVALID_REVIEW')
+  return {status:'review',path,inventory:inventory(path)}
+}
 
 // Preserve the original schema, including committed WAL frames. Older
 // versions cannot be checked with today's set of required tables.
@@ -80,12 +98,13 @@ export async function importMove(root,vault,keyFile){
     const points=listPoints(vault,key,name)
     if(points.length!==1)throw Error('NOT_A_TRANSFER')
     const {path,stats}=await recoverPoint(vault,key,name,points[0].id,stage,name,{move:true})
+    const details={stats,inventory:inventory(path),stamp:points[0].stamp}
     const copy=join(root,'review-'+randomUUID())
     if(!existsSync(dest)){
-      try{renameSync(path,dest);return {status:'installed',path:dest,stats}}
+      try{renameSync(path,dest);return {status:'installed',path:dest,...details}}
       catch(error){if(!existsSync(dest))throw error}
     }
     renameSync(path,copy)
-    return {status:'separate',path:copy,stats}
+    return {status:'separate',path:copy,...details}
   }finally{key?.fill(0);rmSync(stage,{recursive:true,force:true,maxRetries:4})}
 }

@@ -1,8 +1,9 @@
 import {mkdtempSync,rmSync} from 'node:fs'
-import {join} from 'node:path'
+import {join,dirname} from 'node:path'
+import {assistantProject} from './assistant-project.mjs'
 import {tmpdir} from 'node:os'
 import {root} from '../paths.mjs'
-import {prepareUpgrade,exportMove,importMove} from './transfer.mjs'
+import {prepareUpgrade,exportMove,importMove,reviewCopy} from './transfer.mjs'
 
 // Exercise the packaged native binaries, browser resources and an empty
 // workspace before accessing the user's data directory.
@@ -31,9 +32,17 @@ try{
     result=await prepareUpgrade(root)
   }else if(action==='export')result=await exportMove(root,vault,key)
   else if(action==='import')result=await importMove(root,vault,key)
+  else if(action==='review')result=reviewCopy(root,vault)
+  else if(action==='assistant'||action==='refresh')
+    result=assistantProject(dirname(process.execPath),{create:action==='assistant'})
   else throw Error('INVALID_COMMAND')
   console.log(result.status)
   if(result.path||result.folder)console.log(result.path??result.folder)
+  if(result.inventory){
+    const {turns,progress,editions,daily,attachments}=result.inventory
+    console.log('对话 '+turns+' 轮，学习记录 '+progress+' 条，教材 '+editions+' 个版本，日常条目 '+daily+' 条，草稿附件 '+attachments+' 张。')
+    if(result.stamp!==undefined)console.log('导出时间 '+new Date(result.stamp).toLocaleString('zh-CN',{hour12:false}))
+  }
 }catch(e){
   console.error(/^[A-Z_]+$/.test(e.message)?e.message:e.code??'OPERATION_FAILED')
   process.exitCode=1

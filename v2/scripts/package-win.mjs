@@ -1,5 +1,5 @@
 import {execFileSync} from 'node:child_process'
-import {join,resolve,dirname} from 'node:path'
+import {join,resolve,dirname,relative} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {copyFileSync,mkdirSync,readFileSync,writeFileSync,existsSync,mkdtempSync,rmSync,cpSync} from 'node:fs'
 import {createHash} from 'node:crypto'
@@ -31,7 +31,19 @@ try{
     mkdirSync(dirname(join(app,f)),{recursive:true})
     copyFileSync(f,join(app,f))
   }
-  cpSync(join(deps,'node_modules'),join(app,'node_modules'),{recursive:true,filter:f=>!f.endsWith('\\.bin')})
+  const modules=join(deps,'node_modules')
+  // The desk loads the UMD icon bundle, not the individual ESM icons.
+  // PDF.js needs both browser and Node workers, CMaps and standard fonts.
+  cpSync(modules,join(app,'node_modules'),{recursive:true,filter:f=>{
+    const path=relative(modules,f).replaceAll('\\','/')
+    if(path.split('/').includes('.bin'))return false
+    if(path.startsWith('lucide/dist/'))return ['lucide/dist/umd','lucide/dist/umd/lucide.min.js'].includes(path)
+    if(path.startsWith('pdfjs-dist/')){
+      if(/^pdfjs-dist\/(legacy\/)?build\//.test(path))return /\/(pdf(\.worker)?\.mjs|LICENSE[^/]*)$/.test(path)
+      if(/^pdfjs-dist\/(legacy\/)?(types|web|image_decoders)(\/|$)/.test(path))return false
+    }
+    return true
+  }})
   copyFileSync(license,join(app,'NODE-LICENSE.txt'))
   copyFileSync(process.execPath,join(app,'node.exe'))
   writeFileSync(join(app,'version.txt'),version)

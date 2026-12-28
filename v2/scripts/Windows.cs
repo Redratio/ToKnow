@@ -8,6 +8,7 @@ using System.Threading;
 using System.Windows.Forms;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
+using System.Linq;
 
 class ToKnow {
   static string here=AppDomain.CurrentDomain.BaseDirectory;
@@ -21,6 +22,31 @@ class ToKnow {
   const string marker="ToKnow Windows launcher";
   static void Tell(string text){MessageBox.Show(text,"ToKnow",MessageBoxButtons.OK,MessageBoxIcon.Information);}
   static bool Yes(string text){return MessageBox.Show(text,"ToKnow",MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes;}
+#if !STUB
+  static T Busy<T>(string label,Func<T> work){
+    if(probe)return work();
+    Exception failure=null;
+    T result=default(T);
+    using(var f=new Form{Text="ToKnow",Width=430,Height=136,ControlBox=false,FormBorderStyle=FormBorderStyle.FixedDialog,
+      StartPosition=FormStartPosition.CenterScreen,AutoScaleMode=AutoScaleMode.Dpi}){
+      f.Controls.Add(new Label{Left=20,Top=16,Width=382,Height=36,Text=label});
+      f.Controls.Add(new ProgressBar{Left=20,Top=58,Width=378,Height=14,Style=ProgressBarStyle.Marquee});
+      bool done=false;
+      f.FormClosing+=delegate(object sender,FormClosingEventArgs e){e.Cancel=!done;};
+      f.Shown+=delegate{
+        var worker=new Thread(new ThreadStart(delegate{
+          try{result=work();}catch(Exception e){failure=e;}
+          finally{f.BeginInvoke(new Action(delegate{done=true;f.Close();}));}
+        }));
+        worker.SetApartmentState(ApartmentState.STA);
+        worker.Start();
+      };
+      f.ShowDialog();
+    }
+    if(failure!=null)throw failure;
+    return result;
+  }
+#endif
   static string Quote(string arg){return "\""+arg+"\"";}
   static ProcessStartInfo Node(string args,bool hidden){
     var p=new ProcessStartInfo(Path.Combine(here,"node.exe"),args);
@@ -43,6 +69,9 @@ class ToKnow {
         if(reason=="VAULT_KEY_OR_WORKSPACE_MISMATCH"||reason=="INVALID_TRANSFER"||reason=="NOT_A_TRANSFER")
           throw new Exception("无法核对换机包。请选择同一次导出的数据包和密钥。");
         if(reason=="NO_WORKSPACE")throw new Exception("本机尚未建立工作区。请先打开 ToKnow。");
+        if(reason=="INCOMPLETE_WORKSPACE")throw new Exception("个人库目录中缺少数据库，已停止安装。请先核对旧数据或备份。");
+        if(reason=="INVALID_REVIEW")throw new Exception("此副本已不可用，请重新导入换机包。");
+        if(reason=="INACTIVE_BUILD")throw new Exception("请从开始菜单重新打开当前版本。");
         if(reason=="UNSUPPORTED_DATABASE")throw new Exception("工作区版本不兼容，请使用更新的安装包。");
         if(reason=="WORKSPACE_CHANGED")throw new Exception("升级期间工作区发生变化，请关闭旧程序后重试。");
         if(reason=="ENOSPC")throw new Exception("存储空间不足，请腾出空间后重试。");
@@ -104,7 +133,7 @@ class ToKnow {
       return true;
     }catch(IOException){return false;}
   }
-  static void Install(){
+  static string Install(){
     if(!probe){
       EventWaitHandle live;
       if(EventWaitHandle.TryOpenExisting(deskEvent,out live)){
@@ -136,8 +165,10 @@ class ToKnow {
       string reuse=null;
       if(File.Exists(current)){
         var old=File.ReadAllLines(current);
+        if(old.Length!=3||!Regex.IsMatch(old[1],"^build-[a-f0-9]{32}$")||!Regex.IsMatch(old[2],"^[a-f0-9]{64}$"))
+          throw new Exception("安装记录损坏，请先核对现有版本。");
         if(new Version(old[0])>version)throw new Exception("已安装更新的版本，取消降级。");
-        if(old.Length>=3&&old[2]==digest&&Regex.IsMatch(old[1],"^build-[a-f0-9]{32}$")){
+        if(old[2]==digest){
           var existing=Path.Combine(install,old[1]);
           if(Identical(folder,existing))reuse=existing;
         }
@@ -145,22 +176,32 @@ class ToKnow {
       string launch=Path.Combine(install,"Launch.exe");
       if(File.Exists(launch)&&!File.Exists(current))throw new Exception("安装位置已有其他文件，请先核对。");
       string stub=folder+".exe";
-      File.Copy(Path.Combine(folder,"Launch.exe"),stub);
-      if(File.Exists(launch))File.Replace(stub,launch,null);else File.Move(stub,launch);
-      Link(menu,"ToKnow","",false);
-      Link(menu,"ToKnow 换机与提醒","--manage",false);
-      Link(startup,"ToKnow 登录提醒","--login",true);
       string next=folder+".txt";
-      File.WriteAllLines(next,new[]{version.ToString(),Path.GetFileName(reuse??folder),digest});
       string[] result;
       try{
+        File.Copy(Path.Combine(folder,"Launch.exe"),stub);
+        File.WriteAllLines(next,new[]{version.ToString(),Path.GetFileName(reuse??folder),digest});
         result=Run("install");
+        // Publish a usable build before creating first-run entry points.
+        // Interrupted shortcut creation is repaired by the next install.
         if(File.Exists(current))File.Replace(next,current,null);
         else File.Move(next,current);
         published=reuse==null;
-      }finally{if(File.Exists(next))File.Delete(next);}
-      if(!probe)Tell("ToKnow "+version+" 已安装。请从开始菜单打开。\n换电脑时先打开「ToKnow 换机与提醒」导入数据。"+
-        (result.Length>1?"\n旧版数据库副本保存在 "+result[1]:""));
+        if(File.Exists(launch))File.Replace(stub,launch,null);else File.Move(stub,launch);
+        Link(menu,"ToKnow","",false);
+        Link(menu,"ToKnow 换机与提醒","--manage",false);
+        Link(startup,"ToKnow 登录提醒","--login",true);
+      }finally{File.Delete(next);File.Delete(stub);}
+      string note="";
+      if(Directory.Exists(Path.Combine(install,"Assistant"))){
+        here=reuse??folder;
+        try{
+          if(Run("refresh")[0]=="custom")note="\nCodex 项目有自定义修改，未自动更新。请先核对项目配置。";
+          else note="\n请在 Codex 中重开助理项目，以加载新版工具。";
+        }catch{note="\nCodex 项目尚未更新，请从「换机与提醒」重试连接。";}
+      }
+      return "ToKnow "+version+" 已安装。请从开始菜单打开。\n换电脑时先打开「ToKnow 换机与提醒」导入数据。"+note+
+        (result.Length>1?"\n旧版数据库副本保存在 "+result[1]:"");
     }finally{
       if(!published&&Directory.Exists(folder))Directory.Delete(folder,true);
     }
@@ -181,7 +222,9 @@ class ToKnow {
       }else if(!Yes("为当前用户安装或更新 ToKnow？\n请先关闭旧版工作区。个人数据单独保存在用户目录。"))return 0;
       using(var mutex=new Mutex(false,probe?setupLock+".Test":setupLock)){
         if(!Acquire(mutex,0))throw new Exception("另一个安装程序正在运行。");
-        try{Install();}finally{mutex.ReleaseMutex();}
+        string message;
+        try{message=Busy("正在检查程序、备份旧版数据并准备工作区…",Install);}finally{mutex.ReleaseMutex();}
+        if(!probe)Tell(message);
       }
       return 0;
     }catch(Exception e){if(!probe)Tell(e.Message);else File.WriteAllText(Path.Combine(menu,"error.txt"),e.Message);return 1;}
@@ -244,35 +287,73 @@ class ToKnow {
       Tell("请选择不同目录和未使用的文件名，现有文件不会被替换。");return;
     }
     if(!save&&!Yes("仅导入可信的本人备份。新工作区会保留学习记录、档案和待办。若已有数据，将单独恢复供核对。"))return;
-    var result=Run((save?"export ":"import ")+Quote(vault)+" "+Quote(key));
+    var result=Busy(save?"正在导出并核对加密换机包…":"正在验证换机包并恢复到独立目录…",
+      ()=>Run((save?"export ":"import ")+Quote(vault)+" "+Quote(key)));
     if(save){Tell("换机包已保存。请分别传送密钥和数据包，密钥丢失无法解密。原版 PDF 请另行保留。");return;}
-    Tell((result[0]=="installed"?"已接续个人数据。关闭核对窗口后从开始菜单打开 ToKnow。":"已有工作区未变。已另存副本，仅供核对。")+
-      "\n"+result[1]+"\n请核对 Codex 账号。闲时图片分类和额外语义检索已暂停，可在历史对话中重新启用。");
+    Tell((result[0]=="installed"?"已接续个人数据。核对后请从开始菜单打开 ToKnow。\n请核对 Codex 账号。闲时图片分类和额外语义检索已暂停。":
+      "已有工作区未变。可在「换机与提醒」重新打开只读副本。")+
+      "\n"+result[3]+"\n"+result[2]+"\n"+result[1]);
     Process.Start(Node("src\\desk\\start.mjs --managed --review "+Quote(result[1]),true));
+  }
+  static void Reviews(ComboBox list,Button open){
+    var root=new DirectoryInfo(Path.Combine(profile,".toknow","v2"));
+    list.Items.Clear();
+    if(root.Exists)foreach(var dir in root.EnumerateDirectories("review-*")
+      .Where(x=>Regex.IsMatch(x.Name,@"^review-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$")&&
+        (x.Attributes&FileAttributes.ReparsePoint)==0).OrderByDescending(x=>x.CreationTimeUtc)){
+      list.Items.Add(new ReviewEntry{PathName=dir.FullName,Title="导入于 "+dir.CreationTime.ToString("yyyy-MM-dd HH:mm:ss")+"  "+dir.Name.Substring(7,6)});
+    }
+    open.Visible=list.Visible=list.Items.Count>0;
+    if(list.Items.Count>0)list.SelectedIndex=0;
+    list.FindForm().Height=list.Items.Count>0?378:328;
+  }
+  class ReviewEntry {
+    public string PathName,Title;
+    public override string ToString(){return Title;}
   }
   static void Manage(){
     bool launch=false;
     using(var f=new Form{Text="ToKnow · 换机与提醒",Width=440,Height=286,StartPosition=FormStartPosition.CenterScreen}){
       f.AutoScaleMode=AutoScaleMode.Dpi;
+      f.MaximizeBox=false;f.FormBorderStyle=FormBorderStyle.FixedDialog;
+      var list=new ComboBox{Left=24,Top=278,Width=248,DropDownStyle=ComboBoxStyle.DropDownList};
+      var open=new Button{Left=279,Top=272,Width=117,Height=36,Text="核对只读副本"};
+      f.Controls.Add(list);f.Controls.Add(open);
+      open.Click+=delegate{
+        try{
+          var entry=(ReviewEntry)list.SelectedItem;
+          var check=Busy("正在核对副本…",()=>Run("review "+Quote(entry.PathName)));
+          if(Yes("打开这份只读副本？\n"+entry.Title+"\n"+check[2]))
+            Process.Start(Node("src\\desk\\start.mjs --managed --review "+Quote(check[1]),true));
+        }catch(Exception e){Tell(e.Message);}
+      };
+      Reviews(list,open);
       f.Controls.Add(new Label{Left=24,Top=14,Width=385,Height=42,Text="换机前等草稿保存完毕。请分开保管数据包和密钥。\n迁移不会复制登录凭据或电脑上的外部原件。"});
-      string[] labels={"旧电脑 · 导出加密换机包","新电脑 · 导入并核对","启用本机登录提醒","打开 ToKnow"};
+      string[] labels={"旧电脑 · 导出加密换机包","新电脑 · 导入并核对","启用本机登录提醒","连接 Codex 项目","打开 ToKnow"};
       if(File.Exists(LoginPath()))labels[2]="关闭本机登录提醒";
       for(int i=0;i<labels.Length;i++){
         int index=i;
         var b=new Button{Text=labels[i],Left=24,Top=58+42*i,Width=372,Height=36};
         b.Click+=delegate{
           try{
-            f.UseWaitCursor=true;
-            if(index<2)Move(index==0);
+            if(index<2){Move(index==0);if(index==1)Reviews(list,open);}
             else if(index==2)ToggleLogin(b);
+            else if(index==3)ConnectProject();
             else{launch=true;f.Close();}
-          }catch(Exception e){Tell(e.Message);}finally{if(!f.IsDisposed)f.UseWaitCursor=false;}
+          }catch(Exception e){Tell(e.Message);}
         };
         f.Controls.Add(b);
       }
       Application.Run(f);
     }
     if(launch)OpenDesk();
+  }
+  static void ConnectProject(){
+    if(!Yes("准备独立的 Codex 助理项目？\n你在 Codex 中打开并信任该项目后，可通过项目工具读写本机 ToKnow 个人库。\n程序升级会更新未修改的项目说明和工具路径。不会更改全局配置。"))return;
+    var result=Busy("正在准备独立项目…",()=>Run("assistant"));
+    if(result[0]=="custom"){Tell("已有项目文件经过修改，未覆盖。请核对 Assistant 目录下的说明和工具路径。");return;}
+    Tell("在 Codex 中选择「打开项目」，选择即将显示的 Assistant 文件夹，再新建对话。\n"+result[1]+"\n如需换机，请在首次使用前完成导入。");
+    Process.Start(new ProcessStartInfo(result[1]){UseShellExecute=true});
   }
   [STAThread] static int Main(string[] args){
     Application.EnableVisualStyles();

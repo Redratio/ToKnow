@@ -8,7 +8,7 @@ import {legacy} from './legacy.mjs'
 import {data} from './sample-pdf.mjs'
 import {openStore} from '../src/store.mjs'
 import {desk} from '../src/desk/service.mjs'
-import {prepareUpgrade,exportMove,importMove} from '../src/maintenance/transfer.mjs'
+import {prepareUpgrade,exportMove,importMove,reviewCopy} from '../src/maintenance/transfer.mjs'
 import {databaseName,schemaVersion} from '../src/db/database.mjs'
 import {pending} from '../src/recover.mjs'
 import {checkDatabase} from '../src/maintenance/check.mjs'
@@ -99,6 +99,10 @@ test('wrong key and damaged transfer never publish, another import preserves des
       dest.deskState.save({revision:0,text:'新电脑上的草稿',images:[]})
       const again=await importMove(b,vault,key)
       assert.equal(again.status,'separate')
+      assert.deepEqual(reviewCopy(b,again.path).inventory,again.inventory)
+      assert.throws(()=>reviewCopy(a,again.path),/INVALID_REVIEW/)
+      assert.throws(()=>reviewCopy(b,join(b,'learning')),/INVALID_REVIEW/)
+      assert.ok(Number.isSafeInteger(again.stamp))
       assert.ok(again.path.startsWith(join(b,'review-')))
       assert.equal(dest.deskState.load().draft.text,'新电脑上的草稿')
       assert.equal(db.deskState.load().draft,undefined)
@@ -129,7 +133,8 @@ test('a new computer keeps reading position, local-only PDF text, reminder and p
   db.access.pause(true)
   db.close()
   await exportMove(a,vault,key)
-  await importMove(b,vault,key)
+  const result=await importMove(b,vault,key)
+  assert.deepEqual(result.inventory,{turns:0,progress:0,editions:1,daily:1,attachments:0})
   const local=openStore(b,'learning')
   try{
     assert.equal(local.access.paused(),true)
