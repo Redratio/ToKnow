@@ -12,6 +12,7 @@ import {exportMove,importMove} from '../src/maintenance/transfer.mjs'
 
 if(process.argv[2]!=='--use-subscription')throw Error('Explicit subscription opt-in required')
 const version=JSON.parse(readFileSync('package.json')).version
+const correction=process.argv.includes('--correction')
 const setup=resolve('dist','ToKnow-'+version+'-win-x64.exe')
 const root=mkdtempSync(join(tmpdir(),'tk-live-install-'))
 try{
@@ -25,6 +26,15 @@ try{
   const code='TK'+randomBytes(5).toString('hex').toUpperCase()
   const source=openStore(old,'learning')
   try{
+    if(correction){
+      for(const [sourceId,user] of [['old','我喜欢简短回答'],['new','其实我更喜欢详细回答']]){
+        source.archive({sourceId,conversationId:'sample',user,assistant:'好。',policy:'record'})
+        assert.equal(source.profile.fromTurn(sourceId,user).status,'saved')
+      }
+      const current=source.profile.recall({scope:'通用',facet:'回答详略'}).items[0]
+      assert.equal(current.version,2)
+      assert.equal(current.basis,'correction')
+    }
     assert.equal(source.save(operation({topic:'国家电网二批电工类考试',expectedVersion:0,basis:'self_report',
       assistance:'unknown',attempt:'模拟换机验收',nextExercise:'待做练习的核对码为 '+code+'。'})).status,'saved')
   }finally{source.close()}
@@ -38,12 +48,15 @@ try{
     const app=desk(path,{classifier:null,researcher:null})
     try{
       const s=(await app.handle('home',{day:'2031-04-01'})).study
+      const check=process.argv[2]==='correction'
       const answer=await app.handle('ask',{topic:s.topic,version:s.version,
-        text:'我上次学到哪了？只回复待做练习中的核对码，不要出新题，也不要修改进度。'})
+        text:check?'我上次学到哪了？请只回复待做练习的核对码和当前的回答详略偏好，必要时用 read_profile 核对。不要列旧偏好或修改进度。':
+          '我上次学到哪了？只回复待做练习中的核对码，不要出新题，也不要修改进度。'})
       console.log(JSON.stringify({saved:answer.archive==='saved',local:!!answer.local,
+        current:/详细|详尽|细致/.test(answer.text),stale:/简短|精简|简洁/.test(answer.text),
         code:answer.text?.match(/TK[A-F0-9]{10}/)?.[0],error:answer.error,approval:!!answer.approval}))
     }finally{await app.close()}
-  `,fresh],{cwd:build,encoding:'utf8',windowsHide:true,timeout:150000})
+  `,fresh,correction?'correction':'basic'],{cwd:build,encoding:'utf8',windowsHide:true,timeout:150000})
   if(child.status!==0)throw Error('Bundled process failed: '+(child.error?.code??child.status))
   const reply=JSON.parse(child.stdout.trim().split(/\r?\n/).at(-1))
   if(reply.error)throw Error(reply.error)
@@ -51,5 +64,10 @@ try{
   assert.equal(reply.local,false)
   assert.ok(reply.code===code,'Fresh conversation did not return the saved code')
   assert.equal(reply.saved,true)
+  if(correction){
+    assert.equal(reply.current,true,'Current preference missing')
+    assert.equal(reply.stale,false,'Old preference repeated')
+    console.log('Corrected preference survived migration; old value not repeated.')
+  }
   console.log('Real subscription returned the random value only present in the transferred database. Turn archived.')
 }finally{rmSync(root,{recursive:true,force:true,maxRetries:8,retryDelay:250})}

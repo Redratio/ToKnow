@@ -2,42 +2,94 @@
 import assert from 'node:assert/strict'
 import {spawn,spawnSync} from 'node:child_process'
 import {once} from 'node:events'
+import {setTimeout as wait} from 'node:timers/promises'
 import {createInterface} from 'node:readline'
 import {Client} from '@modelcontextprotocol/sdk/client/index.js'
 import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js'
 import {existsSync,mkdirSync,mkdtempSync,readFileSync,writeFileSync,rmSync,renameSync,readdirSync} from 'node:fs'
 import {join,resolve} from 'node:path'
 import {tmpdir} from 'node:os'
+import {createHash} from 'node:crypto'
 import {legacy} from './legacy.mjs'
 import {data as pdf} from './sample-pdf.mjs'
 import {desk} from '../src/desk/service.mjs'
 const version=JSON.parse(readFileSync('package.json')).version
-const exe=resolve('dist','ToKnow-'+version+'-win-x64.exe')
+const previous=process.argv[2]==='--previous'?process.argv[3]:undefined
+if(previous)assert.match(previous,/^\d+\.\d+\.\d+$/)
 const base=mkdtempSync(join(tmpdir(),'tk-release-'))
 const home=q=>join(q,'profile')
 const root=q=>join(home(q),'.toknow','v2')
 const marker='.toknow-install-test'
 const topic='国家电网二批电工类考试'
 const screenshot='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
-function install(q){
+function install(q,expected=version){
+  const exe=resolve('dist','ToKnow-'+expected+'-win-x64.exe')
+  assert.equal(createHash('sha256').update(readFileSync(exe)).digest('hex'),readFileSync(exe+'.sha256','utf8').trim())
   mkdirSync(q,{recursive:true})
   writeFileSync(join(q,marker),'')
   const r=spawnSync(exe,['--probe',q],{windowsHide:true,timeout:120000})
   const fail=join(q,'menu','error.txt')
   if(r.status!==0)throw Error(existsSync(fail)?readFileSync(fail,'utf8'):String(r.error??r.status))
   const [v,id,hash]=readFileSync(join(q,'install','current.txt'),'utf8').trim().split(/\r?\n/)
-  assert.equal(v,version)
+  assert.equal(v,expected)
   assert.match(hash,/^[a-f0-9]{64}$/)
   assert.ok(existsSync(join(q,'menu','ToKnow.lnk')))
   assert.ok(existsSync(join(q,'menu','ToKnow 换机与提醒.lnk')))
   assert.ok(existsSync(join(q,'install','Launch.exe')))
   const registration=readFileSync(join(q,'menu','registration.txt'),'utf8').trim().split(/\r?\n/)
-  assert.deepEqual(registration,[version,'"'+join(q,'install','Launch.exe')+'" --uninstall'])
+  assert.deepEqual(registration,[expected,'"'+join(q,'install','Launch.exe')+'" --uninstall'])
   assert.ok(!existsSync(join(q,'startup','ToKnow 登录提醒.lnk')))
   const bundle=join(q,'install',id)
   assert.ok(!existsSync(join(bundle,'learning','.codex')))
   assert.ok(!existsSync(join(bundle,'test')))
   return bundle
+}
+async function interruptUpgrade(q,previousBuild){
+  const folder=join(q,'install')
+  const current=join(folder,'current.txt')
+  const before=readFileSync(current)
+  const preexisting=new Set(readdirSync(folder))
+  const installer=resolve('dist','ToKnow-'+version+'-win-x64.exe')
+  assert.equal(createHash('sha256').update(readFileSync(installer)).digest('hex'),readFileSync(installer+'.sha256','utf8').trim())
+  const child=spawn(installer,['--probe',q],{windowsHide:true,stdio:'ignore',timeout:60000})
+  const finished=once(child,'exit')
+  let interrupted
+  try{
+    // Kill only our disposable installer, as soon as its private extraction
+    // folder appears. Do not interrupt a child that's already migrating.
+    for(let i=0;i<500&&child.exitCode===null;i++){
+      const stage=readdirSync(folder).find(name=>/^build-[a-f0-9]{32}$/.test(name)&&!preexisting.has(name))
+      if(stage&&!existsSync(join(folder,stage+'.txt'))){
+        interrupted=child.kill()
+        break
+      }
+      await wait(20)
+    }
+  }finally{await finished}
+  assert.equal(interrupted,true)
+  assert.deepEqual(readFileSync(current),before)
+  assert.ok(existsSync(join(q,'menu','ToKnow.lnk')))
+  await assistant(q,previousBuild)
+  console.log('Forced interruption during extraction left the previous build and its MCP project usable')
+}
+function audit(bundle){
+  const records=readFileSync(join(bundle,'release.tsv'),'utf8').trim().split('\n')
+  const names=new Set()
+  for(const record of records){
+    const [sha,name]=record.split('\t')
+    assert.match(sha,/^[0-9a-f]{64}$/)
+    assert.ok(!names.has(name))
+    assert.doesNotMatch(name,/(^|\/)(?:\.\.|\.codex|\.git)(?:\/|$)|\.(?:sqlite|toknow-vault|toknow-key|log)$/i)
+    if(!name.startsWith('node_modules/'))assert.match(name,/^(?:src\/|learning\/(?:AGENTS\.md|memory\.mjs)$|(?:Launch|ToKnow|node)\.exe$|(?:MAINTENANCE|WINDOWS)\.md$|NODE-LICENSE\.txt$|package(?:-lock)?\.json$|version\.txt$)/)
+    assert.equal(createHash('sha256').update(readFileSync(join(bundle,name))).digest('hex'),sha)
+    names.add(name)
+  }
+  for(const item of readdirSync(bundle,{recursive:true,withFileTypes:true})){
+    if(item.isDirectory())continue
+    const name=join(item.parentPath,item.name).slice(bundle.length+1).replaceAll('\\','/')
+    assert.ok(item.isFile()&&(names.has(name)||name==='release.tsv'),name)
+  }
+  console.log('Release manifest verified',names.size,'files')
 }
 function remove(q){
   const helper=join(base,'remove-probe.exe')
@@ -136,8 +188,17 @@ try{
     .run(topic,data.requestId,data.sourceId,JSON.stringify(data))
   old.close()
   renameSync(join(root(a),'study'),join(root(a),'learning'))
-  const first=install(a)
+  const first=install(a,previous)
   console.log('Old schema upgraded and shortcuts created')
+  const shortcut=join(a,'menu','ToKnow.lnk')
+  const other=join(a,'menu','ToKnow 换机与提醒.lnk')
+  const saved=readFileSync(shortcut)
+  const changed=readFileSync(other)
+  writeFileSync(shortcut,changed)
+  assert.throws(()=>install(a),/自定义快捷方式/)
+  assert.deepEqual(readFileSync(shortcut),changed)
+  writeFileSync(shortcut,saved)
+  console.log('Redirected shortcut was left untouched')
   const app=desk(root(a),{demo:true})
   try{
     const r=await app.handle('importBook',{topic,version:1,name:'参考资料.md',bytes:Buffer.from('# 方向\n节选甲\n\n# 节点\n节选乙')})
@@ -146,24 +207,40 @@ try{
     assert.equal((await app.handle('checkpoint',{revision:0,topic,version:1,text:'写到第二步',reader,images:[{url:screenshot}]})).status,'saved')
     await app.handle('add',{day:'2031-04-01',title:'模拟取件',reminder:null})
   }finally{await app.close()}
-  assert.equal(first,install(a))
   assert.equal(run(a,first,'assistant'),'created')
-  writeFileSync(join(first,'src','desk','app.js'),'damaged')
+  if(previous)await interruptUpgrade(a,first)
+  const active=previous?install(a):first
+  if(previous){
+    assert.notEqual(first,active)
+    await assistant(a,active)
+    assert.ok(existsSync(join(first,'node.exe')))
+    const current=join(a,'install','current.txt')
+    const token=readFileSync(current,'utf8')
+    assert.throws(()=>install(a,previous),/取消降级/)
+    assert.equal(readFileSync(current,'utf8'),token)
+    console.log('Actual upgrade and downgrade refusal passed',previous,'->',version)
+  }
+  assert.equal(active,install(a))
+  writeFileSync(join(active,'src','desk','app.js'),'damaged')
   const updated=install(a)
-  assert.notEqual(first,updated)
+  assert.notEqual(active,updated)
   await assistant(a,updated)
+  assert.ok(!existsSync(join(a,'install','Assistant','.codex','auth.json')))
   assert.ok(readFileSync(join(updated,'src','desk','app.js')).length>1000)
   const config=join(a,'install','current.txt')
   const current=readFileSync(config,'utf8')
-  const future=current.replace(version,'999.0.0')
-  writeFileSync(config,future)
-  assert.throws(()=>install(a),/取消降级/)
-  assert.equal(readFileSync(config,'utf8'),future)
-  writeFileSync(config,current)
+  if(!previous){
+    const future=current.replace(version,'999.0.0')
+    writeFileSync(config,future)
+    assert.throws(()=>install(a),/取消降级/)
+    assert.equal(readFileSync(config,'utf8'),future)
+    writeFileSync(config,current)
+  }
   console.log('Failed setup retry, repair and downgrade refusal passed')
   const vault=join(base,'移动存储.toknow-vault'),key=join(a,'独立密钥.toknow-key')
   assert.equal(run(a,updated,'export',vault,key),'exported')
   const fresh=install(b)
+  audit(fresh)
   const check=spawnSync(join(fresh,'node.exe'),['--input-type=module','-e',`
     import {desktopBook} from './src/book-file.mjs'
     import {readFileSync} from 'node:fs'
@@ -201,7 +278,7 @@ try{
   remove(a)
   assert.ok(!existsSync(join(updated,'node.exe')))
   assert.equal(readFileSync(note,'utf8'),'保留')
-  assert.equal(readFileSync(join(first,'src','desk','app.js'),'utf8'),'damaged')
+  assert.equal(readFileSync(join(active,'src','desk','app.js'),'utf8'),'damaged')
   assert.ok(existsSync(join(a,'install','Assistant','AGENTS.md')))
   const repaired=install(a)
   await assistant(a,repaired)

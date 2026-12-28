@@ -7,10 +7,12 @@ import {DatabaseSync} from 'node:sqlite'
 import {legacy} from './legacy.mjs'
 import {data} from './sample-pdf.mjs'
 import {openStore} from '../src/store.mjs'
+import {operation} from '../src/modules/approval.mjs'
 import {desk} from '../src/desk/service.mjs'
 import {prepareUpgrade,exportMove,inspectMove,importMove,reviewCopy} from '../src/maintenance/transfer.mjs'
 import {databaseName,schemaVersion} from '../src/db/database.mjs'
-import {pending} from '../src/recover.mjs'
+import {pending,recover} from '../src/recover.mjs'
+import {dispatch} from '../src/notifications.mjs'
 import {checkDatabase} from '../src/maintenance/check.mjs'
 import {backupDue,verifyTransfer,recoveryKey} from '../src/maintenance/vault.mjs'
 
@@ -183,6 +185,70 @@ test('read-back checks the stored data blocks even when the point list is intact
   assert.throws(()=>verifyTransfer(vault,bytes,'learning',point),/DAMAGED_VAULT/)
   await assert.rejects(importMove(b,vault,key),/DAMAGED_VAULT/)
   assert.ok(!existsSync(file(b)))
+})
+test('a hinted answer keeps its assessment, both editions and pending citation checks after a move',async t=>{
+  const {a,b,vault,key}=setup(t)
+  const old=openStore(a,'learning')
+  const book={key:'grid-example',title:'参考方向样本',format:'pdf',topics:[topic],source:'合成验收',share:true}
+  const body='第一章 电路\n第一节 参考方向\n样本标记甲\n条件 A\n\f第二节 等效电路\n样本标记乙\n'
+  const node='参考方向'
+  let uid,pins
+  try{
+    uid=old.library.put({...book,expectedVersion:0,body,edition:'第一版'}).uid
+    const citations=[
+      {uid,version:1,section:2,role:'exercise',kind:'adapted',quote:'样本标记甲'},
+      {uid,version:1,section:3,role:'nextExercise',kind:'reference',quote:'样本标记乙'}]
+    assert.equal(old.save(operation({topic,expectedVersion:0,exercise:'原练习',nextExercise:'后续练习',
+      attempt:'提示后完成',assistance:'hint',basis:'observed',course:{scope:'模拟',nodes:[{name:node}],sources:[]},
+      assessment:{node,result:'correct',support:'提示后完成'},citations})).status,'saved')
+    assert.equal(old.library.put({...book,expectedVersion:1,body:body.replace('条件 A','条件 B'),edition:'第二版'}).version,2)
+    pins=old.conversation().review({topic,needsCheck:true}).entries
+    assert.deepEqual(pins[0].sources.map(s=>s.outcome),['changed','unchanged'])
+    await exportMove(a,vault,key)
+  }finally{old.close()}
+  assert.equal((await importMove(b,vault,key)).inventory.editions,2)
+  const dest=openStore(b,'learning')
+  try{
+    const restored=dest.conversation().review({topic,needsCheck:true}).entries
+    assert.deepEqual(restored,pins)
+    assert.equal(restored[0].sources[0].original.version,1)
+    assert.equal(dest.resume({topic}).assistance,'hint')
+    for(const version of [1,2]){
+      const r=dest.library.read({uid,version,topic,section:2})
+      assert.ok(r.quote.includes(version===1?'条件 A':'条件 B'))
+    }
+  }finally{dest.close()}
+})
+test('login after transfer delivers only outstanding reminders and remains idle once acknowledged',async t=>{
+  const {a,b,key,vault}=setup(t)
+  const old=openStore(a,'learning')
+  const first=Date.parse('2098-03-07T10:00:00+08:00')
+  const second=first+3600000
+  const task=(title,time)=>({title,category:'task',due:new Date(time).toISOString(),remindAt:new Date(time).toISOString()})
+  try{
+    old.daily.create(task('已经提醒',first))
+    old.daily.create(task('尚未提醒',second))
+    assert.equal(await dispatch(old.attention,()=>{},()=>first),'submitted')
+    await exportMove(a,vault,key)
+  }finally{old.close()}
+  assert.equal(inspectMove(b,vault,key).inventory.reminders,1)
+  await importMove(b,vault,key)
+  const sent=[]
+  const deliver=options=>sent.push(options)
+  const start=async(dir,name)=>{
+    const dest=openStore(dir,name),other=openStore(dir,name)
+    try{
+      assert.equal(dest.attention.next(),second)
+      assert.equal(await dispatch(dest.attention,deliver,()=>second-1),'idle')
+      await Promise.all([dest,other].map(client=>dispatch(client.attention,deliver,()=>second)))
+      return true
+    }finally{other.close();dest.close()}
+  }
+  assert.equal(await recover(b,'learning',{start}),'running')
+  assert.deepEqual(sent,[{center:false}])
+  assert.equal(await recover(b,'learning',{start:assert.fail}),'idle')
+  // The old machine is independent; the UI must advise disabling it.
+  assert.equal(pending(a,'learning'),true)
 })
 test('a new computer keeps reading position, local-only PDF text, reminder and paused state',async t=>{
   const {a,b,key,vault}=setup(t)

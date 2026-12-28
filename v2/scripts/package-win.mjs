@@ -7,6 +7,8 @@ const cwd=fileURLToPath(new URL('../',import.meta.url))
 process.chdir(cwd)
 if(process.platform!=='win32'||process.arch!=='x64')throw Error('WINDOWS_X64_REQUIRED')
 const {version}=JSON.parse(readFileSync('package.json'))
+if(!/^\d+\.\d+\.\d+$/.test(version)||version!==JSON.parse(readFileSync('package-lock.json')).version)
+  throw Error('INVALID_RELEASE_VERSION')
 const run=(file,args,dir=cwd)=>execFileSync(file,args,{cwd:dir,stdio:'inherit',windowsHide:true})
 const deps=resolve('.tmp/bundle')
 mkdirSync(deps,{recursive:true})
@@ -20,11 +22,20 @@ mkdirSync(out,{recursive:true})
 const stage=mkdtempSync(resolve('.tmp/pack-'))
 const app=join(stage,'app'),zip=join(stage,'app.zip')
 const csc=join(process.env.WINDIR,'Microsoft.NET/Framework64/v4.0.30319/csc.exe')
+const info=join(stage,'Release.cs')
 function compile(path,args=[]){
   run(csc,['/nologo','/codepage:65001','/platform:x64','/target:winexe','/optimize+','/out:'+path,
-    '/reference:System.IO.Compression.dll','/reference:System.IO.Compression.FileSystem.dll',...args,resolve('scripts/Windows.cs'),resolve('scripts/Maintenance.cs')])
+    '/reference:System.IO.Compression.dll','/reference:System.IO.Compression.FileSystem.dll',...args,info,resolve('scripts/Windows.cs'),resolve('scripts/Maintenance.cs')])
 }
 try{
+  writeFileSync(info,[
+    'using System.Reflection;',
+    '[assembly: AssemblyTitle("ToKnow")]',
+    '[assembly: AssemblyProduct("ToKnow")]',
+    '[assembly: AssemblyVersion("'+version+'.0")]',
+    '[assembly: AssemblyFileVersion("'+version+'.0")]',
+    '[assembly: AssemblyInformationalVersion("'+version+'")]'
+  ].join('\n'))
   const files=execFileSync('git',['ls-files','-z','--','src'],{encoding:'utf8'}).split('\0').filter(Boolean)
   for(const f of [...files,'package.json','package-lock.json','learning/AGENTS.md','learning/memory.mjs','MAINTENANCE.md','WINDOWS.md']){
     if(!/\.(mjs|js|css|html|sql|json|md)$/.test(f))throw Error('UNEXPECTED_INPUT')

@@ -88,12 +88,16 @@ partial class ToKnow {
       return output.Result.Trim().Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries);
     }
   }
+  static bool OwnLink(dynamic link,string args){
+    return link.Description==marker&&link.Arguments==args&&
+      String.Equals(link.TargetPath,Path.Combine(install,"Launch.exe"),StringComparison.OrdinalIgnoreCase);
+  }
   static void Link(string folder,string name,string args,bool refreshOnly){
     string file=Path.Combine(folder,name+".lnk");
     if(refreshOnly&&!File.Exists(file))return;
     dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
     dynamic link=shell.CreateShortcut(file);
-    if(File.Exists(file)&&link.Description!=marker)throw new Exception("同名快捷方式已存在，未覆盖。");
+    if(File.Exists(file)&&!OwnLink(link,args))throw new Exception("同名快捷方式已存在，未覆盖。");
     link.Description=marker;link.TargetPath=Path.Combine(install,"Launch.exe");
     link.WorkingDirectory=install;link.Arguments=args;link.Save();
   }
@@ -122,11 +126,11 @@ partial class ToKnow {
     }
   }
 #elif SETUP
-  static void EnsureLinkAvailable(string dir,string name){
+  static void EnsureLinkAvailable(string dir,string name,string args){
     string path=Path.Combine(dir,name+".lnk");
     if(!File.Exists(path))return;
     dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-    if(shell.CreateShortcut(path).Description!=marker)throw new Exception("已有同名的其他快捷方式，已停止更新。");
+    if(!OwnLink(shell.CreateShortcut(path),args))throw new Exception("已有同名或自定义快捷方式，已停止更新。");
   }
   static bool Identical(string staged,string active){
     if(!Directory.Exists(active))return false;
@@ -151,9 +155,9 @@ partial class ToKnow {
         throw new Exception("请先关闭 ToKnow 页面，等 15 秒后重试。");
       }
     }
-    EnsureLinkAvailable(menu,"ToKnow");
-    EnsureLinkAvailable(menu,"ToKnow 换机与提醒");
-    EnsureLinkAvailable(startup,"ToKnow 登录提醒");
+    EnsureLinkAvailable(menu,"ToKnow","");
+    EnsureLinkAvailable(menu,"ToKnow 换机与提醒","--manage");
+    EnsureLinkAvailable(startup,"ToKnow 登录提醒","--login");
     CheckRegistration();
     Directory.CreateDirectory(install);
     string current=Path.Combine(install,"current.txt");
@@ -173,6 +177,7 @@ partial class ToKnow {
         using(var archive=new ZipArchive(stream,ZipArchiveMode.Read))archive.ExtractToDirectory(folder);
       }
       var version=new Version(File.ReadAllText(Path.Combine(folder,"version.txt")));
+      if(version.ToString()!=Application.ProductVersion)throw new Exception("安装包版本信息不一致，请重新获取。");
       string reuse=null;
       if(File.Exists(current)){
         var old=File.ReadAllLines(current);
@@ -267,8 +272,7 @@ partial class ToKnow {
     if(File.Exists(LoginPath())){
       dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
       dynamic link=shell.CreateShortcut(LoginPath());
-      if(link.Description!=marker||link.Arguments!="--login"||
-        !String.Equals(link.TargetPath,Path.Combine(install,"Launch.exe"),StringComparison.OrdinalIgnoreCase))
+      if(!OwnLink(link,"--login"))
         throw new Exception("此快捷方式不属于当前安装，未修改。");
       File.Delete(LoginPath());
       button.Text="启用本机登录提醒";

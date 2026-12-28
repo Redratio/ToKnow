@@ -41,8 +41,7 @@ partial class ToKnow {
     if(!File.Exists(path)||!Plain(path))return;
     dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
     dynamic link=shell.CreateShortcut(path);
-    if(link.Description==marker&&link.Arguments==args&&
-      String.Equals(link.TargetPath,Path.Combine(install,"Launch.exe"),StringComparison.OrdinalIgnoreCase))File.Delete(path);
+    if(OwnLink(link,args))File.Delete(path);
   }
   // Only literal package paths may be removed. Never enumerate user files
   // recursively, follow directory junctions or remove modified resources.
