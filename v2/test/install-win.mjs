@@ -1,6 +1,8 @@
 // Run the actual Windows installer in isolated profiles. No global shortcuts.
 import assert from 'node:assert/strict'
-import {spawnSync} from 'node:child_process'
+import {spawn,spawnSync} from 'node:child_process'
+import {once} from 'node:events'
+import {createInterface} from 'node:readline'
 import {existsSync,mkdirSync,mkdtempSync,readFileSync,writeFileSync,rmSync,renameSync} from 'node:fs'
 import {join,resolve} from 'node:path'
 import {tmpdir} from 'node:os'
@@ -20,9 +22,13 @@ function install(q){
   const r=spawnSync(exe,['--probe',q],{windowsHide:true,timeout:120000})
   const fail=join(q,'menu','error.txt')
   if(r.status!==0)throw Error(existsSync(fail)?readFileSync(fail,'utf8'):String(r.error??r.status))
-  const [v,id]=readFileSync(join(q,'install','current.txt'),'utf8').trim().split(/\r?\n/)
+  const [v,id,hash]=readFileSync(join(q,'install','current.txt'),'utf8').trim().split(/\r?\n/)
   assert.equal(v,version)
+  assert.match(hash,/^[a-f0-9]{64}$/)
   assert.ok(existsSync(join(q,'menu','ToKnow.lnk')))
+  assert.ok(existsSync(join(q,'menu','ToKnow 换机与提醒.lnk')))
+  assert.ok(existsSync(join(q,'install','Launch.exe')))
+  assert.ok(!existsSync(join(q,'startup','ToKnow 登录提醒.lnk')))
   const bundle=join(q,'install',id)
   assert.ok(!existsSync(join(bundle,'learning','.codex')))
   assert.ok(!existsSync(join(bundle,'test')))
@@ -33,6 +39,42 @@ function run(q,bundle,...args){
     cwd:bundle,env:{...process.env,USERPROFILE:home(q)},encoding:'utf8',windowsHide:true,timeout:60000})
   assert.equal(r.status,0,r.stderr)
   return r.stdout.trim().split(/\r?\n/)[0]
+}
+async function managedDesk(q,bundle,review){
+  const args=['src/desk/start.mjs','--managed','--no-open']
+  if(review)args.push('--review',join(root(q),'learning'))
+  const child=spawn(join(bundle,'node.exe'),args,{cwd:bundle,windowsHide:true,
+    env:{...process.env,USERPROFILE:home(q),PATH:join(q,'empty')},timeout:45000})
+  const exit=once(child,'exit')
+  const log=createInterface({input:child.stdout})
+  let live
+  try{
+    for await(const line of log){
+      if(!line.startsWith('http://127.0.0.1:'))continue
+      const {origin,hash}=new URL(line)
+      const post=(action,payload={},signal)=>fetch(origin+'/'+action,{method:'POST',signal,body:JSON.stringify(payload),
+        headers:{authorization:'Bearer '+hash.slice(1),origin,'content-type':'application/json'}})
+      live=new AbortController()
+      const response=await post('presence',{},live.signal)
+      assert.equal(response.status,200)
+      const home=await (await post('home',{day:'2031-04-01'})).json()
+      assert.equal(home.managed,true)
+      assert.equal(!!home.review,review)
+      assert.equal(home.study.topic,topic)
+      const state=await (await post('restore')).json()
+      assert.equal(state.draft.text,'写到第二步')
+      assert.match((await (await post('material',state.draft.reader)).json()).quote,/节选乙/)
+      if(!review)child.stdin.write('open\n')
+      live.abort()
+      break
+    }
+    assert.ok(live,'Packaged desk never started')
+    assert.equal((await exit)[0],0)
+  }finally{
+    live?.abort()
+    if(child.exitCode===null&&child.signalCode===null)child.kill()
+    await exit
+  }
 }
 try{
   const a=join(base,'旧电脑 A'),b=join(base,'新电脑 B')
@@ -54,7 +96,7 @@ try{
     await app.handle('add',{day:'2031-04-01',title:'模拟取件',reminder:null})
   }finally{await app.close()}
   const updated=install(a)
-  assert.notEqual(first,updated)
+  assert.equal(first,updated)
   const vault=join(base,'移动存储.toknow-vault'),key=join(a,'独立密钥.toknow-key')
   assert.equal(run(a,updated,'export',vault,key),'exported')
   const fresh=install(b)
@@ -79,4 +121,6 @@ try{
     assert.match((await copy.handle('material',draft.reader)).quote,/节选乙/)
   }finally{await copy.close()}
   console.log('Reinstall, clean install, encrypted transfer, conflict isolation and learning resume passed')
+  await Promise.all([managedDesk(a,updated,false),managedDesk(b,fresh,true)])
+  console.log('Bundled desktop and read-only review both released after last disconnect')
 }finally{rmSync(base,{recursive:true,force:true,maxRetries:6})}

@@ -3,7 +3,7 @@ import {randomBytes} from 'node:crypto'
 import {readFileSync,readdirSync} from 'node:fs'
 import {readFile} from 'node:fs/promises'
 
-export async function serve(service){
+export async function serve(service,{onIdle,graceMs=15000,initialMs=90000}={}){
   const key=randomBytes(32).toString('base64url')
   const cmapDir=new URL('../../node_modules/pdfjs-dist/cmaps/',import.meta.url)
   const pdfAssets=new Map(readdirSync(cmapDir).filter(name=>name.endsWith('.bcmap'))
@@ -17,7 +17,17 @@ export async function serve(service){
     '/resume.js':'resume.js',
     '/md.js':'../../node_modules/markdown-it/dist/browser/markdown-it.umd.min.js'
   }).map(([route,file])=>[route,readFileSync(new URL(file,import.meta.url))]))
-  let host
+  let host,timer,openViews=0,requests=0,closing=false
+  // Only the installed launcher owns this lifecycle. One open response per
+  // browser page avoids timers/writes on the client and tolerates a refresh.
+  function arm(delay=graceMs){
+    if(!onIdle||closing)return
+    clearTimeout(timer)
+    if(!openViews&&!requests)timer=setTimeout(()=>{
+      if(service.active?.())arm()
+      else onIdle()
+    },delay)
+  }
   const server=createServer(async(req,res)=>{
     res.setHeader('Cache-Control','no-store')
     res.setHeader('Referrer-Policy','no-referrer')
@@ -35,6 +45,17 @@ export async function serve(service){
     if(req.method!=='POST' || req.headers.origin!=='http://'+host ||
        req.headers.authorization!=='Bearer '+key || req.headers['content-type']!==(book?'application/octet-stream':'application/json'))
       return send(403,'{}')
+    if(onIdle&&req.url==='/presence'){
+      req.resume()
+      openViews++
+      clearTimeout(timer)
+      res.once('close',()=>{openViews--;arm()})
+      res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store'})
+      res.write(': connected\n\n')
+      return
+    }
+    requests++
+    clearTimeout(timer)
     try {
       const chunks=[]
       let bytes=0
@@ -46,10 +67,17 @@ export async function serve(service){
       const body=book?{...JSON.parse(decodeURIComponent(req.headers['x-book'])),bytes:Buffer.concat(chunks)}:
         JSON.parse(Buffer.concat(chunks).toString())
       const result=await service.handle(req.url.slice(1),body)
+      if(onIdle&&req.url==='/home')result.managed=true
       send(200,JSON.stringify(result))
     } catch {send(400,JSON.stringify({error:'操作未完成，请核对输入或刷新。'}))}
+    finally{requests--;arm()}
   })
   await new Promise((resolve,reject)=>server.once('error',reject).listen(0,'127.0.0.1',resolve))
   host='127.0.0.1:'+server.address().port
-  return {url:'http://'+host+'/#'+key,async close(){server.close();server.closeAllConnections();await service.close()}}
+  arm(initialMs)
+  return {url:'http://'+host+'/#'+key,reopening:()=>arm(initialMs),async close(){
+    if(closing)return
+    closing=true;clearTimeout(timer)
+    server.close();server.closeAllConnections();await service.close()
+  }}
 }

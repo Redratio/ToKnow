@@ -15,6 +15,26 @@ async function api(action,data={}){
   return r.json()
 }
 function notice(s=''){$('notice').textContent=s}
+let managed=false,presence,hiddenPage=false
+async function keepOpen(){
+  if(!managed||presence||hiddenPage)return
+  const controller=new AbortController()
+  presence=controller
+  try{
+    const r=await fetch('/presence',{method:'POST',headers:{Authorization:'Bearer '+key,
+      'Content-Type':'application/json'},body:'{}',signal:controller.signal})
+    if(!r.ok)throw Error()
+    const stream=r.body.getReader()
+    while(!(await stream.read()).done){ /* No polling while a page is open. */ }
+  }catch{ /* A navigation closes the connection, too. */ }
+  if(presence!==controller)return
+  presence=undefined
+  if(!hiddenPage)notice('工作区连接已断开，请保留未保存的输入，再从开始菜单打开 ToKnow。')
+}
+window.addEventListener('pagehide',()=>{
+  hiddenPage=true;presence?.abort();presence=undefined
+})
+window.addEventListener('pageshow',()=>{hiddenPage=false;keepOpen()})
 window.onunhandledrejection=e=>{notice(e.reason?.message??'操作未完成。')}
 const modal=$('modal'),content=$('content'),text=$('text')
 function open(title,...body){
@@ -60,6 +80,7 @@ function updateButtons(){
 async function refresh(agendaOnly=false){
   const turn=++stamp
   const r=await api(agendaOnly?'agenda':'home',{day})
+  if(r.managed){managed=true;keepOpen()}
   if(turn!==stamp)return
   if(agendaOnly && paused===r.paused)return drawAgenda(r)
   if(agendaOnly)return refresh()

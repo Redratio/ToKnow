@@ -2,6 +2,7 @@ import {mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join,isAbsolute} from 'node:path'
 import {spawn} from 'node:child_process'
+import {createInterface} from 'node:readline'
 import {root,workspace} from '../paths.mjs'
 import {openStore} from '../store.mjs'
 import {operation} from '../modules/approval.mjs'
@@ -43,11 +44,25 @@ if(demo){
     anchor:store.objects.locate('turn','demo').uid})
   store.close()
 }
-const app=await serve(desk(dataDir,{demo,review}))
-console.log('ToKnow '+(review?'恢复核对 · 只读':demo?'本机演示':'本机工作区')+' · Ctrl+C 退出\n'+app.url)
-if(!process.argv.includes('--no-open') && process.platform==='win32')
-  spawn('rundll32.exe',['url.dll,FileProtocolHandler',app.url],{windowsHide:true,stdio:'ignore'}).on('error',()=>console.log('请用上面的地址打开。'))
+const managed=process.argv.includes('--managed')
+const headless=process.argv.includes('--no-open')
+const app=await serve(desk(dataDir,{demo,review}),managed?{onIdle:stop}:{})
+if(!managed||headless)console.log('ToKnow '+(review?'恢复核对 · 只读':demo?'本机演示':'本机工作区')+' · Ctrl+C 退出\n'+app.url)
+function show(){
+  app.reopening()
+  if(!headless&&process.platform==='win32')
+    spawn(join(process.env.SystemRoot,'System32','rundll32.exe'),['url.dll,FileProtocolHandler',app.url],{windowsHide:true,stdio:'ignore'})
+      .on('error',()=>{if(managed){process.exitCode=1;stop()}else console.log('请用上面的地址打开。')})
+}
+let control
+if(managed&&!review){
+  control=createInterface({input:process.stdin})
+  control.on('line',line=>{if(line==='open')show()})
+}
+show()
 async function stop(){
+  control?.close()
+  if(control)process.stdin.destroy()
   await app.close()
   if(demo) rmSync(dataDir,{recursive:true,force:true,maxRetries:4})
 }

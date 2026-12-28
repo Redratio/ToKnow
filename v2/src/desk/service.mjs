@@ -482,7 +482,7 @@ export function desk(dataDir,{demo=false,review=false,transport,classifier=demo|
       },q.requestId)
     }
   }
-  return {handle,async close(){
+  return {handle,active:()=>busy||!!importer||!!pending,async close(){
     if(closed)return
     closed=true
     await importer?.terminate()

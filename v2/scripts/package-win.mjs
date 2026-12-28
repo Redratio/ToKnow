@@ -26,7 +26,7 @@ function compile(path,args=[]){
 }
 try{
   const files=execFileSync('git',['ls-files','-z','--','src'],{encoding:'utf8'}).split('\0').filter(Boolean)
-  for(const f of new Set([...files,'src/maintenance/release.mjs','src/maintenance/transfer.mjs','package.json','package-lock.json','learning/AGENTS.md','learning/memory.mjs','MAINTENANCE.md'])){
+  for(const f of [...files,'package.json','package-lock.json','learning/AGENTS.md','learning/memory.mjs','MAINTENANCE.md']){
     if(!/\.(mjs|js|css|html|sql|json|md)$/.test(f))throw Error('UNEXPECTED_INPUT')
     mkdirSync(dirname(join(app,f)),{recursive:true})
     copyFileSync(f,join(app,f))
@@ -36,9 +36,12 @@ try{
   copyFileSync(process.execPath,join(app,'node.exe'))
   writeFileSync(join(app,'version.txt'),version)
   compile(join(app,'ToKnow.exe'))
+  compile(join(app,'Launch.exe'),['/define:STUB'])
   run('tar.exe',['-a','-cf',zip,'.'],app)
+  const checksum=join(stage,'sha256.txt')
+  writeFileSync(checksum,createHash('sha256').update(readFileSync(zip)).digest('hex'))
   const setup=join(out,'ToKnow-'+version+'-win-x64.exe')
-  compile(setup,['/define:SETUP','/resource:'+zip+',payload'])
+  compile(setup,['/define:SETUP','/resource:'+zip+',payload','/resource:'+checksum+',checksum'])
   const sha=createHash('sha256').update(readFileSync(setup)).digest('hex')
   writeFileSync(setup+'.sha256',sha+'\n')
   console.log(setup,sha)
