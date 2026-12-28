@@ -70,8 +70,10 @@ function updateButtons(){
   for(const id of ['save','pause','go','check','reuse','find']) $(id).disabled=busy
   $('find').hidden=paused
   $('plus').hidden=paused
-  $('quickTask').hidden=$('completed').hidden=paused||review
-  $('quickTask').disabled=$('completed').disabled=busy
+  for(const id of ['quickTask','completed','jot','backlog']){
+    $(id).hidden=paused||review
+    $(id).disabled=busy
+  }
   if(review){
     for(const id of ['attach','send','save','go','check','reuse','pause','plus'])$(id).hidden=true
     text.readOnly=true
@@ -128,6 +130,8 @@ async function refresh(agendaOnly=false){
   if(!paused && !ready && !restoring)await restoreDesk()
 }
 function drawAgenda(r){
+  $('carry').hidden=true
+  $('carry').replaceChildren()
   const d=new Date(day+'T12:00:00')
   $('number').textContent=day.slice(-2)
   $('weekday').textContent=d.toLocaleDateString('zh-CN',{weekday:'long'})
@@ -147,13 +151,51 @@ function drawAgenda(r){
   }
   paint()
 }
-function navigate(value){day=value;$('receipt').replaceChildren();refresh(true)}
+async function navigate(value){
+  day=value;$('receipt').replaceChildren()
+  await refresh(true)
+  const current=stamp
+  const free=()=>current===stamp&&day===iso()&&ready&&!busy&&!review&&!paused&&!modal.open&&
+    !document.hidden&&!document.body.classList.contains('focus')&&$('reader').hidden&&!text.value.trim()&&!hasAttachments()
+  if(!free())return
+  const {suggestion:t}=await api('agendaOffer')
+  if(!t||!free())return
+  const box=$('carry')
+  const actions=node('div',null,'carryActions')
+  actions.append(button('完成',()=>complete(t)))
+  if(canPlace(t))actions.append(placeButton(t))
+  actions.append(button('略过',()=>{box.hidden=true;box.replaceChildren()}))
+  box.replaceChildren(node('small',t.reason),button(t.title,()=>taskDialog(t)),actions)
+  box.hidden=false
+}
 for(const [id,offset] of [['prev',-1],['next',1]])$(id).onclick=()=>{
   const d=new Date(day+'T12:00:00');d.setDate(d.getDate()+offset);navigate(iso(d))
 }
 $('today').onclick=()=>navigate(iso())
 $('calendar').onclick=()=>$('day').showPicker()
 $('day').onchange=e=>{if(e.target.value)navigate(e.target.value)}
+const canPlace=t=>!t.remindAt&&(!t.due||t.due.length===10)
+function placeButton(t){
+  const place=button('放到今天',async()=>{
+    place.disabled=true
+    const today=iso()
+    const setDate=(version,day)=>api('reschedule',{uid:t.uid,version,day,reminder:null})
+    const r=await setDate(t.version,today)
+    if(modal.open&&place.isConnected)modal.close()
+    if(r.status==='saved')day=today
+    await refresh(true)
+    if(paused)return
+    const box=$('receipt')
+    if(r.status!=='saved'){box.textContent=status(r);return}
+    box.replaceChildren('已放到今天 · '+t.title,button('撤销',async()=>{
+      const result=await setDate(r.version,t.due??null)
+      box.textContent=result.status==='saved'?'已恢复原安排':status(result)
+      await refresh(true)
+    }))
+  })
+  place.setAttribute('aria-label','放到今天 '+t.title)
+  return place
+}
 async function complete(t){
   if(t.remindAt && !await confirmAction('完成待办',t.title+'\n将取消提醒。撤销完成不会重新开启提醒。','完成'))return
   const r=await api('edit',{uid:t.uid,version:t.version,done:true})
@@ -176,10 +218,16 @@ function taskDialog(item,quick=false){
   const initialDay=quick?iso():day
   const [name,title]=field('待办','text',item?.title??'')
   title.maxLength=180
-  const [date,input]=field('截止日期','date',item?item.due?.slice(0,10)??'':initialDay)
+  const [date,input]=field('截止日期（留空待定）','date',item?item.due?.slice(0,10)??'':initialDay)
   const [clock,time]=field('截止时间（可选）','time',item?.due?.slice(11,16)??'')
   const deadline=node('div',null,'scheduleFields')
   deadline.append(date,clock)
+  const undated=button('日期待定',()=>{
+    input.value=time.value=''
+    describe()
+    title.focus()
+  })
+  deadline.append(undated)
   const label=node('label','提醒'),mode=node('select')
   mode.setAttribute('aria-label','提醒')
   for(const [key,text] of [['none',item?.remindAt?'取消提醒':'不提醒'],['due','截止时提醒'],['custom','另外选时间']]){
@@ -196,6 +244,7 @@ function taskDialog(item,quick=false){
   const error=node('span','','warn')
   error.setAttribute('role','alert')
   function describe(){
+    undated.hidden=!input.value||mode.value!=='none'||!!item?.remindAt
     separate.hidden=mode.value!=='custom'
     error.textContent=''
     hint.textContent=mode.value==='custom'?'调整截止时间时，提醒时间保持不变。':mode.value==='due'?'改期时，提醒跟着截止时间移动。':item?.remindAt?'保存后将取消原提醒。':''
@@ -215,7 +264,7 @@ function taskDialog(item,quick=false){
   for(const control of [input,time,when,hour])control.oninput=describe
   describe()
   const submit=button(item?'保存修改':'添加',async()=>{
-    if(!title.value.trim()||!item&&!input.value){error.textContent='请填写待办和日期。';return}
+    if(!title.value.trim()){error.textContent='请填写待办。';return}
     if(mode.value==='custom'&&(!when.value||!hour.value)){error.textContent='请填完整提醒日期和时间。';return}
     if(mode.value==='due'&&(!input.value||!time.value)){error.textContent='请先设置截止日期和时刻。';return}
     const reminder=mode.value==='custom'?{day:when.value,time:hour.value}:mode.value==='due'?'due':null
@@ -233,11 +282,12 @@ function taskDialog(item,quick=false){
     if(r.status!=='saved'){error.textContent=status(r);return}
     modal.close()
     const remindDay=reminder==='due'?data.day:reminder?.day
-    if(!quick)day=day===remindDay?day:data.day??remindDay
+    if(!quick)day=day===remindDay?day:data.day??remindDay??day
     $('receipt').textContent=r.background==='unavailable'?'已保存，提醒后台未启动。':
       r.remindAt&&demo?'演示已保存，不会通知。':r.remindAt&&r.background==='running'?'已保存，提醒服务运行中。':
       item?.remindAt&&!r.remindAt?'已取消提醒，保留待办。':item?'已修改':'已添加'
-    if(quick)notice($('receipt').textContent+' · '+data.day+' '+title.value.trim())
+    if(!data.day&&!remindDay)$('receipt').textContent='已保存到「逾期与未定」'
+    if(quick)notice($('receipt').textContent+' · '+(data.day??remindDay??'日期未定')+' '+title.value.trim())
     await refresh(true)
   },'primary')
   open(item?'调整待办':'添加待办',name,deadline,label,separate,hint,error,submit)
@@ -249,7 +299,79 @@ function quickTask(){
   if(ready&&!busy&&!paused&&!review&&!modal.open)taskDialog(null,true)
 }
 $('quickTask').onclick=quickTask
+$('jot').onclick=()=>{
+  if(paused||review||modal.open||busy)return
+  const note=node('textarea'),message=node('small','只记笔记，不添加待办或提醒。')
+  note.maxLength=1500
+  note.setAttribute('aria-label','笔记内容')
+  note.placeholder='写下想法…  Ctrl + Enter 保存'
+  const save=button('保存笔记',async()=>{
+    if(!note.value.trim()){note.focus();return}
+    save.disabled=note.readOnly=true
+    try{
+      const r=await api('note',{text:note.value})
+      if(!note.isConnected)return
+      if(!['saved','duplicate'].includes(r.status)){message.textContent=status(r);return}
+      modal.close()
+      notice(r.status==='saved'?'已存到随手记':'随手记里已有这条笔记')
+    }catch{message.textContent='保存结果未知，请先查看已有笔记。'}
+    finally{save.disabled=note.readOnly=false}
+  },'primary')
+  const list=node('div'),filter=node('input'),more=button('更早的笔记',()=>load(before))
+  filter.type='search';filter.maxLength=180;filter.placeholder='查找笔记'
+  filter.setAttribute('aria-label','查找笔记')
+  let before,seq=0,timer
+  async function load(cursor){
+    const id=++seq
+    const page=await api('notes',{before:cursor,text:filter.value.trim()||undefined})
+    if(!list.isConnected||id!==seq)return
+    if(page.paused){modal.close();await refresh();return}
+    if(!cursor)list.replaceChildren()
+    for(const n of page.items??[]){
+      const body=n.detail.startsWith(n.title)?n.detail:[n.title,n.detail].filter(Boolean).join('\n')
+      list.append(node('div',body,'noteText'))
+    }
+    before=page.before
+    more.hidden=!before
+    if(!before&&!list.childElementCount)list.textContent='没有找到可查看的笔记。'
+  }
+  const show=button('查看笔记',()=>{
+    show.hidden=true
+    content.append(filter,list,more);more.hidden=true;filter.focus();load()
+  })
+  filter.oninput=()=>{seq++;clearTimeout(timer);more.hidden=true;timer=setTimeout(()=>{if(filter.isConnected)load()},220)}
+  open('随手记',note,message,save,show)
+  note.onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&!e.isComposing){e.preventDefault();save.click()}}
+  note.focus()
+}
+$('backlog').onclick=()=>{
+  const list=node('div'),more=button('更多待办',load)
+  let before
+  async function load(){
+    more.disabled=true
+    const r=await api('backlog',{before})
+    if(!list.isConnected)return
+    if(r.paused){modal.close();await refresh();return}
+    for(const t of r.items){
+      const row=node('div',null,'row')
+      const label=button(t.title,()=>taskDialog(t),'itemText')
+      label.append(node('small',t.due?'原定 '+t.due.slice(0,10):'日期未定'))
+      const finish=button('完成',()=>{if(!t.remindAt)modal.close();complete(t)})
+      finish.setAttribute('aria-label','完成 '+t.title)
+      row.append(label)
+      if(canPlace(t))row.append(placeButton(t))
+      row.append(finish);list.append(row)
+    }
+    before=r.before
+    more.disabled=false;more.hidden=!before
+    if(!before&&!list.childElementCount)list.textContent='没有逾期或未定日期的待办。'
+  }
+  open('逾期与未定',list,more);load()
+}
 window.addEventListener('keydown',e=>{
+  if(e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.isComposing&&e.code==='KeyM'){
+    e.preventDefault();$('jot').click()
+  }
   if(e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.isComposing&&e.code==='KeyN'){
     e.preventDefault()
     quickTask()

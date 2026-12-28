@@ -56,7 +56,11 @@ const schema={
   restore:z.object({}),checkpoint,recent:z.object({before:version.optional()}),
   home:z.object({day}),
   agenda:z.object({day}),
-  add:z.object({day,title:line.max(180),time:clock.optional(),reminder:reminder.optional()}),
+  add:z.object({day:day.nullable(),title:line.max(180),time:clock.optional(),reminder:reminder.optional()}),
+  note:z.object({text:line.max(1500)}).strict(),
+  notes:z.object({text:line.max(180).optional(),before:version.optional()}).strict(),
+  backlog:z.object({before:version.optional()}).strict(),
+  agendaOffer:z.object({}).strict(),
   reschedule:schedule.extend({uid,version,title:line.max(180).optional()}),
   completed:z.object({before:version.optional()}).strict(),
   edit:z.object({uid,version,done:z.boolean().optional(),day:day.optional()})
@@ -345,6 +349,22 @@ export function desk(dataDir,{demo=false,review=false,transport,classifier=demo|
       return r?{url:imageInput(r.bytes).url}:{status:'skipped'}
     }
     if(action==='agenda')return agenda(q.day)
+    if(action==='note'){
+      if(!allowed(q.text))return {status:'skipped'}
+      const title=Array.from(q.text.split(/\r?\n/,1)[0]).slice(0,90).join('').trim()
+      return store.localDaily.create({category:'note',title,detail:title===q.text?'':q.text})
+    }
+    if(action==='notes'){
+      if(q.text&&!allowed(q.text))return {status:'skipped'}
+      return store.localDaily.find({category:'note',limit:8,...q})
+    }
+    if(action==='agendaOffer')return busy?{}:store.attention.agendaOffer()
+    if(action==='backlog'){
+      const now=new Date()
+      const today=new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,10)
+      const {items,before}=store.localDaily.backlog(today,q.before)
+      return {items:items.map(({uid,version,title,due,remindAt})=>({uid,version,title,due,remindAt})),before}
+    }
     if(action==='completed'){
       const {items,before}=store.localDaily.find({category:'task',state:'done',before:q.before,limit:12})
       return {items:items.map(({uid,version,title,due})=>({uid,version,title,due})),before}
@@ -386,7 +406,7 @@ export function desk(dataDir,{demo=false,review=false,transport,classifier=demo|
       const old=action==='reschedule'?store.localDaily.lookup(q.uid):undefined
       if(action==='reschedule'&&(old?.version!==q.version||old.category!=='task'||old.done))return {status:'conflict'}
       let times
-      try{times=scheduleFor(q,old)}catch{return {status:'invalid_time'}}
+      try{times=!q.day&&!q.time&&!q.reminder&&!old?.remindAt?{due:null,remindAt:null}:scheduleFor(q,old)}catch{return {status:'invalid_time'}}
       if(times.status)return times
       const result=old?store.localDaily.edit({uid:q.uid,expectedVersion:q.version,...times,...(q.title?{title:q.title}:{})})
         :store.localDaily.create({category:'task',title:q.title,...times})

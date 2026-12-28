@@ -77,7 +77,7 @@ export function daily({sql,transaction,view},catalog,policy,channel='external') 
       return publish(obj.origin,obj.version+1,next)
     })
   }
-  function search(input,calendar=false) {
+  function search(input,calendar=false,backlogDay) {
     const q=findInput.parse(input)
     return view(()=>{
       if(policy.guard.paused()) return blocked
@@ -87,6 +87,10 @@ export function daily({sql,transaction,view},catalog,policy,channel='external') 
       const filter=["o.kind='daily'",'d.current=1','d.category=?','o.head<?']
       const args=[q.category,q.before??Number.MAX_SAFE_INTEGER]
       if(state!=='all') {filter.push('d.done=?');args.push(Number(state==='done'))}
+      if(backlogDay){
+        filter.push('(d.due<? OR d.due IS NULL) AND (d.remindAt IS NULL OR d.remindAt<?)')
+        args.push(backlogDay,backlogDay)
+      }
       if(q.day) {
         // Two bounded index ranges. IN collapses a same-day deadline and reminder.
         filter.push(`d.object_id IN (
@@ -118,5 +122,6 @@ export function daily({sql,transaction,view},catalog,policy,channel='external') 
       if(row && safe(row.title) && safe(row.detail)) return project({...row,uid})
     })
   }
-  return {find:input=>search(input),agenda:value=>search({category:'task',day:day.parse(value)},true),create,edit,lookup}
+  return {find:input=>search(input),agenda:value=>search({category:'task',day:day.parse(value)},true),create,edit,lookup,
+    backlog:(date,before)=>search({category:'task',before,limit:12},false,day.parse(date))}
 }

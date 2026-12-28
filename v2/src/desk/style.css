@@ -99,7 +99,13 @@ dialog:has(#content>img){width:min(1000px,95vw)}
 details summary{cursor:pointer}
 details a,details small{display:block;overflow-wrap:anywhere}
 details a{color:inherit;text-decoration:underline}
-#completed{color:var(--muted);font-size:13px;margin-left:6px}
+#completed,#backlog{color:var(--muted);font-size:13px;padding:8px 6px}
+#carry{margin-top:12px;border-top:1px solid var(--line);padding-top:8px}
+#carry button{display:block;text-align:left;overflow-wrap:anywhere}
+#content textarea{padding:10px;border:1px solid #acbcdc;border-radius:6px;min-height:100px}
+#content .noteText{white-space:pre-wrap;overflow-wrap:anywhere;border-bottom:1px solid var(--line);padding:8px 0}
+.carryActions{display:flex;gap:4px;color:var(--blue)}
+@media(max-width:480px){nav button{padding:5px}#mode{padding-left:4px;margin-left:4px}}
 body:not(.reading):not(.focus) #quickTask{display:none}
 @media(max-width:740px){
   body:not(.reading):not(.focus) #quickTask:not([hidden]){display:inline-flex}

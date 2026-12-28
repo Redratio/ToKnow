@@ -79,7 +79,30 @@ export function attention({sql,transaction,view},policy,progress,services) {
       return {status:'saved',until}
     })
   }
-  function offer(input,now=Date.now()) {
+  // Look back only in a planning window. Explicit alarms have a separate delivery path.
+  function carry(today,now,loose){
+    const hints=services.profile.forQuestion('安排今天')
+    if(hints.some(x=>x.layer==='当前'&&['可用时间','精力'].includes(x.facet)&&
+      (x.verify||/没空|没时间|忙|累|疲惫|没什么精神|休息/.test(x.statement))))return []
+    const start=new Date(today+'T12:00:00Z')
+    start.setUTCDate(start.getUTCDate()-7)
+    const overdue=sql(`SELECT o.id,o.uid,o.origin,d.version,d.title,d.detail,d.due
+      FROM daily_entries d INDEXED BY daily_date CROSS JOIN available o ON o.id=d.object_id
+      WHERE d.current=1 AND d.category='task' AND d.done=0 AND d.remindAt IS NULL
+      AND d.due>=? AND d.due<? ORDER BY d.due DESC LIMIT 24`).all(start.toISOString().slice(0,10),today)
+    if(!loose)return overdue
+    // Cap work even if years of notes outnumber tasks. Use last edit, not creation.
+    const untimed=sql(`WITH recent AS MATERIALIZED (
+      SELECT object_id,seq FROM changes WHERE domain='daily' AND instant BETWEEN ? AND ?
+      ORDER BY instant DESC,seq DESC LIMIT 128)
+      SELECT o.id,o.uid,o.origin,d.version,d.title,d.detail,d.due FROM recent r
+      CROSS JOIN available o ON o.id=r.object_id AND o.head=r.seq
+      CROSS JOIN daily_entries d ON d.object_id=o.id AND d.version=o.version
+      WHERE d.current=1 AND d.category='task' AND d.done=0 AND d.due IS NULL AND d.remindAt IS NULL
+      ORDER BY r.seq DESC LIMIT 12`).all(now-30*day,now-2*day)
+    return [...overdue,...untimed]
+  }
+  function offer(input,now=Date.now(),desk=false) {
     const {moment}=opening.parse(input)
     if(moment==='focused' || quiet(now)) return {}
     return transaction(()=>{
@@ -88,22 +111,37 @@ export function attention({sql,transaction,view},policy,progress,services) {
       if(quiet_until>now || last_offer>now-day) return {}
       const date=new Date(now)
       const today=new Date(now-date.getTimezoneOffset()*minute).toISOString().slice(0,10)
-      const tasks=sql(`SELECT d.object_id AS id,d.version,d.title,d.due,o.origin FROM daily_entries d
+      const tasks=desk?[]:sql(`SELECT d.object_id AS id,d.version,d.title,d.due,o.origin FROM daily_entries d
         CROSS JOIN available o ON o.id=d.object_id WHERE d.current=1 AND d.done=0 AND d.remindAt IS NULL
         AND d.due>=? AND d.due<? ORDER BY d.due LIMIT 24`).all(today,today+'T~')
-      const reviews=sql(`SELECT o.id,o.version,o.origin,p.source_version FROM study_plans p CROSS JOIN available o ON o.id=p.topic
+      const reviews=desk?[]:sql(`SELECT o.id,o.version,o.origin,p.source_version FROM study_plans p CROSS JOIN available o ON o.id=p.topic
         WHERE p.due<=? AND p.pending IS NULL AND (o.version=p.source_version OR NOT EXISTS(
           SELECT 1 FROM revisions WHERE topic=o.origin AND version>p.source_version AND version<=o.version
           AND json_type(payload,'$.inProgress') IS NOT 'true')) ORDER BY p.due LIMIT 12`).all(now)
         .filter(o=>o.version===o.source_version || progress.accessible(o.origin,'external',undefined,o.version))
         .map(o=>({...o,version:o.source_version}))
-      for(const item of [...tasks,...reviews]) {
+      function* candidates(){
+        if(!desk)yield* tasks
+        if(!desk)yield* reviews
+        const load=sql(`SELECT count(DISTINCT object_id) n FROM (
+          SELECT object_id FROM (SELECT object_id FROM daily_entries WHERE current=1 AND done=0 AND category='task'
+            AND due>=? AND due<? LIMIT 3)
+          UNION ALL SELECT object_id FROM (SELECT object_id FROM daily_entries WHERE current=1 AND done=0
+            AND remindAt>=? AND remindAt<? LIMIT 3))`).get(today,today+'T~',today,today+'T~').n
+        if(load<3)yield* carry(today,now,moment==='break'||desk&&load===0)
+      }
+      for(const item of candidates()) {
         const level=policy.guard.level(item.id)
         if(level && level!=='ordinary') continue
         const seen=sql('SELECT version,shown FROM attention WHERE object_id=?').get(item.id)
         if(seen && (seen.version===item.version || seen.shown>now-3*day)) continue
         let suggestion
-        if(item.due) {
+        if(item.uid){
+          if(!safe(item.title)||!safe(item.detail)||!policy.canUse('daily',item.origin,desk?'local':'external'))continue
+          const reason=item.due?'原定 '+item.due.slice(0,10)+'，还没标记完成':'未定日期，已至少两天没修改'
+          suggestion={kind:'task',title:item.title,due:item.due,reason,
+            ...(desk?{uid:item.uid,version:item.version}:{})}
+        } else if(item.due) {
           if(!safe(item.title) || !policy.canUse('daily',item.origin,'external')) continue
           suggestion={kind:'task',title:item.title,due:item.due,reason:'今天到期且尚未标记完成，可核对进展'}
         } else {
@@ -126,5 +164,5 @@ export function attention({sql,transaction,view},policy,progress,services) {
       return {}
     })
   }
-  return {next,take,ready,delivery,finish,offer,silence}
+  return {next,take,ready,delivery,finish,offer,silence,agendaOffer:()=>offer({moment:'planning'},Date.now(),true)}
 }
