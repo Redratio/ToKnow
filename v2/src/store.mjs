@@ -1,4 +1,6 @@
 import { connectDatabase } from './db/database.mjs'
+import {dirname} from 'node:path'
+import {coldBytes} from './maintenance/tiering.mjs'
 import { catalog } from './core/catalog.mjs'
 import { queries } from './core/index.mjs'
 import { timeline } from './core/timeline.mjs'
@@ -41,7 +43,7 @@ export function openStore(root,workspace,hooks) {
   return services(connectDatabase(root,workspace,backfill,hooks))
 }
 
-export function services(db) {
+export function services(db,{merging=false}={}) {
   const registry=catalog(db)
   const policy=access(db,registry)
   const messages=archiveModule(db,registry,policy)
@@ -62,12 +64,13 @@ export function services(db) {
   const prep=preparation(db,registry,policy,buildConversation(undefined,true))
   return {
     ...progress.public,...messages.public,access:policy.public,
+    ...(merging?{replay:progress.replay}:{}),
     daily:agenda,localDaily:daily(db,registry,policy,'local'),
     attention:attention(db,policy,progress,{daily:agenda,profile:persona}),
     conversation:conversations,prep,deskState:deskState(db,policy),visual:visualIndex(db,policy),
     objects:registry.public,relations:relations(db,registry,policy),
     resources:resources(db,registry,policy),documents:documents(db,registry),...queries(db),
-    library:library(db,registry,policy,progress),
+    library:library(db,registry,policy,progress,digest=>coldBytes(dirname(db.location()),digest)),
     memory:claims,context,
     profile:persona,
     retention:retention(db,registry,policy.guard),time,

@@ -50,15 +50,16 @@ const headless=process.argv.includes('--no-open')
 const service=desk(dataDir,{demo,review})
 const app=await serve(service,managed?{onIdle:stop}:{})
 let backup,interval,last=0
+const maintenance=()=>existsSync(join(dataDir,'automatic.json'))||existsSync(join(dataDir,'learning','.tier.json'))
 function backupIfDue(){
-  if(demo||review||backup||service.active()||Date.now()-last<60000||!existsSync(join(dataDir,'automatic.json')))return
+  if(demo||review||backup||service.active()||Date.now()-last<60000||!maintenance())return
   last=Date.now()
-  backup=spawn(process.execPath,[fileURLToPath(new URL('../maintenance/release.mjs',import.meta.url)),'backup-run'],
+  backup=spawn(process.execPath,[fileURLToPath(new URL('../maintenance/release.mjs',import.meta.url)),'idle'],
     {windowsHide:true,stdio:'ignore'})
   backup.once('error',()=>{backup=null})
   backup.once('exit',()=>{backup=null})
 }
-if(!demo&&!review&&existsSync(join(dataDir,'automatic.json'))){
+if(!demo&&!review&&maintenance()){
   interval=setInterval(backupIfDue,15*60000)
   interval.unref()
 }

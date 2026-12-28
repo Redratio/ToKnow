@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync, readFileSync, existsSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 
-export const schemaVersion=31
+export const schemaVersion=32
 export const applicationId=0x544b5031
 export const databaseName='toknow-probe.sqlite'
 export function migrationSQL(n) {
@@ -78,5 +78,5 @@ export function wrapDatabase(db) {
   const transaction=fn=>atomic(fn,'BEGIN IMMEDIATE')
   // Compose synchronous read services on the same snapshot.
   const view=fn=>db.isTransaction?fn():atomic(fn,'BEGIN')
-  return {sql,transaction,view,close:()=>db.close()}
+  return {sql,transaction,view,location:()=>db.location(),close:()=>db.close()}
 }

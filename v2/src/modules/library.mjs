@@ -44,12 +44,13 @@ function snippet(sql,row,offset,length,original) {
     nextOffset:right<chunk.length?start+right:null}
 }
 
-export function library({sql,transaction,view},catalog,policy,progress) {
+export function library({sql,transaction,view},catalog,policy,progress,readCold) {
   function put(input,original) {
     const {key,updates,body,share,expectedVersion,topics,pages,sharePages,...meta}=book.parse(input)
     if(original!==undefined&&(!Buffer.isBuffer(original)||hash(original)!==meta.fileHash))return skipped
     function retain(id,version){
       if(!original)return
+      sql('DELETE FROM cold_refs WHERE book=? AND edition=?').run(id,version)
       if(!sql('SELECT 1 FROM originals WHERE digest=?').get(meta.fileHash))
         sql('INSERT INTO originals VALUES(?,?)').run(meta.fileHash,original)
       sql('INSERT OR IGNORE INTO book_originals VALUES(?,?,?)').run(id,version,meta.fileHash)
@@ -225,7 +226,21 @@ export function library({sql,transaction,view},catalog,policy,progress) {
       if(!item.quote||!item.fileHash)return skipped
       const row=sql('SELECT f.bytes FROM objects o JOIN book_originals a ON a.book=o.id JOIN originals f ON f.digest=a.digest WHERE o.uid=? AND a.edition=? AND a.digest=?')
         .get(item.uid,item.version,item.fileHash)
-      return row&&hash(row.bytes)===item.fileHash?{bytes:Buffer.from(row.bytes.buffer,row.bytes.byteOffset,row.bytes.byteLength)}:skipped
+      const cold=!row&&sql('SELECT 1 FROM cold_refs a JOIN objects o ON o.id=a.book WHERE o.uid=? AND a.edition=? AND a.digest=?')
+        .get(item.uid,item.version,item.fileHash)
+      if(!row&&!cold)return skipped
+      let bytes=row?.bytes
+      if(cold){
+        try{bytes=readCold(item.fileHash)}
+        catch(e){return {status:e.message==='TIER_OFFLINE'?'offline':'damaged'}}
+      }
+      if(hash(bytes)!==item.fileHash)return skipped
+      if(!sql('PRAGMA query_only').get().query_only){
+        const now=Date.now()
+        try{sql('INSERT INTO original_usage VALUES(?,?) ON CONFLICT(digest) DO UPDATE SET seen=excluded.seen WHERE seen<?')
+          .run(item.fileHash,now,now-86400000)}catch{ /* Contention must not prevent reading. */ }
+      }
+      return {bytes:Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength)}
     })
   }
   return {put,allowExcerpts,original,...local,forAssistant:scope=>reader({...scope,external:true})}

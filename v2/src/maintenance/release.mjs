@@ -3,6 +3,8 @@ import {join,dirname} from 'node:path'
 import {assistantProject} from './assistant-project.mjs'
 import {tmpdir} from 'node:os'
 import {root} from '../paths.mjs'
+import {merge} from './merge.mjs'
+import {configureTier,rebalance} from './tiering.mjs'
 import {recordBuild,olderCopies} from './releases.mjs'
 import {enableAutomatic,disableAutomatic,automaticStatus,runAutomatic} from './automatic.mjs'
 import {prepareUpgrade,exportMove,inspectMove,importMove,reviewCopy,switchLibrary,recoverSwitch} from './transfer.mjs'
@@ -36,6 +38,14 @@ try{
   else if(action==='preview')result=inspectMove(root,vault,key)
   else if(action==='import')result=await importMove(root,vault,key,expected)
   else if(action==='review')result=reviewCopy(root,vault)
+  else if(action==='merge-preview')result=merge(root,vault)
+  else if(action==='merge')result=merge(root,vault,{token:key,choices:expected??''})
+  else if(action==='tier-start')result=configureTier(join(root,'learning'),vault)
+  else if(action==='tier-run'||action==='tier-restore')result=rebalance(join(root,'learning'),{restore:action==='tier-restore'})
+  else if(action==='idle'){
+    try{rebalance(join(root,'learning'))}catch{/* A disconnected tier cannot block a separate backup attempt. */}
+    result=await runAutomatic(root)
+  }
   else if(action==='backup-start')result=await enableAutomatic(root,vault,key)
   else if(action==='backup-stop')result=disableAutomatic(root)
   else if(action==='backup-status')result=automaticStatus(root)
@@ -47,6 +57,16 @@ try{
     result=assistantProject(dirname(process.execPath),{create:action==='assistant'})
   else throw Error('INVALID_COMMAND')
   console.log(result.status)
+  if(action==='merge-preview'){
+    const {turn,daily,learning,claim,held}=result.stats
+    console.log(result.token)
+    const h=result.heldByKind
+    console.log('候选 · 对话 '+turn+' 轮，日常 '+daily+' 条，学习 '+learning+' 个主题，偏好 '+claim+' 项。'+
+      (held?'暂缓 '+held+' 项，其中学习 '+h.learning+' 项，权限或身份限制 '+h.restricted+' 项。':''))
+    for(const q of result.questions)console.log(Buffer.from(q.label+'\n本机　'+q.local+'\n副本　'+q.incoming).toString('base64'))
+  }
+  if(action==='merge')console.log('已写入 '+result.saved+' 项。暂缓或需单独核对 '+result.held+' 项。原副本仍保留。')
+  if(action==='tier-run'||action==='tier-restore')console.log('移至外接盘 '+(result.moved??0)+' 份，回到本机 '+(result.promoted??0)+' 份。')
   if(result.older)console.log('有 '+result.older+' 份超过 30 天且不在最近三份内的旧库副本。已保留，请核对后再决定是否删除。')
   if(result.last)console.log('最近备份 '+new Date(result.last).toLocaleString('zh-CN')+
     (result.verified?'，最近恢复演练 '+new Date(result.verified).toLocaleDateString('zh-CN'):'，尚未通过恢复演练'))

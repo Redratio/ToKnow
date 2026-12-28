@@ -344,6 +344,8 @@ async function readSection(target){
   if(docHash===r.fileHash)render()
   else try{
     const saved=await fetch('/original',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify(ref)})
+    if(saved.status===503)hint.textContent='原件在外接盘。可继续读正文，接回后重开本节。'
+    if(saved.status===422)hint.textContent='原件未通过校验，请核对备份。仍可阅读正文。'
     if(saved.ok&&id===generation){
       const blob=await saved.blob()
       if(id===generation)await render(blob)

@@ -266,6 +266,10 @@ try{
   assert.equal(run(b,fresh,'import',vault,key),'separate')
   const side=join(root(b),readdirSync(root(b)).find(item=>item.startsWith('review-')))
   assert.equal(run(b,fresh,'review',side),'review')
+  assert.equal(run(b,fresh,'merge-preview',side),'preview')
+  assert.equal(run(b,fresh,'tier-start',base),'configured')
+  assert.equal(run(b,fresh,'tier-run'),'balanced')
+  assert.equal(run(b,fresh,'tier-restore'),'restored')
   const copy=desk(root(b),{demo:true})
   try{
     const {study,tasks}=await copy.handle('home',{day:'2031-04-01'})

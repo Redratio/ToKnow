@@ -9,6 +9,7 @@ import { checkDatabase,readDatabase } from './check.mjs'
 import { openStore } from '../store.mjs'
 import { compactCandidate } from './compact.mjs'
 import { repairSchemaCandidate } from './schema.mjs'
+import {prepareOriginals} from './tiering.mjs'
 
 const format=z.object({
   format:z.literal('toknow-snapshot-v1'),schema:z.number().int().min(5).max(schemaVersion),
@@ -43,7 +44,7 @@ function standalone(file,installing=false,move=false) {
   } finally {copy.close()}
 }
 
-export async function saveSnapshot(root,workspace,parent) {
+export async function saveSnapshot(root,workspace,parent,{light=false}={}) {
   const file=join(workspaceDirectory(root,workspace),databaseName)
   directory(parent)
   const source=readDatabase(file)
@@ -55,6 +56,7 @@ export async function saveSnapshot(root,workspace,parent) {
     await backup(source,target,{rate:256})
     // Ship a single, checkpointed database. The live connection remains in WAL mode.
     standalone(target)
+    prepareOriginals(target,dirname(file),light)
     const stats=checkDatabase(target)
     sync(target)
     const metadata={format:'toknow-snapshot-v1',createdAt:new Date().toISOString(),

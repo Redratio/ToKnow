@@ -41,6 +41,8 @@ export function checkConnection(db) {
   const get=sql=>db.prepare(sql).get()
   if (get('PRAGMA integrity_check').integrity_check!=='ok') throw Error('SQLITE_INTEGRITY')
   if (get('PRAGMA foreign_key_check')) throw Error('BROKEN_REFERENCE')
+  if(get("SELECT 1 FROM cold_refs a JOIN books b ON b.object_id=a.book AND b.version=a.edition WHERE json_extract(b.metadata,'$.fileHash') IS NOT a.digest OR EXISTS(SELECT 1 FROM book_originals h WHERE h.book=a.book AND h.edition=a.edition) LIMIT 1"))
+    throw Error('INVALID_COLD_REFERENCE')
   if(get("SELECT 1 FROM book_originals a JOIN books b ON b.object_id=a.book AND b.version=a.edition WHERE json_extract(b.metadata,'$.fileHash') IS NOT a.digest LIMIT 1")||
     get('SELECT 1 FROM originals f WHERE NOT EXISTS(SELECT 1 FROM book_originals a WHERE a.digest=f.digest) LIMIT 1'))throw Error('INVALID_ORIGINAL_REFERENCE')
   for(const row of db.prepare('SELECT digest,bytes FROM originals').iterate())

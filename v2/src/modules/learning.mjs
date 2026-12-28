@@ -56,7 +56,7 @@ export function learning({sql,transaction,view},catalog,canDerive,policy,onProgr
     const permitted=policy.canUse('learning',topic,channel,agent)
     return (version,needsSource)=>permitted && (needsSource===0 || accessible(topic,channel,agent,version))
   }
-  function write(input,channel,agent) {
+  function write(input,channel,agent,recordedAt) {
     if (input?.policy === 'skip') return {status:'skipped'}
     const item = change.parse(input)
     if(!item.nextExercise && ((!item.assessment && item.continueWith===undefined) || item.inProgress || item.returnToDraft ||
@@ -112,7 +112,8 @@ export function learning({sql,transaction,view},catalog,canDerive,policy,onProgr
       if(!refs) return {status:'verify_material'}
       sql('INSERT INTO revisions(topic,version,request_id,source_id,payload) VALUES(?,?,?,?,?)')
         .run(item.topic,version+1,item.requestId,item.sourceId,payload)
-      publishLearning(catalog,item,version+1)
+      if(recordedAt)sql('UPDATE revisions SET created_at=? WHERE request_id=?').run(recordedAt,item.requestId)
+      publishLearning(catalog,item,version+1,recordedAt)
       storeRefs(sql,item.topic,version+1,refs)
       const adaptive=(item.course || item.assessment) && guidance(sql,{topic:item.topic},
         historyAccess(item.topic,channel??'local',agent))
@@ -138,5 +139,5 @@ export function learning({sql,transaction,view},catalog,canDerive,policy,onProgr
       save:input=>bound && (!selected || input?.topic!==selected)?{status:'skipped'}:write(input,channel,agent)
     })
   }
-  return {accessible,historyAccess,public:{save:input=>write(input),resume,forAssistant}}
+  return {accessible,historyAccess,public:{save:input=>write(input),resume,forAssistant},replay:(input,at)=>write(input,'local',undefined,at)}
 }

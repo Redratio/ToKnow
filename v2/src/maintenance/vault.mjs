@@ -87,14 +87,7 @@ export async function backupDue(root,workspace,path,key,{now=Date.now(),upgrade=
   try {
     if(!upgrade && !changed && db.prepare('SELECT 1 FROM points WHERE pinned=0 AND stamp>=?').get(Math.floor(now/day)*day))
       return {status:'current'}
-    staged=await saveSnapshot(root,workspace,tmpdir())
-    if(light){
-      const file=join(staged.path,databaseName)
-      const copy=new DatabaseSync(file)
-      try{copy.exec('PRAGMA trusted_schema=OFF; DELETE FROM book_originals; VACUUM')}
-      finally{copy.close()}
-      checkDatabase(file)
-    }
+    staged=await saveSnapshot(root,workspace,tmpdir(),{light})
     const saved=await putPoint(db,key,workspace,join(staged.path,databaseName),randomUUID(),now,Number(upgrade),describe?.(staged.path))
     if(changed)for(const raw of readBlocks(db,key,workspace,saved.id)){
       if(!raw.length)throw Error('DAMAGED_VAULT')

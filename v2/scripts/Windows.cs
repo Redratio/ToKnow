@@ -68,6 +68,10 @@ partial class ToKnow {
       child.WaitForExit();
       if(child.ExitCode!=0){
         string reason=errors.Result.Trim();
+        if(reason=="MERGE_STALE")throw new Exception("两边的记录有变化，请重新核对。未执行这次合并。");
+        if(reason=="MERGE_PAUSED")throw new Exception("个人库正在停记，已暂停操作。");
+        if(reason=="TIER_OFFLINE")throw new Exception("请接回保存原件的外接盘。也可以先导出轻量包。");
+        if(reason=="TIER_DAMAGED")throw new Exception("外接盘原件缺失或损坏。请核对备份。");
         if(reason=="DAMAGED_VAULT")throw new Exception("换机包内容不完整。请保留旧电脑的数据，重新导出到新文件。");
         if(reason=="TRANSFER_CHANGED")throw new Exception("选择的换机包已变化，请重新选择并核对。");
         if(reason=="TRANSFER_COUNT_MISMATCH")throw new Exception("恢复结果与导出清单不符，已停止导入。请保留旧库。");
@@ -342,7 +346,8 @@ partial class ToKnow {
     open.Visible=list.Visible=list.Items.Count>0;
     if(list.Items.Count>0)list.SelectedIndex=0;
     list.FindForm().Controls["select"].Visible=list.Items.Count>0;
-    list.FindForm().Height=list.Items.Count>0?454:370;
+    list.FindForm().Controls["merge"].Visible=list.Items.Count>0;
+    list.FindForm().Height=list.Items.Count>0?496:412;
   }
   class ReviewEntry {
     public string PathName,Title;
@@ -413,14 +418,59 @@ partial class ToKnow {
     Tell((status[0]=="current"?"已完成备份检查。":status[0]=="deferred"?"数据包或密钥未连接，已延期。":
       status[0]=="other_library"?"当前配置属于其他主库。":"备份检查失败，请核对存储空间和文件。")+"\n"+status[1]);
   }
+  static void Tier(){
+    if(!File.Exists(Path.Combine(DataRoot(),"learning",".tier.json"))){
+      if(!HasLibrary()){Tell("请先打开个人库。");return;}
+      if(!Yes("启用教材原件分层？\n仅处理 30 天未用且至少 1 MiB 的普通原件。外接盘保存加密文件，密钥留在本机。先做好完整备份，断盘时仍能读正文。"))return;
+      using(var folder=new FolderBrowserDialog{Description="选择外接盘上的目录，程序将在里面新建独立文件夹"}){
+        if(folder.ShowDialog()!=DialogResult.OK)return;
+        Run("tier-start "+Quote(Path.Combine(folder.SelectedPath,".")));
+      }
+      Tell("已启用。工作区空闲检查时每批最多移动 8 份。换机前请接回外接盘并完整导出。");
+      return;
+    }
+    var choice=MessageBox.Show("是 · 立即整理冷热资料\n否 · 全部移回本机并停止分层\n取消 · 关闭","ToKnow",MessageBoxButtons.YesNoCancel);
+    if(choice==DialogResult.Cancel)return;
+    if(choice==DialogResult.No&&!Yes("确认回迁所有原件？请保证本机空间足够。外接盘上的加密文件将保留。"))return;
+    Tell(Busy("正在校验和整理教材原件…",()=>Run(choice==DialogResult.Yes?"tier-run":"tier-restore"))[1]);
+  }
+  static void MergeLibrary(ReviewEntry entry){
+    string path=Quote(entry.PathName);
+    var plan=Busy("正在比对双方的版本和权限…",()=>Run("merge-preview "+path));
+    if(!Regex.IsMatch(plan[1],"^[a-f0-9]{64}$"))throw new Exception("无法核对合并预览。");
+    using(var form=new Form{Text="核对并合并 · "+entry.Title,Width=620,Height=plan.Length>3?540:230,
+      StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false}){
+      form.Controls.Add(new Label{Left=18,Top=14,Width=562,Height=80,Text=plan[2]+"\n无冲突的记录将合并到主库。有分歧的练习、受限内容、教材和未发送的草稿仍保留在各自库中。未选择的冲突整条暂缓。"});
+      var panel=new Panel{Left=18,Top=96,Width=570,Height=form.Height-205,AutoScroll=true};
+      form.Controls.Add(panel);
+      var choices=new System.Collections.Generic.List<ComboBox>();
+      for(int i=3;i<plan.Length;i++){
+        int y=(i-3)*124;
+        var text=Encoding.UTF8.GetString(Convert.FromBase64String(plan[i])).Replace("\n",Environment.NewLine);
+        panel.Controls.Add(new TextBox{Left=0,Top=y,Width=534,Height=78,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,Text=text});
+        var select=new ComboBox{Left=0,Top=y+82,Width=220,DropDownStyle=ComboBoxStyle.DropDownList};
+        select.Items.AddRange(new string[]{"保留本机","采用副本","暂缓决定"});
+        select.SelectedIndex=2;
+        panel.Controls.Add(select);choices.Add(select);
+      }
+      form.Controls.Add(new Button{Left=440,Top=form.Height-94,Width=140,Height=36,Text="确认合并",DialogResult=DialogResult.OK});
+      form.Controls.Add(new Button{Left=310,Top=form.Height-94,Width=120,Height=36,Text="取消",DialogResult=DialogResult.Cancel});
+      if(form.ShowDialog()!=DialogResult.OK)return;
+      string answers=String.Concat(choices.Select(c=>c.SelectedIndex.ToString()));
+      Tell(Busy("正在合并并核对完整性…",()=>Run("merge "+path+" "+plan[1]+" "+answers))[1]);
+    }
+  }
   static void Manage(){
     bool launch=false;
     using(var f=new Form{Text="ToKnow · 换机与提醒",Width=440,Height=286,StartPosition=FormStartPosition.CenterScreen}){
       f.AutoScaleMode=AutoScaleMode.Dpi;
       f.MaximizeBox=false;f.FormBorderStyle=FormBorderStyle.FixedDialog;
-      var list=new ComboBox{Left=24,Top=320,Width=248,DropDownStyle=ComboBoxStyle.DropDownList};
-      var open=new Button{Left=279,Top=314,Width=117,Height=36,Text="核对只读副本"};
-      var select=new Button{Name="select",Left=24,Top=356,Width=372,Height=36,Text="切换到选中副本 · 保留当前库"};
+      var list=new ComboBox{Left=24,Top=362,Width=248,DropDownStyle=ComboBoxStyle.DropDownList};
+      var open=new Button{Left=279,Top=356,Width=117,Height=36,Text="核对只读副本"};
+      var select=new Button{Name="select",Left=24,Top=398,Width=178,Height=36,Text="切换主库"};
+      var merge=new Button{Name="merge",Left=210,Top=398,Width=186,Height=36,Text="预览合并"};
+      merge.Click+=delegate{try{MergeLibrary((ReviewEntry)list.SelectedItem);}catch(Exception e){Tell(e.Message);}};
+      f.Controls.Add(merge);
       f.Controls.Add(list);f.Controls.Add(open);f.Controls.Add(select);
       select.Click+=delegate{
         try{SwitchLibrary((ReviewEntry)list.SelectedItem);Reviews(list,open);}catch(Exception e){Tell(e.Message);}
@@ -435,7 +485,7 @@ partial class ToKnow {
       };
       Reviews(list,open);
       f.Controls.Add(new Label{Left=24,Top=14,Width=385,Height=42,Text="换机前等草稿保存完毕。请分开保管数据包和密钥。\n迁移不会复制登录凭据或电脑上的外部原件。"});
-      string[] labels={"旧电脑 · 导出加密换机包","新电脑 · 导入并核对","启用本机登录提醒","连接 Codex 项目","自动备份与恢复检查","打开 ToKnow"};
+      string[] labels={"旧电脑 · 导出加密换机包","新电脑 · 导入并核对","启用本机登录提醒","连接 Codex 项目","自动备份与恢复检查","教材原件 · 冷热存储","打开 ToKnow"};
       if(File.Exists(LoginPath()))labels[2]="关闭本机登录提醒";
       for(int i=0;i<labels.Length;i++){
         int index=i;
@@ -446,6 +496,7 @@ partial class ToKnow {
             else if(index==2)ToggleLogin(b);
             else if(index==3)ConnectProject();
             else if(index==4)Backup();
+            else if(index==5)Tier();
             else{launch=true;f.Close();}
           }catch(Exception e){Tell(e.Message);}
         };

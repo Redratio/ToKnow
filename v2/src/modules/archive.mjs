@@ -19,7 +19,7 @@ export function archiveModule({sql,transaction},catalog,policy) {
   }
 
   // Local adapter only. No transcript retrieval or capture tool is exposed to the model.
-  function archive(input,images=new Map(),approvedUpdates=[],dailyOnly=false) {
+  function archive(input,images=new Map(),approvedUpdates=[],dailyOnly=false,recordedAt) {
     if (input?.policy === 'skip') return {status:'skipped'}
     const t = transcript.parse(input)
     if([t.user,t.assistant,...(t.messages??[]).map(m=>m.text)].some(containsSecret)) return {status:'skipped'}
@@ -41,7 +41,8 @@ export function archiveModule({sql,transaction},catalog,policy) {
           .run(digest,image.type,image.bytes)
         sql('INSERT INTO transcript_images VALUES(?,?)').run(t.sourceId,digest)
       }
-      publishTurn(catalog,t)
+      if(recordedAt)sql('UPDATE transcripts SET created_at=? WHERE source_id=?').run(recordedAt,t.sourceId)
+      publishTurn(catalog,t,recordedAt)
       for (const id of approvedUpdates) {
         if (!/^update:[a-f0-9]{64}$/.test(id)) continue
         sql(`INSERT INTO learning_receipts(revision,source_id)

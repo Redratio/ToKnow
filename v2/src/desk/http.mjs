@@ -68,6 +68,8 @@ export async function serve(service,{onIdle,graceMs=15000,initialMs=90000}={}){
         JSON.parse(Buffer.concat(chunks).toString())
       const result=await service.handle(req.url.slice(1),body)
       if(req.url==='/original'){
+        if(result.status==='offline')return send(503,'{}')
+        if(result.status==='damaged')return send(422,'{}')
         if(!Buffer.isBuffer(result.bytes))return send(404,'{}')
         res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Length':result.bytes.length})
         return res.end(result.bytes)
