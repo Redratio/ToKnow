@@ -18,6 +18,50 @@ function fixture(t,options={demo:true}){
   t.after(async()=>{await app.close();db.close();rmSync(root,{recursive:true,force:true,maxRetries:5})})
   return {root,db,app,call:app.handle,home:()=>app.handle('home',{day})}
 }
+test('only a recent unique text follow-up can skip a weak match prompt in smart mode',async t=>{
+  const {db,call}=fixture(t)
+  const text='刚才说的拍照准备，电已经充好了，帮我把这一项划掉，另一件先留着。'
+  const suggest=()=>call('suggest',{text})
+  const add=(sourceId,user)=>db.archive({sourceId,conversationId:'trial',policy:'record',user,assistant:'清空备用存储卡，给相机电池充电'})
+  add('one','周末去老街拍照，之前我记了什么？')
+  const initial=await suggest()
+  assert.equal(initial.inline,true)
+  assert.equal(initial.auto,false)
+  assert.match((await call('ask',{text,pick:initial.choices[0].id})).error,/已找到/)
+  assert.equal((await call('recallMode',{})).mode,'ask')
+  await call('recallMode',{mode:'smart'})
+  const plan=await suggest()
+  assert.equal(plan.auto,true,JSON.stringify(plan))
+  assert.equal((await call('ask',{text,previewed:plan.choices[0].id})).recall,undefined)
+  await call('recallMode',{mode:'ask'})
+  assert.equal((await suggest()).auto,false)
+  await call('recallMode',{mode:'smart'})
+  add('other','周末逛书店')
+  assert.equal((await suggest()).auto,false)
+  add('two','下周去山里拍照')
+  assert.equal((await suggest()).auto,false)
+})
+
+test('an external commit invalidates the open agenda without streaming private data',{timeout:6000},async t=>{
+  const {app,db,call}=fixture(t)
+  const server=await serve(app)
+  const {origin,hash}=new URL(server.url)
+  const controller=new AbortController()
+  try{
+    const response=await fetch(origin+'/presence',{method:'POST',body:'{}',signal:controller.signal,
+      headers:{origin,authorization:'Bearer '+hash.slice(1),'content-type':'application/json'}})
+    const reader=response.body.getReader()
+    await reader.read()
+    const created=db.daily.create({title:'给相机电池充电',category:'task',due:day})
+    const changed=async()=>assert.equal(new TextDecoder().decode((await reader.read()).value),'event: agenda\ndata: changed\n\n')
+    await changed()
+    assert.equal((await call('agenda',{day})).tasks[0].uid,created.uid)
+    db.daily.edit({uid:created.uid,expectedVersion:1,done:true})
+    await changed()
+    assert.deepEqual((await call('agenda',{day})).tasks,[])
+  }finally{controller.abort();await server.close()}
+})
+
 function seed(db){
   assert.equal(db.save(operation({topic,basis:'observed',attempt:'依据',assistance:'hint',
     expectedVersion:0,nextExercise:question,course:{scope:'模拟',nodes:[{name:'参考方向'}],sources:[]},

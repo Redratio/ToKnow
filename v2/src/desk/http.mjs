@@ -18,6 +18,11 @@ export async function serve(service,{onIdle,graceMs=15000,initialMs=90000}={}){
     '/md.js':'../../node_modules/markdown-it/dist/browser/markdown-it.umd.min.js'
   }).map(([route,file])=>[route,readFileSync(new URL(file,import.meta.url))]))
   let host,timer,openViews=0,requests=0,closing=false
+  const views=new Set()
+  let stopWatching
+  function changed(){
+    for(const res of views)if(!res.destroyed&&!res.writableNeedDrain)res.write('event: agenda\ndata: changed\n\n')
+  }
   // Only the installed launcher owns this lifecycle. One open response per
   // browser page avoids timers/writes on the client and tolerates a refresh.
   function arm(delay=graceMs){
@@ -45,11 +50,17 @@ export async function serve(service,{onIdle,graceMs=15000,initialMs=90000}={}){
     if(req.method!=='POST' || req.headers.origin!=='http://'+host ||
        req.headers.authorization!=='Bearer '+key || req.headers['content-type']!==(book?'application/octet-stream':'application/json'))
       return send(403,'{}')
-    if(onIdle&&req.url==='/presence'){
+    if((onIdle||service.watchAgenda)&&req.url==='/presence'){
       req.resume()
       openViews++
       clearTimeout(timer)
-      res.once('close',()=>{openViews--;arm()})
+      views.add(res)
+      if(openViews===1)stopWatching=service.watchAgenda?.(changed)
+      res.once('close',()=>{
+        views.delete(res)
+        if(!--openViews){stopWatching?.();stopWatching=undefined}
+        arm()
+      })
       res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store'})
       res.write(': connected\n\n')
       return
@@ -74,7 +85,7 @@ export async function serve(service,{onIdle,graceMs=15000,initialMs=90000}={}){
         res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Length':result.bytes.length})
         return res.end(result.bytes)
       }
-      if(onIdle&&req.url==='/home')result.managed=true
+      if((onIdle||service.watchAgenda)&&req.url==='/home')result.managed=true
       send(200,JSON.stringify(result))
     } catch {send(400,JSON.stringify({error:'操作未完成，请核对输入或刷新。'}))}
     finally{requests--;arm()}
@@ -85,6 +96,7 @@ export async function serve(service,{onIdle,graceMs=15000,initialMs=90000}={}){
   return {url:'http://'+host+'/#'+key,reopening:()=>arm(initialMs),async close(){
     if(closing)return
     closing=true;clearTimeout(timer)
+    stopWatching?.();stopWatching=undefined
     server.close();server.closeAllConnections();await service.close()
   }}
 }

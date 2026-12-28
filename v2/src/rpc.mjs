@@ -1,4 +1,5 @@
-import { spawn,spawnSync } from 'node:child_process'
+import { spawn,spawnSync,execFile } from 'node:child_process'
+import {promisify} from 'node:util'
 import {existsSync} from 'node:fs'
 import {join,isAbsolute} from 'node:path'
 import { createInterface } from 'node:readline'
@@ -30,22 +31,38 @@ export async function subscriptionRequest(sendOnce,method,params,delay=wait) {
 }
 let executable
 // Explorer-launched processes don't inherit the Codex desktop shell's PATH.
-export function codexCommand(){
+function onPath(){
   if(process.platform!=='win32')return 'codex'
   if(executable&&existsSync(executable))return executable
   const dirs=(process.env.PATH??'').split(';').filter(isAbsolute)
-  executable=dirs.map(dir=>join(dir,'codex.exe')).find(file=>existsSync(file))
-  if(!executable&&process.env.SystemRoot){
-    const ps=join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe')
-    const result=spawnSync(ps,['-NoProfile','-NonInteractive','-Command',
+  return executable=dirs.map(dir=>join(dir,'codex.exe')).find(file=>existsSync(file))
+}
+function discovery(){
+  return [join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),
+    ['-NoProfile','-NonInteractive','-Command',
       '[Console]::OutputEncoding=[Text.Encoding]::UTF8; (Get-AppxPackage -Name OpenAI.Codex | Select-Object -First 1).InstallLocation'],
-      {encoding:'utf8',timeout:6000,windowsHide:true})
-    const dir=result.stdout?.trim()
-    if(dir&&isAbsolute(dir)){
-      const file=join(dir,'app','resources','codex.exe')
-      if(existsSync(file))executable=file
-    }
+    {encoding:'utf8',timeout:6000,windowsHide:true}]
+}
+function installed(result){
+  const dir=result.stdout?.trim()
+  if(dir&&isAbsolute(dir)){
+    const file=join(dir,'app','resources','codex.exe')
+    if(existsSync(file))executable=file
   }
+  return !!executable
+}
+let checking,lastMiss=0
+export async function codexAvailable(){
+  if(onPath())return true
+  if(!process.env.SystemRoot||Date.now()-lastMiss<30000)return false
+  return checking??=promisify(execFile)(...discovery()).then(installed,()=>false)
+    .then(found=>{if(!found)lastMiss=Date.now();return found})
+    .finally(()=>{checking=undefined})
+}
+export function codexCommand(){
+  const command=onPath()
+  if(command)return command
+  if(process.env.SystemRoot)installed(spawnSync(...discovery()))
   if(!executable)throw Error('CODEX_NOT_FOUND')
   return executable
 }

@@ -49,6 +49,18 @@ function match(terms,user,reply=''){
   return {score:Math.min(score+(extra?3:0),21),word}
 }
 
+// Recency corroborates a weak text match only for an explicit immediate follow-up.
+function immediate(store,q,choices){
+  if(choices.length!==1||q.topic||q.material||q.previous||q.images?.length||
+     !/刚才|上一轮|上轮/.test(q.text)||/昨天|前天|上周|之前|以前/.test(q.text))return false
+  const c=choices[0]
+  if(!c.previous||c.image||c.material||!c.word||!c.label.includes(c.word))return false
+  const age=Date.now()-new Date(c.when).getTime()
+  if(!(age>=0&&age<=30*60*1000))return false
+  const anchor=q.submitted?.anchor??store.deskState.position().anchor
+  return (!anchor||anchor===c.previous)&&store.deskState.recent()[0]?.uid===c.previous
+}
+
 // Bounded FTS lookups, never a scan of every transcript or image. A cursor is a hint, not permission.
 export function recallDaily(store,original,q){
   const mode=store.deskState.mode()
@@ -70,7 +82,7 @@ export function recallDaily(store,original,q){
   }
   if(!choices.length)return
   const precise=image?/快递|取件单|购物小票|外卖订单/.test(choices[0].word):choices[0].word.length>=3
-  return {mode,auto:mode!=='ask'&&choices.length===1&&precise,choices}
+  return {mode,auto:mode!=='ask'&&choices.length===1&&(precise||mode==='smart'&&immediate(store,q,choices)),choices}
 }
 
 export function recall(store,original,q,expand=false){
@@ -221,7 +233,8 @@ export function recall(store,original,q,expand=false){
   }
   for(const c of choices)c.id=keyFor([c.previous,c.material,c.image])
   const pick=choices[0]
-  const auto=choices.length===1&&pick.strong&&(!pick.previous||mode==='auto'||mode==='smart')
+  const auto=choices.length===1&&pick.strong&&(!pick.previous||mode==='auto'||mode==='smart')||
+    !expand&&!reading&&mode==='smart'&&immediate(store,q,choices)
   return {auto,mode,choices}
 }
 
@@ -263,6 +276,8 @@ export function noteRecall(store,q){
 export function preview(plan){
   if(!plan)return {}
   if(plan.pending)return {pending:true,mode:plan.mode}
-  return {auto:plan.auto,mode:plan.mode,...(plan.notes?{notes:true}:{}),choices:plan.choices.map(({id,label,reason,when,book,previous,visual,digest,material,prediction})=>
+  const [one]=plan.choices
+  const inline=plan.mode==='ask'&&plan.choices.length===1&&one.previous&&!one.image&&!one.material&&!one.visual
+  return {auto:plan.auto,mode:plan.mode,...(inline?{inline:true}:{}),...(plan.notes?{notes:true}:{}),choices:plan.choices.map(({id,label,reason,when,book,previous,visual,digest,material,prediction})=>
     ({id,label,reason,when,book,history:!!previous,...(visual?{prediction,preview:previous?{uid:previous,digest}:{ref:material}}:{})}))}
 }

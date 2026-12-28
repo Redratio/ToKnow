@@ -189,7 +189,16 @@ function suggest(edited=false){
     else label=(plan.auto?'将接续 · ':'待确认 · ')+first.label+(first.book?' · '+first.book:'')
     const span=node('span',label)
     span.title=first?first.reason+' · '+label:label
-    box.replaceChildren(span,button('这次不用',()=>setOmission(true)))
+    const inline=plan.inline&&!demo
+    const actions=[]
+    if(inline){
+      const send=button('接续并发送',()=>{
+        if(id===suggestionSeq&&!busy&&!paused&&!hasAttachments())ask(text.value,true,undefined,first.id)
+      })
+      send.title='把这段历史交给当前模型，仅限这一次'
+      actions.push(send)
+    }
+    box.replaceChildren(span,...actions,button('这次不用',()=>setOmission(true)))
     box.hidden=false
   },350)
 }

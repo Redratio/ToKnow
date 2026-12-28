@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
-import { mkdirSync, readFileSync, existsSync } from 'node:fs'
+import { mkdirSync, readFileSync, existsSync, utimesSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 
 export const schemaVersion=32
@@ -78,5 +78,9 @@ export function wrapDatabase(db) {
   const transaction=fn=>atomic(fn,'BEGIN IMMEDIATE')
   // Compose synchronous read services on the same snapshot.
   const view=fn=>db.isTransaction?fn():atomic(fn,'BEGIN')
-  return {sql,transaction,view,location:()=>db.location(),close:()=>db.close()}
+  function agendaChanged(){
+    const now=new Date()
+    try{utimesSync(db.location()+'.agenda',now,now)}catch{ /* Optional local listener. */ }
+  }
+  return {sql,transaction,view,agendaChanged,location:()=>db.location(),close:()=>db.close()}
 }

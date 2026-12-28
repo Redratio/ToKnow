@@ -1,4 +1,6 @@
 import {randomUUID} from 'node:crypto'
+import {watch,closeSync,openSync} from 'node:fs'
+import {codexAvailable} from '../rpc.mjs'
 import {Worker} from 'node:worker_threads'
 import {z} from 'zod'
 import {openStore,services} from '../store.mjs'
@@ -55,6 +57,7 @@ const schema={
     submitted:checkpoint.pick({reader:true,folded:true}).optional()}),
   restore:z.object({}),checkpoint,recent:z.object({before:version.optional()}),
   home:z.object({day}),
+  availability:z.object({}),
   agenda:z.object({day}),
   add:z.object({day:day.nullable(),title:line.max(180),time:clock.optional(),reminder:reminder.optional()}),
   note:z.object({text:line.max(1500)}).strict(),
@@ -195,6 +198,7 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
     if(closed || !Object.hasOwn(schema,action)) throw Error('invalid')
     if(review&&!inspectionReads.has(action))return {status:'readonly',error:'恢复核对仅可查看。'}
     const q=schema[action].parse(input)
+    if(action==='availability')return {missing:!demo&&!transport&&!await codexAvailable()}
     idle.touch()
     if(action==='answer'){
       if(!pending || pending.id!==q.id) return {error:'确认已过期，请核对当前进度。'}
@@ -536,7 +540,21 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
       },q.requestId)
     }
   }
-  return {handle,active:()=>busy||!!importer||!!pending,async close(){
+  function watchAgenda(signal){
+    const file=join(dataDir,workspace,databaseName)+'.agenda'
+    let timer,watcher
+    const stop=()=>{clearTimeout(timer);watcher?.close()}
+    try{
+      closeSync(openSync(file,'a'))
+      watcher=watch(file,{persistent:false},()=>{
+        clearTimeout(timer)
+        timer=setTimeout(signal,120)
+      })
+      watcher.on('error',stop)
+    }catch{stop()} // Focus refresh remains available on unsupported volumes.
+    return stop
+  }
+  return {handle,watchAgenda:review?undefined:watchAgenda,active:()=>busy||!!importer||!!pending,async close(){
     if(closed)return
     closed=true
     await importer?.terminate()

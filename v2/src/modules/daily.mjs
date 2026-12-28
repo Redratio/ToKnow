@@ -18,7 +18,7 @@ export const findInput=z.object({category,day:day.optional(),text:line.optional(
   state:z.enum(['open','done','all']).optional(),before:number.optional(),limit:number.max(20).default(8)}).strict()
 export const dailyText=q=>q.title+'\n'+q.detail
 
-export function daily({sql,transaction,view},catalog,policy,channel='external') {
+export function daily({sql,transaction,view,agendaChanged},catalog,policy,channel='external') {
   const blocked={status:'skipped'}
   const readable=origin=>policy.canUse('daily',origin,channel)
   const project=r=>({uid:r.uid,version:r.version,category:r.category,title:r.title,detail:r.detail,
@@ -131,6 +131,15 @@ export function daily({sql,transaction,view},catalog,policy,channel='external') 
       if(row?.category==='note'&&safe(row.title+'\n'+row.detail))return row
     })
   }
-  return {find:input=>search(input),agenda:value=>search({category:'task',day:day.parse(value)},true),create,edit,lookup,reusableNote,
+  // Signal only after commit.
+  function notify(write){
+    return input=>{
+      const result=write(input)
+      if(result.status==='saved'&&input.category!=='note')agendaChanged?.()
+      return result
+    }
+  }
+  return {find:input=>search(input),agenda:value=>search({category:'task',day:day.parse(value)},true),
+    create:notify(create),edit:notify(edit),lookup,reusableNote,
     backlog:(date,before)=>search({category:'task',before,limit:12},false,day.parse(date))}
 }

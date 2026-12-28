@@ -16,6 +16,22 @@ async function api(action,data={}){
 }
 function notice(s=''){$('notice').textContent=s}
 let managed=false,presence,hiddenPage=false
+let agendaDirty=false,agendaReading=false
+async function syncAgenda(){
+  if(!agendaDirty||agendaReading||hiddenPage||document.hidden||modal.open||busy||!ready||paused)return
+  agendaDirty=false
+  agendaReading=true
+  const current=stamp
+  try{
+    const r=await api('agenda',{day})
+    if(current!==stamp)return
+    if(modal.open||busy){agendaDirty=true;return}
+    if(r.paused!==paused)await refresh()
+    else drawAgenda(r)
+  }catch{ /* The next focus refresh retries without disturbing the draft. */ }
+  finally{agendaReading=false;if(agendaDirty)syncAgenda()}
+}
+document.addEventListener('visibilitychange',syncAgenda)
 async function keepOpen(){
   if(!managed||presence||hiddenPage)return
   const controller=new AbortController()
@@ -25,7 +41,18 @@ async function keepOpen(){
       'Content-Type':'application/json'},body:'{}',signal:controller.signal})
     if(!r.ok)throw Error()
     const stream=r.body.getReader()
-    while(!(await stream.read()).done){ /* No polling while a page is open. */ }
+    // Cover writes between the initial home snapshot and subscription.
+    agendaDirty=true;syncAgenda()
+    const decoder=new TextDecoder()
+    let buffer=''
+    for(;;){
+      const {done,value}=await stream.read()
+      if(done)break
+      buffer+=decoder.decode(value,{stream:true})
+      const events=buffer.split('\n\n')
+      buffer=events.pop()
+      if(events.some(e=>e.startsWith('event: agenda'))){agendaDirty=true;syncAgenda()}
+    }
   }catch{ /* A navigation closes the connection, too. */ }
   if(presence!==controller)return
   presence=undefined
@@ -43,6 +70,7 @@ function open(title,...body){
   if(!modal.open)modal.showModal()
 }
 $('close').onclick=()=>modal.close()
+modal.addEventListener('close',syncAgenda)
 modal.addEventListener('close',()=>{content.replaceChildren();if(!busy)text.focus()})
 function confirmAction(title,message,label='确认'){
   return new Promise(resolve=>{
@@ -81,6 +109,27 @@ function updateButtons(){
     $('books').hidden=paused||!study&&!readingRef
   }
 }
+let missing=false,checking=false
+function connectionHint(){
+  const reason=navigator.onLine===false?'当前离线':missing?'未找到 Codex':''
+  if(!review&&!demo&&!paused&&!study){
+    $('question').textContent=reason?'可以先记下想法、添加待办，或拖入教材在本机阅读。':
+      '直接说想做的事。说「我想学…」会按新主题查公开资料，也可以拖入教材。'
+  }
+  $('help').textContent=review?'不会发送或修改数据':demo?'演示仅支持本机操作':
+    reason?reason+(paused?' · 停记中':' · 可记笔记、改日程，稍后手动发送'):
+    paused?'停记中 · 发送给模型':'Enter 发送 · Shift + Enter 换行'
+}
+async function checkConnection(){
+  connectionHint()
+  if(review||demo||checking)return
+  checking=true
+  try{missing=(await api('availability')).missing;connectionHint()}
+  catch{ /* Sending still performs the authoritative check. */ }
+  finally{checking=false}
+}
+window.addEventListener('online',checkConnection)
+window.addEventListener('offline',connectionHint)
 async function refresh(agendaOnly=false){
   const turn=++stamp
   const r=await api(agendaOnly?'agenda':'home',{day})
@@ -121,15 +170,16 @@ async function refresh(agendaOnly=false){
   $('title').textContent=paused?'已暂停记录':study?.node??(study?.question?'接着上次的练习':'想从哪里开始？')
   $('question').textContent=paused?'本轮对话仍会发送给模型。恢复记录后再读取本机进度。':
     study?.needsCheck?'这道题的教材依据有变化，继续前请先核对。':
-    study?.question??(study?'上次没有留下题面，可以从这个知识点继续。':'直接说想做的事。说「我想学…」会按新主题查公开资料，也可以拖入教材。')
+    study?.question??(study?'上次没有留下题面，可以从这个知识点继续。':'可以试着记下想法、添加待办或拖入教材。')
   $('draftBlock').hidden=!study?.draft
   $('draft').textContent=study?.draft??''
   if(review&&paused)$('question').textContent='备份处于停记状态，内容保持隐藏。'
   if(review&&!study&&!paused)$('question').textContent='查看已保存的草稿、教材、历史对话和日程。'
-  $('help').textContent=review?'不会发送或修改数据':demo?'演示仅支持本机操作':paused?'停记中 · 发送给模型':'Enter 发送 · Shift + Enter 换行'
+  checkConnection()
   updateButtons()
   drawAgenda(r)
   if(!paused && !ready && !restoring)await restoreDesk()
+  syncAgenda()
 }
 function drawAgenda(r){
   $('carry').hidden=true
@@ -429,7 +479,7 @@ function message(value,mine=false,local=false){
   $('messages').append(block);$('feed').scrollTop=$('feed').scrollHeight
   return block
 }
-async function ask(value,fromInput=false,book){
+async function ask(value,fromInput=false,book,pick){
   if(review)return
   const attached=fromInput&&hasAttachments()
   if(busy||loadingImages||restoring||(!value.trim()&&!attached))return
@@ -462,6 +512,7 @@ async function ask(value,fromInput=false,book){
       sessionStorage.setItem('pendingTurn',request.requestId)
     }
     if(fromInput&&omitRecall)request.skipRecall=true
+    else if(fromInput&&!attached&&pick)request.pick=pick
     else if(fromInput&&!attached)request.previewed=previewed
     let r=await api('ask',request)
     if(r.recall){
@@ -505,7 +556,7 @@ async function ask(value,fromInput=false,book){
   } catch {
     if(!finished)sent?.remove()
     notice('本机连接中断。请先保留未存草稿，服务仍在时刷新可接回确认，已退出时请重新打开 ToKnow。')
-  } finally {busy=false;text.readOnly=false;updateButtons();text.focus();flushDesk();suggest()}
+  } finally {busy=false;text.readOnly=false;updateButtons();text.focus();flushDesk();suggest();syncAgenda()}
 }
 $('send').onclick=()=>ask(text.value,true)
 text.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('send').click()}}
