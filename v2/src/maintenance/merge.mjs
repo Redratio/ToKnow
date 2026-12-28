@@ -146,6 +146,38 @@ function eligible(db,obj){
     !db.sql('SELECT 1 FROM access_rules WHERE scope IN (?,?) LIMIT 1').get(obj.uid,obj.kind))
 }
 
+// A cloned library usually shares almost every row. Compare exact payloads in
+// SQLite before crossing into JS. Equal version numbers alone prove nothing.
+// Both snapshots are read-only here. On apply, peer is already write-locked
+// by the primary connection. Only skip rows, never authorize a write here.
+function candidates(source,stats){
+  const allowed=(schema,id)=>`
+    NOT EXISTS(SELECT 1 FROM ${schema}.hidden WHERE object_id=${id}.id)
+    AND NOT EXISTS(SELECT 1 FROM ${schema}.privacy_labels WHERE object_id=${id}.id AND level<>'ordinary')
+    AND NOT EXISTS(SELECT 1 FROM ${schema}.access_rules WHERE scope=${id}.uid)
+    AND NOT EXISTS(SELECT 1 FROM ${schema}.access_rules WHERE scope=${id}.kind)`
+  const sameTurn=`EXISTS(SELECT 1 FROM main.transcripts t JOIN peer.transcripts u USING(source_id)
+    WHERE t.source_id=o.origin AND t.assistant_text<>'' AND t.conversation_id=u.conversation_id
+    AND t.daily_only=u.daily_only AND t.user_text=u.user_text AND t.assistant_text=u.assistant_text
+    AND t.messages IS u.messages AND t.message_digest IS u.message_digest
+    AND NOT EXISTS(SELECT 1 FROM main.excluded_threads WHERE id=t.conversation_id)
+    AND NOT EXISTS(SELECT 1 FROM peer.excluded_threads WHERE id=t.conversation_id))`
+  const sameDaily=`EXISTS(SELECT 1 FROM main.daily_entries d JOIN peer.daily_entries e
+    ON e.object_id=p.id AND e.version=p.version
+    WHERE d.object_id=o.id AND d.version=o.version AND d.current=1 AND e.current=1
+    AND d.category=e.category AND d.title=e.title AND d.detail=e.detail AND d.due IS e.due
+    AND d.done=e.done AND d.remindAt IS e.remindAt AND d.adaptive=e.adaptive)`
+  const kinds="o.kind IN ('turn','daily','learning','claim')"
+  stats.unchanged=source.prepare('SELECT count(*) n FROM main.objects o WHERE '+kinds).get().n
+  return source.prepare(`SELECT o.* FROM main.objects o LEFT JOIN peer.objects p ON p.id=o.id
+    WHERE ${kinds} AND CASE
+      WHEN p.uid IS NOT o.uid OR p.kind<>o.kind OR p.origin<>o.origin THEN 1
+      WHEN NOT (${allowed('main','o')} AND ${allowed('peer','p')}) THEN 1
+      WHEN o.kind='turn' THEN NOT ${sameTurn}
+      WHEN o.kind='daily' THEN NOT ${sameDaily}
+      ELSE 1 END ORDER BY o.id`).iterate()
+}
+
 // A preview is read-only. Recompute it under a write lock before applying any
 // decision. Individual validation failures leave that item in the side copy.
 export function merge(root,path,approval){
@@ -158,6 +190,7 @@ export function merge(root,path,approval){
   try{
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=1500; '+(approval?'BEGIN IMMEDIATE':'BEGIN'))
     source=readDatabase(join(path,databaseName))
+    source.prepare('ATTACH DATABASE ? AS peer').run(file)
     source.exec('BEGIN')
     const a=wrapDatabase(db),b=wrapDatabase(source)
     if([a,b].some(d=>d.sql('SELECT 1 FROM recording_pause').get()))throw Error('MERGE_PAUSED')
@@ -165,7 +198,8 @@ export function merge(root,path,approval){
     const questions=[],actions=[],stamp=createHash('sha256'),heldByKind={turn:0,daily:0,learning:0,claim:0,restricted:0}
     const stats={turn:0,daily:0,claim:0,learning:0,unchanged:0,held:0}
     for(const d of [a,b])stamp.update(JSON.stringify([d.sql('SELECT max(seq) n FROM changes').get(),d.sql('SELECT * FROM policy_clock').get()]))
-    for(const obj of b.sql("SELECT * FROM objects WHERE kind IN ('turn','daily','learning','claim') ORDER BY id").iterate()){
+    for(const obj of candidates(source,stats)){
+      stats.unchanged--
       const local=a.sql('SELECT * FROM objects WHERE kind=? AND origin=?').get(obj.kind,obj.origin)
       const match=a.sql('SELECT * FROM objects WHERE uid=?').get(obj.uid)
       if(match&&match.id!==local?.id||!eligible(b,obj)||!eligible(a,local)||
@@ -211,7 +245,7 @@ export function merge(root,path,approval){
         stats.held++
       }
     }
-    checkConnection(db)
+    if(actions.length)checkConnection(db)
     db.exec('COMMIT')
     return {status:'merged',saved,held:stats.held}
   }finally{source?.close();db.close()}

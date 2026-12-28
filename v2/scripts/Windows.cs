@@ -437,6 +437,7 @@ partial class ToKnow {
   static void MergeLibrary(ReviewEntry entry){
     string path=Quote(entry.PathName);
     var plan=Busy("正在比对双方的版本和权限…",()=>Run("merge-preview "+path));
+    if(plan.Length==3&&plan[1]=="-"){Tell(plan[2]);return;}
     if(!Regex.IsMatch(plan[1],"^[a-f0-9]{64}$"))throw new Exception("无法核对合并预览。");
     using(var form=new Form{Text="核对并合并 · "+entry.Title,Width=620,Height=plan.Length>3?540:230,
       StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false}){

@@ -59,9 +59,11 @@ try{
   console.log(result.status)
   if(action==='merge-preview'){
     const {turn,daily,learning,claim,held}=result.stats
-    console.log(result.token)
+    const total=turn+daily+learning+claim
+    console.log(total?result.token:'-')
     const h=result.heldByKind
-    console.log('候选 · 对话 '+turn+' 轮，日常 '+daily+' 条，学习 '+learning+' 个主题，偏好 '+claim+' 项。'+
+    const items=[turn&&'对话 '+turn+' 轮',daily&&'日常 '+daily+' 条',learning&&'学习 '+learning+' 个主题',claim&&'偏好 '+claim+' 项']
+    console.log((total?'可核对合并 · '+items.filter(Boolean).join('，')+'。':'没有可合并的新记录。教材和草稿仍由各自的库保留。')+
       (held?'暂缓 '+held+' 项，其中学习 '+h.learning+' 项，权限或身份限制 '+h.restricted+' 项。':''))
     for(const q of result.questions)console.log(Buffer.from(q.label+'\n本机　'+q.local+'\n副本　'+q.incoming).toString('base64'))
   }

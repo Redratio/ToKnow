@@ -45,7 +45,10 @@ test('Windows manager protocol preserves Chinese conflict text and deferral acro
   assert.equal(a.daily.lookup(uid).detail,'南门')
   assert.equal(invoke('merge',invoke('merge-preview')[1],'1')[0],'merged')
   assert.equal(a.daily.lookup(uid).detail,'北门')
-  assert.equal(invoke('merge-preview').length,3)
+  const repeat=invoke('merge-preview')
+  assert.equal(repeat.length,3)
+  assert.equal(repeat[1],'-')
+  assert.match(repeat[2],/没有可合并的新记录/)
 })
 test('learning receipt follows the transferred original turn, a restricted source blocks the next step',t=>{
   const {a,b,root,preview,apply}=fixture(t)
@@ -120,6 +123,20 @@ test('independent same-name tasks and a new personal preference are held for a s
   assert.equal(a.daily.find({category:'task'}).items.length,2)
   assert.equal(a.profile.recall({scope:'通用',facet:'回答详略'}).items[0].statement,user)
   assert.equal(preview().questions.length,0)
+})
+test('shared row numbers and versions do not hide divergence or changed permissions',t=>{
+  const {a,b,uid,preview}=fixture(t)
+  for(const [db,text] of [[a,'甲'],[b,'乙']]){
+    db.daily.edit({uid,expectedVersion:1,title:text})
+    db.archive({policy:'record',sourceId:'common',conversationId:'conversation',user:'同一问',assistant:text})
+  }
+  const p=preview()
+  assert.equal(p.questions.length,1)
+  assert.equal(p.heldByKind.turn,1)
+  assert.equal(p.stats.daily,1)
+  const copy=fixture(t)
+  copy.a.access.classify({uid:copy.uid,level:'sensitive',expectedEpoch:copy.a.access.epoch()})
+  assert.equal(copy.preview().heldByKind.restricted,1)
 })
 test('restrictions and pause prevent disclosure or importing hidden records',t=>{
   const {a,b,uid,preview,apply}=fixture(t)
