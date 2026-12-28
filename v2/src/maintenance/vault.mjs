@@ -103,19 +103,41 @@ export async function recoverPoint(path,key,workspace,id,root,destination,{move=
   const db=connect(path,key,workspace)
   try {return await recoverFrom(db,key,workspace,id,root,destination,move)} finally {db.close()}
 }
-async function recoverFrom(db,key,workspace,id,root,destination,move=false) {
-    const point=db.prepare('SELECT * FROM points WHERE id=?').get(id)
-    if(!point) throw Error('UNKNOWN_POINT')
+function* readBlocks(db,key,workspace,id){
+  const point=db.prepare('SELECT * FROM points WHERE id=?').get(id)
+  if(!point)throw Error('UNKNOWN_POINT')
+  try{
     const meta=JSON.parse(unseal(key,id,point.manifest))
-    if(meta.workspace!==workspace || point.stamp!==meta.stamp || point.pinned!==meta.pinned)
-      throw Error('DAMAGED_VAULT')
+    if(meta.workspace!==workspace || point.stamp!==meta.stamp || point.pinned!==meta.pinned ||
+      !Array.isArray(meta.ids)||!meta.ids.length)throw Error('DAMAGED_VAULT')
     const chunk=db.prepare('SELECT body FROM chunks WHERE id=?')
+    for(const hash of meta.ids){
+      const raw=gunzipSync(unseal(key,hash,chunk.get(hash)?.body),{maxOutputLength:block})
+      if(tag(key,raw)!==hash)throw Error('DAMAGED_VAULT')
+      yield raw
+    }
+  }catch{throw Error('DAMAGED_VAULT')}
+}
+
+// Use the same reader as recovery, without materializing a second plaintext
+// database. The caller reopens the newly written key from its own destination.
+export function verifyTransfer(path,key,workspace,point){
+  const db=connect(path,key,workspace)
+  try{
+    if(db.prepare('SELECT count(*) n FROM points').get().n!==1)throw Error('NOT_A_TRANSFER')
+    let count=0
+    for(const bytes of readBlocks(db,key,workspace,point.id)){
+      if(!bytes.length)throw Error('DAMAGED_VAULT')
+      count++
+    }
+    if(count!==point.blocks)throw Error('DAMAGED_VAULT')
+  }finally{db.close()}
+}
+async function recoverFrom(db,key,workspace,id,root,destination,move=false) {
     return await installCopy(root,destination,file=>{
       const fd=openSync(file,'wx',0o600)
       try {
-        for(const hash of meta.ids) {
-          const raw=gunzipSync(unseal(key,hash,chunk.get(hash)?.body),{maxOutputLength:block})
-          if(tag(key,raw)!==hash) throw Error('DAMAGED_VAULT')
+        for(const raw of readBlocks(db,key,workspace,id)) {
           let offset=0
           while(offset<raw.length) offset+=writeSync(fd,raw,offset,raw.length-offset)
         }

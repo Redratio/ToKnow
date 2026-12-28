@@ -12,6 +12,7 @@ import {prepareUpgrade,exportMove,importMove,reviewCopy} from '../src/maintenanc
 import {databaseName,schemaVersion} from '../src/db/database.mjs'
 import {pending} from '../src/recover.mjs'
 import {checkDatabase} from '../src/maintenance/check.mjs'
+import {backupDue,verifyTransfer,recoveryKey} from '../src/maintenance/vault.mjs'
 
 const topic='国家电网二批电工类考试'
 const file=root=>join(root,'learning',databaseName)
@@ -149,6 +150,20 @@ test('wrong key and damaged transfer never publish, another import preserves des
   }finally{db.close()}
 })
 
+test('read-back checks the stored data blocks even when the point list is intact',async t=>{
+  const {a,b,vault,key}=setup(t)
+  openStore(a,'learning').close()
+  const bytes=recoveryKey()
+  writeFileSync(key,bytes)
+  const point=await backupDue(a,'learning',vault,bytes)
+  verifyTransfer(vault,bytes,'learning',point)
+  const db=new DatabaseSync(vault)
+  try{db.exec('UPDATE chunks SET body=substr(body,1,length(body)-1) WHERE rowid=(SELECT max(rowid) FROM chunks)')}
+  finally{db.close()}
+  assert.throws(()=>verifyTransfer(vault,bytes,'learning',point),/DAMAGED_VAULT/)
+  await assert.rejects(importMove(b,vault,key),/DAMAGED_VAULT/)
+  assert.ok(!existsSync(file(b)))
+})
 test('a new computer keeps reading position, local-only PDF text, reminder and paused state',async t=>{
   const {a,b,key,vault}=setup(t)
   const app=desk(a,{demo:true})
@@ -173,7 +188,7 @@ test('a new computer keeps reading position, local-only PDF text, reminder and p
   db.close()
   await exportMove(a,vault,key)
   const result=await importMove(b,vault,key)
-  assert.deepEqual(result.inventory,{turns:0,progress:0,editions:1,daily:1,attachments:0})
+  assert.deepEqual(result.inventory,{turns:0,progress:0,editions:1,daily:1,attachments:0,reminders:1})
   const local=openStore(b,'learning')
   try{
     assert.equal(local.access.paused(),true)

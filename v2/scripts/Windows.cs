@@ -70,6 +70,8 @@ partial class ToKnow {
       child.WaitForExit();
       if(child.ExitCode!=0){
         string reason=errors.Result.Trim();
+        if(reason=="DAMAGED_VAULT")throw new Exception("换机包内容不完整。请保留旧电脑的数据，重新导出到新文件。");
+        if(reason=="DESTINATION_EXISTS")throw new Exception("目标文件已存在，请换用新文件名。");
         if(reason=="VAULT_KEY_OR_WORKSPACE_MISMATCH"||reason=="INVALID_TRANSFER"||reason=="NOT_A_TRANSFER")
           throw new Exception("无法核对换机包。请选择同一次导出的数据包和密钥。");
         if(reason=="NO_WORKSPACE")throw new Exception("本机尚未建立工作区。请先打开 ToKnow。");
@@ -298,7 +300,7 @@ partial class ToKnow {
     if(save){Tell("换机包已保存。请分别传送密钥和数据包，密钥丢失无法解密。原版 PDF 请另行保留。");return;}
     Tell((result[0]=="installed"?"已接续个人数据。核对后请从开始菜单打开 ToKnow。\n请核对 Codex 账号。闲时图片分类和额外语义检索已暂停。":
       "已有工作区未变。可在「换机与提醒」重新打开只读副本。")+
-      "\n"+result[3]+"\n"+result[2]+"\n"+result[1]);
+      "\n"+result[3]+"\n"+result[2]+(result.Length>4?"\n"+result[4]:"")+"\n"+result[1]);
     Process.Start(Node("src\\desk\\start.mjs --managed --review "+Quote(result[1]),true));
   }
   static void Reviews(ComboBox list,Button open){

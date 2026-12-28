@@ -42,6 +42,8 @@ try{
     const {turns,progress,editions,daily,attachments}=result.inventory
     console.log('对话 '+turns+' 轮，学习记录 '+progress+' 条，教材 '+editions+' 个版本，日常条目 '+daily+' 条，草稿附件 '+attachments+' 张。')
     if(result.stamp!==undefined)console.log('导出时间 '+new Date(result.stamp).toLocaleString('zh-CN',{hour12:false}))
+    if(result.status==='installed'&&result.inventory.reminders)
+      console.log('待触发提醒 '+result.inventory.reminders+' 条。请核对旧电脑的提醒设置，在本机「换机与提醒」中启用登录提醒。')
   }
 }catch(e){
   console.error(/^[A-Z_]+$/.test(e.message)?e.message:e.code??'OPERATION_FAILED')

@@ -1,12 +1,12 @@
 import {backup,DatabaseSync} from 'node:sqlite'
 import {checkSchema} from './schema.mjs'
-import {existsSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,renameSync,rmSync,writeFileSync} from 'node:fs'
+import {constants,copyFileSync,existsSync,linkSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,renameSync,rmSync,writeFileSync} from 'node:fs'
 import {join,dirname,resolve,isAbsolute,basename} from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {databaseName,schemaVersion,workspaceDirectory} from '../db/database.mjs'
 import {openStore} from '../store.mjs'
 import {checkConnection,readDatabase} from './check.mjs'
-import {backupDue,listPoints,recoverPoint,recoveryKey} from './vault.mjs'
+import {backupDue,listPoints,recoverPoint,recoveryKey,verifyTransfer} from './vault.mjs'
 
 const name='learning'
 const target=root=>workspaceDirectory(root,name)
@@ -19,7 +19,8 @@ function inventory(folder){
   try{
     return {...db.prepare('SELECT (SELECT count(*) FROM transcripts) turns,'+
       '(SELECT count(*) FROM revisions) progress,(SELECT count(*) FROM books) editions,'+
-      '(SELECT count(*) FROM daily_entries) daily,(SELECT count(*) FROM desk_images) attachments').get()}
+      '(SELECT count(*) FROM daily_entries WHERE current=1) daily,(SELECT count(*) FROM desk_images) attachments,'+
+      '(SELECT count(*) FROM reminders WHERE wake IS NOT NULL) reminders').get()}
   }finally{db.close()}
 }
 export function reviewCopy(root,path){
@@ -91,10 +92,21 @@ export async function exportMove(root,vault,keyFile){
   try{
     const temp=join(stage,'transfer')
     const point=await backupDue(root,name,temp,key)
-    if(listPoints(temp,key,name)[0]?.id!==point.id)throw Error('INVALID_TRANSFER')
     writeFileSync(keyFile,key,{flag:'wx',mode:0o600,flush:true})
-    if(existsSync(vault))throw Error('DESTINATION_EXISTS')
-    renameSync(temp,vault)
+    const saved=readFileSync(keyFile)
+    try{
+      verifyTransfer(temp,saved,name,point)
+      // A plain rename can replace an unrelated file created during backup.
+      // Prefer atomic, no-replace publication on the destination volume.
+      try{linkSync(temp,vault)}
+      catch(e){
+        if(e.code==='EEXIST')throw Error('DESTINATION_EXISTS')
+        if(!['EPERM','ENOTSUP','ENOSYS','EINVAL','EACCES','UNKNOWN'].includes(e.code))throw e
+        // Some removable drives cannot hard-link files. Verify the copy too.
+        copyFileSync(temp,vault,constants.COPYFILE_EXCL)
+        verifyTransfer(vault,saved,name,point)
+      }
+    }finally{saved.fill(0)}
     return {status:'exported'}
   }finally{key.fill(0);rmSync(stage,{recursive:true,force:true,maxRetries:4})}
 }
