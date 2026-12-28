@@ -1,0 +1,145 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {join} from 'node:path'
+import {tmpdir} from 'node:os'
+import {mkdtempSync,mkdirSync,rmSync,renameSync,readdirSync,existsSync,readFileSync,writeFileSync} from 'node:fs'
+import {DatabaseSync} from 'node:sqlite'
+import {legacy} from './legacy.mjs'
+import {data} from './sample-pdf.mjs'
+import {openStore} from '../src/store.mjs'
+import {desk} from '../src/desk/service.mjs'
+import {prepareUpgrade,exportMove,importMove} from '../src/maintenance/transfer.mjs'
+import {databaseName,schemaVersion} from '../src/db/database.mjs'
+import {pending} from '../src/recover.mjs'
+import {checkDatabase} from '../src/maintenance/check.mjs'
+
+const topic='国家电网二批电工类考试'
+const file=root=>join(root,'learning',databaseName)
+function setup(t){
+  const base=mkdtempSync(join(tmpdir(),'tk-transfer-'))
+  t.after(()=>rmSync(base,{recursive:true,force:true,maxRetries:5}))
+  const a=join(base,'旧 机器'),b=join(base,'新 机器')
+  mkdirSync(a)
+  return {a,b,base,key:join(a,'单独保管.toknow-key'),vault:join(base,'迁移包.toknow-vault')}
+}
+function oldWorkspace(root){
+  const db=legacy(root,3)
+  const row={topic,policy:'record',sourceId:'sample',requestId:'sample',expectedVersion:0,basis:'self_report',
+    assistance:'unknown',attempt:'模拟起点',nextExercise:'上次的题'}
+  db.prepare('INSERT INTO revisions(topic,version,request_id,source_id,payload) VALUES(?,1,?,?,?)')
+    .run(topic,row.requestId,row.sourceId,JSON.stringify(row))
+  db.close()
+  renameSync(join(root,'study'),join(root,'learning'))
+}
+test('migration validates in-transaction and keeps original progress and schema on failure',async t=>{
+  const {a}=setup(t)
+  assert.equal((await prepareUpgrade(a)).status,'new')
+  assert.ok(!existsSync(file(a)))
+  oldWorkspace(a)
+  await assert.rejects(prepareUpgrade(a,db=>{
+    assert.equal(db.isTransaction,true)
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version,schemaVersion)
+    throw Error('rehearsal failure')
+  }),/rehearsal failure/)
+  function expectOld(path){
+    const old=new DatabaseSync(path,{readOnly:true})
+    try{
+      assert.equal(old.prepare('PRAGMA user_version').get().user_version,3)
+      assert.equal(old.prepare('SELECT topic FROM revisions').get().topic,topic)
+      assert.equal(old.prepare("SELECT name FROM sqlite_schema WHERE name='objects'").get(),undefined)
+    }finally{old.close()}
+  }
+  expectOld(file(a))
+  const result=await prepareUpgrade(a)
+  expectOld(join(result.folder,databaseName))
+  assert.equal(checkDatabase(file(a)).schema,schemaVersion)
+  const count=readdirSync(a).length
+  assert.equal((await prepareUpgrade(a)).status,'current')
+  assert.equal(readdirSync(a).length,count)
+  const db=openStore(a,'learning')
+  try{assert.equal(db.resume({}).nextExercise,'上次的题')}finally{db.close()}
+})
+
+test('future and incomplete workspaces fail closed without replacing data',async t=>{
+  const {a}=setup(t)
+  mkdirSync(join(a,'learning'))
+  await assert.rejects(prepareUpgrade(a),/INCOMPLETE_WORKSPACE/)
+  openStore(a,'learning').close()
+  const db=new DatabaseSync(file(a))
+  db.exec('PRAGMA user_version='+(schemaVersion+1));db.close()
+  const before=readFileSync(file(a))
+  await assert.rejects(prepareUpgrade(a),/UNSUPPORTED_DATABASE/)
+  assert.deepEqual(readFileSync(file(a)),before)
+})
+
+test('wrong key and damaged transfer never publish, another import preserves destination and source',async t=>{
+  const {a,b,base,key,vault}=setup(t)
+  const db=openStore(a,'learning')
+  try{
+    const user='我喜欢先看例子'
+    db.archive({sourceId:'prefs',conversationId:'test',policy:'record',user,assistant:'好。'})
+    const {changes:[{scope,facet,version,layer}]}=db.profile.fromTurn('prefs',user)
+    assert.equal(db.profile.revise({scope,facet,version,layer,action:'replace',text:'这只适用于电路'}).status,'saved')
+    await assert.rejects(exportMove(a,vault,join(base,'key')),/SEPARATE_KEY_REQUIRED/)
+    await exportMove(a,vault,key)
+    await assert.rejects(exportMove(a,vault,key),/DESTINATION_EXISTS/)
+    const wrong=join(a,'wrong')
+    writeFileSync(wrong,Buffer.alloc(32))
+    await assert.rejects(importMove(b,vault,wrong))
+    assert.ok(!existsSync(file(b)))
+    const broken=join(base,'broken')
+    writeFileSync(broken,readFileSync(vault).subarray(0,100))
+    await assert.rejects(importMove(b,broken,key))
+    assert.deepEqual(readdirSync(b),[])
+    assert.equal((await importMove(b,vault,key)).status,'installed')
+    const dest=openStore(b,'learning')
+    try{
+      assert.equal(dest.profile.forQuestion('继续学习','电路')[0].statement,user)
+      assert.equal(dest.profile.forQuestion('继续学习','数学').length,0)
+      dest.deskState.save({revision:0,text:'新电脑上的草稿',images:[]})
+      const again=await importMove(b,vault,key)
+      assert.equal(again.status,'separate')
+      assert.ok(again.path.startsWith(join(b,'review-')))
+      assert.equal(dest.deskState.load().draft.text,'新电脑上的草稿')
+      assert.equal(db.deskState.load().draft,undefined)
+    }finally{dest.close()}
+  }finally{db.close()}
+})
+
+test('a new computer keeps reading position, local-only PDF text, reminder and paused state',async t=>{
+  const {a,b,key,vault}=setup(t)
+  const app=desk(a,{demo:true})
+  const original=process.env.PATH
+  const day='2099-09-01'
+  let reader,reminder
+  try{
+    // Worker inherits a PATH with no pdftotext or pdftoppm.
+    process.env.PATH=join(a,'empty')
+    const r=await app.handle('importBook',{topic,name:'模拟资料.pdf',bytes:Buffer.from(data)})
+    assert.equal(r.status,'saved')
+    reader={topic,uid:r.uid,version:r.version,section:2}
+    assert.equal((await app.handle('material',reader)).page,2)
+    await app.handle('checkpoint',{revision:0,reader,text:'本机草稿'})
+    reminder=await app.handle('add',{title:'核对模拟样例',day,time:'09:00',reminder:'due'})
+    assert.equal(reminder.status,'saved')
+  }finally{process.env.PATH=original;await app.close()}
+  const db=openStore(a,'learning')
+  db.visual.concepts.configure(true)
+  db.deskState.setMode('smart')
+  db.access.pause(true)
+  db.close()
+  await exportMove(a,vault,key)
+  await importMove(b,vault,key)
+  const local=openStore(b,'learning')
+  try{
+    assert.equal(local.access.paused(),true)
+    local.access.pause(false)
+    assert.equal(local.visual.concepts.configure().enabled,false)
+    assert.equal(local.deskState.mode(),'auto')
+    assert.equal(local.attention.next(),Date.parse(reminder.remindAt))
+    assert.ok(pending(b,'learning'))
+    assert.deepEqual(local.deskState.load().draft.reader,reader)
+    assert.equal(local.library.read(reader).quote.trim(),'sample2')
+    assert.equal(local.library.forAssistant().read(reader).quote,undefined)
+  }finally{local.close()}
+})

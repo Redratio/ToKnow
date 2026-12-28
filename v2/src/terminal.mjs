@@ -5,7 +5,7 @@ import { parseArgs,stripVTControlCharacters } from 'node:util'
 import { cwd,learningOptions } from './learning.mjs'
 import { chat } from './chat.mjs'
 import { describeUpdate } from './confirmation.mjs'
-import { probeEnv } from './rpc.mjs'
+import { probeEnv,codexCommand } from './rpc.mjs'
 import { inferPreference } from './semantic.mjs'
 import { bookFile } from './book-file.mjs'
 import { openStore } from './store.mjs'
@@ -14,7 +14,7 @@ import { root,workspace } from './paths.mjs'
 const mode=process.argv[2]
 if (!process.stdin.isTTY || !process.stdout.isTTY) throw Error('请从交互终端启动。')
 if (mode==='codex') {
-  const proc=spawn('codex',['--sandbox','read-only','-m','gpt-6.1-sol',...learningOptions()],{
+  const proc=spawn(codexCommand(),['--sandbox','read-only','-m','gpt-6.1-sol',...learningOptions()],{
     stdio:'inherit',cwd,env:probeEnv(process.env.CODEX_HOME)
   })
   const [code]=await once(proc,'close')

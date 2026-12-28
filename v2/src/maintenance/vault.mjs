@@ -98,12 +98,12 @@ export async function backupDue(root,workspace,path,key,{now=Date.now(),upgrade=
   }
 }
 
-export async function recoverPoint(path,key,workspace,id,root,destination) {
+export async function recoverPoint(path,key,workspace,id,root,destination,{move=false}={}) {
   if(!lstatSync(path).isFile()) throw Error('INVALID_VAULT')
   const db=connect(path,key,workspace)
-  try {return await recoverFrom(db,key,workspace,id,root,destination)} finally {db.close()}
+  try {return await recoverFrom(db,key,workspace,id,root,destination,move)} finally {db.close()}
 }
-async function recoverFrom(db,key,workspace,id,root,destination) {
+async function recoverFrom(db,key,workspace,id,root,destination,move=false) {
     const point=db.prepare('SELECT * FROM points WHERE id=?').get(id)
     if(!point) throw Error('UNKNOWN_POINT')
     const meta=JSON.parse(unseal(key,id,point.manifest))
@@ -126,7 +126,7 @@ async function recoverFrom(db,key,workspace,id,root,destination) {
         if(copy.prepare("SELECT 1 FROM sqlite_schema WHERE name='consents'").get())
           copy.exec('DELETE FROM consents')
       } finally {copy.close()}
-    })
+    },{move})
 }
 
 async function putPoint(db,key,workspace,file,id,now,pinned) {

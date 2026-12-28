@@ -138,7 +138,8 @@ export function desk(dataDir,{demo=false,review=false,transport,classifier=demo|
           if(!ref.success)return []
           const r=store.library.forAssistant().read(ref.data)
           return r.quote?[{...ref.data,title:r.title,heading:r.heading,page:r.page}]:[]
-        }),privateMode:result.privateMode,once:result.once}}).catch(()=>({error:demo?'演示环境只开放本地操作。':'对话未完成。教材、历史和日程仍可用。若已确认保存，请先核对进度再重试。'}))
+        }),privateMode:result.privateMode,once:result.once}}).catch(e=>({error:demo?'演示环境只开放本地操作。':
+          e.message==='CODEX_NOT_FOUND'?'请先安装 Codex 并登录。教材、历史和日程仍可用。':'对话未完成。教材、历史和日程仍可用。若已确认保存，请先核对进度再重试。'}))
         .then(result=>{busy=false;flight=undefined;if(!closed)idle.touch();deliver?.(result);deliver=undefined})
     })
     if(requestId)flight={requestId,reply,epoch:store.access.epoch()}
@@ -289,8 +290,11 @@ export function desk(dataDir,{demo=false,review=false,transport,classifier=demo|
       try{
         const parsed=await new Promise((resolve,reject)=>{
           importer=new Worker(new URL('./book-worker.mjs',import.meta.url),{workerData:q,execArgv:[]})
-          importer.once('message',resolve)
-          importer.once('error',reject)
+          const worker=importer
+          const timer=setTimeout(()=>{worker.terminate();resolve({status:'invalid_file'})},120000)
+          importer.once('message',value=>{clearTimeout(timer);resolve(value)})
+          importer.once('error',error=>{clearTimeout(timer);reject(error)})
+          importer.once('exit',()=>clearTimeout(timer))
           importer.once('exit',()=>resolve({status:'invalid_file'}))
         })
         if(!parsed.book)return parsed

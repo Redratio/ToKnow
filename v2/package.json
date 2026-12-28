@@ -1,10 +1,11 @@
 {
   "name": "toknow-core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "engines": {
     "node": ">=24.14"
   },
   "scripts": {
+    "package:win": "node scripts/package-win.mjs",
     "desk": "node src/desk/start.mjs",
     "desk:demo": "node src/desk/start.mjs --demo",
     "probe:course": "node test/course-probe.mjs",

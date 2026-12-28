@@ -2,7 +2,7 @@ import {spawn} from 'node:child_process'
 import {mkdtempSync,writeFileSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {probeEnv} from './rpc.mjs'
+import {probeEnv,codexCommand} from './rpc.mjs'
 
 // The optional sanitized thumbnail lives only in this per-call temporary directory.
 export async function structuredTurn({instruction,packet,schema,model,effort,timeout,thumbnail,publicSearch=false}) {
@@ -20,7 +20,7 @@ export async function structuredTurn({instruction,packet,schema,model,effort,tim
       args.push('--image=preview.jpg')
     }
     return await new Promise((resolve,reject)=>{
-      const proc=spawn('codex',[...args,'-'],{cwd,windowsHide:true,env:probeEnv(process.env.CODEX_HOME),
+      const proc=spawn(codexCommand(),[...args,'-'],{cwd,windowsHide:true,env:probeEnv(process.env.CODEX_HOME),
         stdio:['pipe','pipe','ignore'],timeout})
       let data='',failed=false
       proc.stdout.setEncoding('utf8')

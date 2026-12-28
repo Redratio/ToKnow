@@ -1,0 +1,91 @@
+import {backup} from 'node:sqlite'
+import {existsSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,renameSync,rmSync,writeFileSync} from 'node:fs'
+import {join,dirname,resolve,isAbsolute} from 'node:path'
+import {randomUUID} from 'node:crypto'
+import {databaseName,schemaVersion,workspaceDirectory} from '../db/database.mjs'
+import {openStore} from '../store.mjs'
+import {checkConnection,readDatabase} from './check.mjs'
+import {backupDue,listPoints,recoverPoint,recoveryKey} from './vault.mjs'
+
+const name='learning'
+const target=root=>workspaceDirectory(root,name)
+
+// Preserve the original schema, including committed WAL frames. Older
+// versions cannot be checked with today's set of required tables.
+export async function prepareUpgrade(root,validate=checkConnection){
+  const file=join(target(root),databaseName)
+  if(!existsSync(file)){
+    if(existsSync(target(root)))throw Error('INCOMPLETE_WORKSPACE')
+    return {status:'new'}
+  }
+  const source=readDatabase(file,{allowOlder:true})
+  let folder
+  try{
+    const version=source.prepare('PRAGMA user_version').get().user_version
+    if(version===schemaVersion)return {status:'current'}
+    const generation=()=>source.prepare('PRAGMA data_version').get().data_version
+    const before=generation()
+    folder=mkdtempSync(join(root,'before-v'+version+'-'))
+    const copy=join(folder,databaseName)
+    await backup(source,copy,{rate:256})
+    const old=readDatabase(copy,{allowOlder:true})
+    try{
+      if(old.prepare('PRAGMA user_version').get().user_version!==version||
+        old.prepare('PRAGMA integrity_check').get().integrity_check!=='ok'||
+        old.prepare('PRAGMA foreign_key_check').get())throw Error('BAD_ROLLBACK_COPY')
+    }finally{old.close()}
+    const store=openStore(root,name,db=>{
+      // The writer now owns BEGIN IMMEDIATE. Never publish a migration
+      // with a stale fallback copy if a different process wrote in between.
+      if(generation()!==before)throw Error('WORKSPACE_CHANGED')
+      validate(db)
+    })
+    store.close()
+  }finally{source.close()}
+  return {status:'upgraded',folder}
+}
+
+function paths(vault,keyFile){
+  if(![vault,keyFile].every(isAbsolute)||resolve(dirname(vault)).toLowerCase()===resolve(dirname(keyFile)).toLowerCase())
+    throw Error('SEPARATE_KEY_REQUIRED')
+}
+export async function exportMove(root,vault,keyFile){
+  paths(vault,keyFile)
+  if(existsSync(vault)||existsSync(keyFile))throw Error('DESTINATION_EXISTS')
+  if(!existsSync(join(target(root),databaseName)))throw Error('NO_WORKSPACE')
+  const key=recoveryKey()
+  const stage=mkdtempSync(join(dirname(vault),'.toknow-move-'))
+  try{
+    const temp=join(stage,'transfer')
+    const point=await backupDue(root,name,temp,key)
+    if(listPoints(temp,key,name)[0]?.id!==point.id)throw Error('INVALID_TRANSFER')
+    writeFileSync(keyFile,key,{flag:'wx',mode:0o600,flush:true})
+    if(existsSync(vault))throw Error('DESTINATION_EXISTS')
+    renameSync(temp,vault)
+    return {status:'exported'}
+  }finally{key.fill(0);rmSync(stage,{recursive:true,force:true,maxRetries:4})}
+}
+
+// Decrypt, migrate and check outside the active workspace. A concurrent
+// first launch wins over the import. Never merge or replace a live database.
+export async function importMove(root,vault,keyFile){
+  if(![vault,keyFile].every(isAbsolute)||!lstatSync(keyFile).isFile()||lstatSync(keyFile).size!==32||
+    !lstatSync(vault).isFile())throw Error('INVALID_TRANSFER')
+  const dest=target(root)
+  mkdirSync(root,{recursive:true,mode:0o700})
+  const stage=mkdtempSync(join(root,'.move-'))
+  let key
+  try{
+    key=readFileSync(keyFile)
+    const points=listPoints(vault,key,name)
+    if(points.length!==1)throw Error('NOT_A_TRANSFER')
+    const {path,stats}=await recoverPoint(vault,key,name,points[0].id,stage,name,{move:true})
+    const copy=join(root,'review-'+randomUUID())
+    if(!existsSync(dest)){
+      try{renameSync(path,dest);return {status:'installed',path:dest,stats}}
+      catch(error){if(!existsSync(dest))throw error}
+    }
+    renameSync(path,copy)
+    return {status:'separate',path:copy,stats}
+  }finally{key?.fill(0);rmSync(stage,{recursive:true,force:true,maxRetries:4})}
+}

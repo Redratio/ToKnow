@@ -30,11 +30,14 @@ function sync(file) {
   try {fsyncSync(fd)} finally {closeSync(fd)}
 }
 
-function standalone(file,installing=false) {
+function standalone(file,installing=false,move=false) {
   const copy=new DatabaseSync(file)
   try {
     // An in-flight worker from the source may never acknowledge a restored copy.
     if (installing) copy.exec('DELETE FROM delivery_leases; DELETE FROM consents')
+    // Keep local evidence, rejected labels and existing topic restrictions.
+    // A new machine may be signed into a different subscription.
+    if(move)copy.exec('UPDATE visual_settings SET enabled=0,next_at=0; UPDATE desk_recall SET semantic=0')
     if (copy.prepare('PRAGMA journal_mode=DELETE').get().journal_mode!=='delete')
       throw Error('SNAPSHOT_NOT_STANDALONE')
   } finally {copy.close()}
@@ -69,7 +72,7 @@ export async function saveSnapshot(root,workspace,parent) {
 }
 
 // The candidate is the only database ever opened for migration.
-export async function installCopy(root,workspace,populate,{repair=false,compact=false,expectedSchema}={}) {
+export async function installCopy(root,workspace,populate,{repair=false,compact=false,expectedSchema,move=false}={}) {
   const dest=workspaceDirectory(root,workspace)
   if (existsSync(dest)) throw Error('DESTINATION_EXISTS')
   mkdirSync(dirname(dest),{recursive:true,mode:0o700})
@@ -94,7 +97,7 @@ export async function installCopy(root,workspace,populate,{repair=false,compact=
       }
     } finally {store.close()}
     const extra=compact?{repacked:compactCandidate(local)}:{}
-    standalone(local,true)
+    standalone(local,true,move)
     const stats=checkDatabase(local)
     sync(local)
     // Exclusive directory creation also prevents two restores racing for the same name.

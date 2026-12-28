@@ -1,4 +1,6 @@
-import { spawn } from 'node:child_process'
+import { spawn,spawnSync } from 'node:child_process'
+import {existsSync} from 'node:fs'
+import {join,isAbsolute} from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as wait } from 'node:timers/promises'
 
@@ -25,6 +27,27 @@ export async function subscriptionRequest(sendOnce,method,params,delay=wait) {
     }
   }
 }
+let executable
+// Explorer-launched processes don't inherit the Codex desktop shell's PATH.
+export function codexCommand(){
+  if(process.platform!=='win32')return 'codex'
+  if(executable&&existsSync(executable))return executable
+  const dirs=(process.env.PATH??'').split(';').filter(isAbsolute)
+  executable=dirs.map(dir=>join(dir,'codex.exe')).find(file=>existsSync(file))
+  if(!executable&&process.env.SystemRoot){
+    const ps=join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe')
+    const result=spawnSync(ps,['-NoProfile','-NonInteractive','-Command',
+      '[Console]::OutputEncoding=[Text.Encoding]::UTF8; (Get-AppxPackage -Name OpenAI.Codex | Select-Object -First 1).InstallLocation'],
+      {encoding:'utf8',timeout:6000,windowsHide:true})
+    const dir=result.stdout?.trim()
+    if(dir&&isAbsolute(dir)){
+      const file=join(dir,'app','resources','codex.exe')
+      if(existsSync(file))executable=file
+    }
+  }
+  if(!executable)throw Error('CODEX_NOT_FOUND')
+  return executable
+}
 export function probeEnv(home) {
   const env = home ? {CODEX_HOME:home} : {}
   for (const name of ['PATH','SystemRoot','TEMP','TMP','USERPROFILE','LOCALAPPDATA','APPDATA','PATHEXT'])
@@ -37,7 +60,7 @@ export async function connect(home,onEvent=()=>{},{subscription=false,options=[]
   if (subscription) args.push('-c','model_provider="openai"','-c','project_doc_max_bytes=0',
     '-c','features.multi_agent=false','-c','features.hooks=false','-c','features.apps=false',
     '-c',research?'web_search="live"':'web_search="disabled"','-c','model_reasoning_effort="low"')
-  const proc = spawn('codex',[...args,...options],{cwd:home,env,windowsHide:true})
+  const proc = spawn(codexCommand(),[...args,...options],{cwd:home,env,windowsHide:true})
   const pending = new Map()
   let id = 0,stopped=false,closing=false
   function disconnect(reason) {

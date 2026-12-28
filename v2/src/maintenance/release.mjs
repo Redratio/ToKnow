@@ -1,0 +1,40 @@
+import {mkdtempSync,rmSync} from 'node:fs'
+import {join} from 'node:path'
+import {tmpdir} from 'node:os'
+import {root} from '../paths.mjs'
+import {prepareUpgrade,exportMove,importMove} from './transfer.mjs'
+
+// Exercise the packaged native binaries, browser resources and an empty
+// workspace before accessing the user's data directory.
+async function verifyRuntime(){
+  const {desk}=await import('../desk/service.mjs')
+  const {serve}=await import('../desk/http.mjs')
+  const sharp=(await import('sharp')).default
+  await sharp({create:{width:1,height:1,channels:3,background:'white'}}).png().toBuffer()
+  const folder=mkdtempSync(join(tmpdir(),'toknow-check-'))
+  let http,app
+  try{
+    app=desk(folder,{demo:true})
+    http=await serve(app)
+    await app.handle('home',{day:'2030-01-01'})
+  }finally{
+    if(http)await http.close()
+    else await app?.close()
+    rmSync(folder,{recursive:true,force:true,maxRetries:4})
+  }
+}
+const [action,vault,key]=process.argv.slice(2)
+try{
+  let result
+  if(action==='install'){
+    await verifyRuntime()
+    result=await prepareUpgrade(root)
+  }else if(action==='export')result=await exportMove(root,vault,key)
+  else if(action==='import')result=await importMove(root,vault,key)
+  else throw Error('INVALID_COMMAND')
+  console.log(result.status)
+  if(result.path||result.folder)console.log(result.path??result.folder)
+}catch(e){
+  console.error(/^[A-Z_]+$/.test(e.message)?e.message:e.code??'OPERATION_FAILED')
+  process.exitCode=1
+}
