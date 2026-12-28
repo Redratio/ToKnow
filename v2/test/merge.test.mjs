@@ -4,6 +4,8 @@ import {mkdtempSync,rmSync,cpSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {randomUUID} from 'node:crypto'
+import {spawnSync} from 'node:child_process'
+import {fileURLToPath} from 'node:url'
 import {DatabaseSync} from 'node:sqlite'
 import {databaseName} from '../src/db/database.mjs'
 import {openStore} from '../src/store.mjs'
@@ -12,7 +14,8 @@ import {operation} from '../src/modules/approval.mjs'
 const topic='国家电网二批电工类考试'
 const lesson=(n,next)=>operation({topic,expectedVersion:n,attempt:'模拟练习',nextExercise:next,assistance:'hint',basis:'observed'})
 function fixture(t){
-  const root=mkdtempSync(join(tmpdir(),'tk-merge-'))
+  const home=mkdtempSync(join(tmpdir(),'tk-merge-'))
+  const root=join(home,'.toknow','v2')
   const old=openStore(root,'learning')
   const {uid}=old.daily.create({category:'task',title:'取件',due:'2031-10-01'})
   old.save(lesson(0,'甲'))
@@ -20,9 +23,30 @@ function fixture(t){
   const name='review-'+randomUUID(),side=join(root,name)
   cpSync(join(root,'learning'),side,{recursive:true})
   const a=openStore(root,'learning'),b=openStore(root,name)
-  t.after(()=>{a.close();b.close();rmSync(root,{recursive:true,force:true,maxRetries:4})})
-  return {a,b,uid,root,preview:()=>merge(root,side),apply:({token},choices='')=>merge(root,side,{token,choices})}
+  t.after(()=>{a.close();b.close();rmSync(home,{recursive:true,force:true,maxRetries:4})})
+  return {a,b,uid,root,home,side,preview:()=>merge(root,side),apply:({token},choices='')=>merge(root,side,{token,choices})}
 }
+test('Windows manager protocol preserves Chinese conflict text and deferral across processes',t=>{
+  const {a,b,uid,home,side}=fixture(t)
+  a.daily.edit({uid,expectedVersion:1,detail:'南门'})
+  b.daily.edit({uid,expectedVersion:1,detail:'北门'})
+  function invoke(action,...args){
+    const file=fileURLToPath(new URL('../src/maintenance/release.mjs',import.meta.url))
+    const result=spawnSync(process.execPath,[file,action,side,...args],{
+      encoding:'utf8',windowsHide:true,timeout:15000,env:{...process.env,USERPROFILE:home,HOME:home}})
+    assert.equal(result.status,0,result.stderr)
+    return result.stdout.trim().split(/\r?\n/)
+  }
+  const [status,token,,question,...extra]=invoke('merge-preview')
+  assert.equal(status,'preview')
+  assert.deepEqual(extra,[])
+  assert.match(Buffer.from(question,'base64').toString(),/本机.*南门\n副本.*北门/)
+  assert.equal(invoke('merge',token,'2')[0],'merged')
+  assert.equal(a.daily.lookup(uid).detail,'南门')
+  assert.equal(invoke('merge',invoke('merge-preview')[1],'1')[0],'merged')
+  assert.equal(a.daily.lookup(uid).detail,'北门')
+  assert.equal(invoke('merge-preview').length,3)
+})
 test('learning receipt follows the transferred original turn, a restricted source blocks the next step',t=>{
   const {a,b,root,preview,apply}=fixture(t)
   for(const n of [1,2]){
