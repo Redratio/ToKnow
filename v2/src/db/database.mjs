@@ -15,21 +15,21 @@ export function workspaceDirectory(root,workspace) {
       /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(workspace)) throw Error('INVALID_WORKSPACE')
   return join(root,workspace)
 }
-export function connectDatabase(root,workspace,backfill,validateUpgrade) {
+export function connectDatabase(root,workspace,backfill,hooks) {
   const dir=workspaceDirectory(root,workspace)
   mkdirSync(dir,{recursive:true,mode:0o700})
   // Concurrent first opens can hit SQLITE_BUSY when switching journal modes,
   // even with busy_timeout. Only retry connection setup, never a user mutation.
   const started=performance.now()
   for(let attempt=0;;attempt++) {
-    try {return initialize(dir,backfill,validateUpgrade)}
+    try {return initialize(dir,backfill,hooks)}
     catch(error) {
       if((error.errcode&255)!==5 || attempt>=4 || performance.now()-started>=5000) throw error
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10*2**attempt)
     }
   }
 }
-function initialize(dir,backfill,validateUpgrade) {
+function initialize(dir,backfill,{beforeUpgrade,validateUpgrade}={}) {
   const db=new DatabaseSync(join(dir,databaseName))
   const connection=wrapDatabase(db)
   const {sql,transaction}=connection
@@ -43,6 +43,7 @@ function initialize(dir,backfill,validateUpgrade) {
       const {application_id:app}=sql('PRAGMA application_id').get()
       const empty=!app && !v && !sql('SELECT 1 FROM sqlite_master LIMIT 1').get()
       if (!empty && (app!==applicationId || v<1 || v>schemaVersion)) throw Error('UNKNOWN_DATABASE')
+      if(v>0&&v<schemaVersion)beforeUpgrade?.()
       for(let n=v+1;n<=schemaVersion;n++){
         db.exec(migrationSQL(n))
         if(n===4) backfill(connection)

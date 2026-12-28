@@ -10,7 +10,10 @@ using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using System.Linq;
 
-class ToKnow {
+partial class ToKnow {
+  // No implementation in release builds. The native layout test moves
+  // windows off-screen before their handles are created.
+  static partial void BeforeDisplay(Form form);
   static string here=AppDomain.CurrentDomain.BaseDirectory;
   static string profile=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
   static string install=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","ToKnow");
@@ -41,6 +44,7 @@ class ToKnow {
         worker.SetApartmentState(ApartmentState.STA);
         worker.Start();
       };
+      BeforeDisplay(f);
       f.ShowDialog();
     }
     if(failure!=null)throw failure;
@@ -74,6 +78,8 @@ class ToKnow {
         if(reason=="INACTIVE_BUILD")throw new Exception("请从开始菜单重新打开当前版本。");
         if(reason=="UNSUPPORTED_DATABASE")throw new Exception("工作区版本不兼容，请使用更新的安装包。");
         if(reason=="WORKSPACE_CHANGED")throw new Exception("升级期间工作区发生变化，请关闭旧程序后重试。");
+        if(reason=="WORKSPACE_BUSY")throw new Exception("个人库正在写入。请等保存完成并关闭旧工作区后重试。");
+        if(reason=="MISSING_SCHEMA_OBJECT"||reason=="SCHEMA_MISMATCH")throw new Exception("数据库结构不完整。请先核对备份和数据库检查报告，安装已停止。");
         if(reason=="ENOSPC")throw new Exception("存储空间不足，请腾出空间后重试。");
         throw new Exception("操作未完成。请检查可用空间、工作区版本和文件权限。\n"+reason);
       }
@@ -311,6 +317,32 @@ class ToKnow {
     public string PathName,Title;
     public override string ToString(){return Title;}
   }
+  static bool HasLibrary(){
+    return File.Exists(Path.Combine(profile,".toknow","v2","learning","toknow-probe.sqlite"));
+  }
+  static void Welcome(){
+    bool launch=false;
+    using(var f=new Form{Text="欢迎使用 ToKnow",Width=440,Height=210,StartPosition=FormStartPosition.CenterScreen,
+      AutoScaleMode=AutoScaleMode.Dpi,MaximizeBox=false,FormBorderStyle=FormBorderStyle.FixedDialog}){
+      var text=new Label{Left=24,Top=16,Width=380,Height=42,Text="换电脑了？请先从旧电脑导出换机包和密钥。\n若已创建工作区，之后导入的资料将保存在独立副本中。"};
+      var start=new Button{Left=24,Top=64,Width=372,Height=38,Text="创建新工作区"};
+      var resume=new Button{Left=24,Top=110,Width=372,Height=38,Text="从旧电脑接续"};
+      f.Controls.AddRange(new Control[]{text,start,resume});
+      start.Click+=delegate{launch=true;f.Close();};
+      resume.Click+=delegate{
+        try{Move(false);}catch(Exception e){Tell(e.Message);}
+        if(HasLibrary()){
+          start.Text="打开 ToKnow";
+          resume.Visible=false;
+          text.Text="个人库已接续。核对完毕后，打开 ToKnow 继续。";
+          f.Height=166;
+        }
+      };
+      BeforeDisplay(f);
+      Application.Run(f);
+    }
+    if(launch)OpenDesk();
+  }
   static void Manage(){
     bool launch=false;
     using(var f=new Form{Text="ToKnow · 换机与提醒",Width=440,Height=286,StartPosition=FormStartPosition.CenterScreen}){
@@ -344,6 +376,7 @@ class ToKnow {
         };
         f.Controls.Add(b);
       }
+      BeforeDisplay(f);
       Application.Run(f);
     }
     if(launch)OpenDesk();
@@ -359,7 +392,8 @@ class ToKnow {
     Application.EnableVisualStyles();
     try{
       if(args.Length>0&&args[0]=="--login")Process.Start(Node("src\\login.mjs",true));
-      else if(args.Length>0||!File.Exists(Path.Combine(profile,".toknow","v2","learning","toknow-probe.sqlite")))Manage();
+      else if(args.Length>0)Manage();
+      else if(!HasLibrary())Welcome();
       else OpenDesk();
       return 0;
     }catch(Exception e){if(args.Length==0||args[0]!="--login")Tell(e.Message);return 1;}

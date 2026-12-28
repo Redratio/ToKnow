@@ -37,8 +37,8 @@ function backfill(db) {
 }
 
 // Entrypoints share a workspace-scoped service, never a raw SQLite handle.
-export function openStore(root,workspace,validateUpgrade) {
-  return services(connectDatabase(root,workspace,backfill,validateUpgrade))
+export function openStore(root,workspace,hooks) {
+  return services(connectDatabase(root,workspace,backfill,hooks))
 }
 
 export function services(db) {

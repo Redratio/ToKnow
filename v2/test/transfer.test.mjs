@@ -31,6 +31,45 @@ function oldWorkspace(root){
   db.close()
   renameSync(join(root,'study'),join(root,'learning'))
 }
+test('an open writer blocks setup before a copy is started; WAL changes abort a stale migration',async t=>{
+  const {a}=setup(t)
+  oldWorkspace(a)
+  const db=new DatabaseSync(file(a))
+  try{
+    db.exec('PRAGMA journal_mode=WAL; BEGIN IMMEDIATE')
+    await assert.rejects(prepareUpgrade(a),/WORKSPACE_BUSY/)
+    assert.deepEqual(readdirSync(a),['learning'])
+    db.exec('ROLLBACK')
+    const upgrade=prepareUpgrade(a)
+    db.exec("INSERT INTO transcripts(source_id,conversation_id,user_text,assistant_text) VALUES('late','qa','刚写入','已保存')")
+    await assert.rejects(upgrade,/WORKSPACE_CHANGED/)
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version,3)
+    assert.equal(db.prepare('SELECT count(*) AS n FROM transcripts').get().n,1)
+  }finally{db.close()}
+  assert.equal((await prepareUpgrade(a)).status,'upgraded')
+})
+test('rollback-journal migrations still work once the index backfill exceeds the page cache',async t=>{
+  const {a}=setup(t)
+  oldWorkspace(a)
+  const db=new DatabaseSync(file(a))
+  try{
+    db.exec("PRAGMA journal_mode=DELETE; WITH RECURSIVE g(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM g WHERE i<2200) "+
+      "INSERT INTO transcripts(source_id,conversation_id,user_text,assistant_text) "+
+      "SELECT 'sample-'||i,'thread','迁移样本 '||i,hex(zeroblob(550)) FROM g")
+  }finally{db.close()}
+  assert.equal((await prepareUpgrade(a)).status,'upgraded')
+  assert.ok(checkDatabase(file(a)).objects>=2200)
+})
+test('a matching version number cannot conceal a missing trigger during installation',async t=>{
+  const {a}=setup(t)
+  openStore(a,'learning').close()
+  const db=new DatabaseSync(file(a))
+  try{
+    const {name}=db.prepare("SELECT name FROM sqlite_schema WHERE type='trigger' LIMIT 1").get()
+    db.exec('DROP TRIGGER "'+name+'"')
+  }finally{db.close()}
+  await assert.rejects(prepareUpgrade(a),/MISSING_SCHEMA_OBJECT/)
+})
 test('migration validates in-transaction and keeps original progress and schema on failure',async t=>{
   const {a}=setup(t)
   assert.equal((await prepareUpgrade(a)).status,'new')

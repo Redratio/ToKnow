@@ -1,4 +1,5 @@
-import {backup} from 'node:sqlite'
+import {backup,DatabaseSync} from 'node:sqlite'
+import {checkSchema} from './schema.mjs'
 import {existsSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,renameSync,rmSync,writeFileSync} from 'node:fs'
 import {join,dirname,resolve,isAbsolute,basename} from 'node:path'
 import {randomUUID} from 'node:crypto'
@@ -40,7 +41,19 @@ export async function prepareUpgrade(root,validate=checkConnection){
   let folder
   try{
     const version=source.prepare('PRAGMA user_version').get().user_version
-    if(version===schemaVersion)return {status:'current'}
+    // Don't spend time on a large backup if an earlier writer is active.
+    // Acquire no long-lived lock. The generation check below still guards
+    // against a writer arriving after this preflight.
+    const writer=new DatabaseSync(file)
+    try{writer.exec('PRAGMA busy_timeout=250; BEGIN IMMEDIATE; ROLLBACK')}
+    catch(error){
+      if((error.errcode&255)===5)throw Error('WORKSPACE_BUSY')
+      throw error
+    }finally{writer.close()}
+    if(version===schemaVersion){
+      checkSchema(source)
+      return {status:'current'}
+    }
     const generation=()=>source.prepare('PRAGMA data_version').get().data_version
     const before=generation()
     folder=mkdtempSync(join(root,'before-v'+version+'-'))
@@ -52,11 +65,13 @@ export async function prepareUpgrade(root,validate=checkConnection){
         old.prepare('PRAGMA integrity_check').get().integrity_check!=='ok'||
         old.prepare('PRAGMA foreign_key_check').get())throw Error('BAD_ROLLBACK_COPY')
     }finally{old.close()}
-    const store=openStore(root,name,db=>{
-      // The writer now owns BEGIN IMMEDIATE. Never publish a migration
-      // with a stale fallback copy if a different process wrote in between.
-      if(generation()!==before)throw Error('WORKSPACE_CHANGED')
-      validate(db)
+    const store=openStore(root,name,{
+      beforeUpgrade(){
+        // BEGIN IMMEDIATE excludes other writers. Check now, before a
+        // rollback-journal cache spill locks out even our own reader.
+        if(generation()!==before)throw Error('WORKSPACE_CHANGED')
+      },
+      validateUpgrade:validate
     })
     store.close()
   }finally{source.close()}

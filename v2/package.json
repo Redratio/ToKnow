@@ -6,6 +6,8 @@
   },
   "scripts": {
     "package:win": "node scripts/package-win.mjs",
+    "test:win": "node test/forms-win.mjs && node test/install-win.mjs",
+    "bench:move": "node test/transfer-bench.mjs",
     "desk": "node src/desk/start.mjs",
     "desk:demo": "node src/desk/start.mjs --demo",
     "probe:course": "node test/course-probe.mjs",
