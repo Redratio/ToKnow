@@ -767,3 +767,44 @@ test('a late match in a long note sends a bounded excerpt only, and a fresh requ
   assert.equal(threads.length,2)
   assert.doesNotMatch(JSON.stringify(threads[1].items),/黄伞/)
 })
+test('backup warnings are local to the active desk and clear on recovery without interrupting work',async t=>{
+  let message='备份检查未完成'
+  const {call,db}=fixture(t,{backupNotice:()=>message})
+  assert.equal((await call('home',{day})).backupNotice,message)
+  assert.equal((await call('agenda',{day})).backupNotice,undefined)
+  db.access.pause(true)
+  assert.equal((await call('home',{day})).backupNotice,undefined)
+  db.access.pause(false)
+  message=undefined
+  assert.equal((await call('home',{day})).backupNotice,undefined)
+})
+test('after Codex becomes available the same desk sends only on an explicit retry',async t=>{
+  let installed=false,turns=0
+  const transport=async(dir,receive)=>{
+    if(!installed)throw Error('CODEX_NOT_FOUND')
+    const threadId='retry'
+    return {close:async()=>{},async request(method,args){
+      if(method==='account/read')return {account:{type:'chatgpt'}}
+      if(method==='thread/start')return {thread:{id:threadId}}
+      if(method==='thread/inject_items')return {}
+      assert.equal(method,'turn/start')
+      const turnId='retry'+(++turns)
+      const send=(method,data)=>receive({method,params:{threadId,turnId,...data}})
+      send('turn/started',{turn:{id:turnId}})
+      send('item/completed',{item:{type:'userMessage',id:'input',content:args.input}})
+      send('item/completed',{item:{type:'agentMessage',id:'output',text:'已收到',phase:'final_answer'}})
+      send('turn/completed',{turn:{id:turnId,status:'completed'}})
+      return {turn:{id:turnId}}
+    }}
+  }
+  const {call}=fixture(t,{transport})
+  const text='帮我看看这个思路'
+  await call('checkpoint',{revision:0,text})
+  assert.match((await call('ask',{text})).error,/未找到 Codex/)
+  installed=true
+  await call('home',{day})
+  assert.equal((await call('restore',{})).draft.text,text)
+  assert.equal(turns,0)
+  assert.equal((await call('ask',{text})).text,'已收到')
+  assert.equal(turns,1)
+})

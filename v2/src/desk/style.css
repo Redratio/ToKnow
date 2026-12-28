@@ -111,3 +111,4 @@ body:not(.reading):not(.focus) #quickTask{display:none}
   body:not(.reading):not(.focus) #quickTask:not([hidden]){display:inline-flex}
   body.focus:not(.reading) #quickTask{display:none}
 }
+#backupNotice{display:block;margin-top:18px;padding-top:12px;border-top:1px solid var(--line);line-height:1.65;color:#805000}

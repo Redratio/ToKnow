@@ -127,11 +127,18 @@ async function assistant(q,bundle){
   }finally{await client.close()}
 }
 async function managedDesk(q,bundle,review){
-  const args=['src/desk/start.mjs','--managed','--no-open']
+  // Windows needs SystemRoot during native Node initialization. Hide the Store
+  // discovery path only after Node starts and only for this test process.
+  const args=['--import=data:text/javascript,delete%20process.env.SystemRoot','src/desk/start.mjs','--managed','--no-open']
   if(review)args.push('--review',join(root(q),'learning'))
+  // Neither PATH nor the Store lookup in this child may discover the real account.
+  const env={USERPROFILE:home(q),PATH:join(q,'empty'),SystemRoot:process.env.SystemRoot,
+    CODEX_HOME:join(q,'empty','codex'),TEMP:base,TMP:base}
   const child=spawn(join(bundle,'node.exe'),args,{cwd:bundle,windowsHide:true,
-    env:{...process.env,USERPROFILE:home(q),PATH:join(q,'empty')},timeout:45000})
+    env,timeout:60000})
   const exit=once(child,'exit')
+  let error=''
+  child.stderr.on('data',data=>{if(error.length<600)error+=String(data).slice(0,600)})
   const log=createInterface({input:child.stdout})
   let live
   try{
@@ -157,6 +164,17 @@ async function managedDesk(q,bundle,review){
       assert.equal(state.draft.images[0].url,screenshot)
       assert.match((await (await post('material',state.draft.reader)).json()).quote,/节选乙/)
       if(!review){
+        const response=await (await post('ask',{text:'帮我看看这个思路',skipRecall:true})).json()
+        assert.match(response.error,/未找到 Codex.*手动发送/)
+        assert.deepEqual((await (await post('restore')).json()).draft,state.draft)
+        const entry=await (await post('note',{text:'未安装时也要保留随手记'})).json()
+        assert.equal(entry.status,'saved')
+        const notes=await (await post('notes',{text:'随手记'})).json()
+        assert.ok(notes.items.some(n=>n.uid===entry.uid))
+        const task=await (await post('add',{title:'核对原件',day:null})).json()
+        assert.equal(task.status,'saved')
+        assert.ok((await (await post('backlog')).json()).items.some(t=>t.uid===task.uid))
+        console.log('No Codex: manual retry guidance, intact draft, local notes and undated tasks passed')
         child.stdin.write('open\n')
         const second=new AbortController()
         assert.equal((await post('presence',{},second.signal)).status,200)
@@ -165,7 +183,7 @@ async function managedDesk(q,bundle,review){
       live.abort()
       break
     }
-    assert.ok(live,'Packaged desk never started')
+    assert.ok(live,'Packaged desk never started. '+error)
     assert.equal((await exit)[0],0)
   }finally{
     live?.abort()

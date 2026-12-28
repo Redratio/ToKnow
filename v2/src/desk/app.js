@@ -88,6 +88,8 @@ async function refresh(agendaOnly=false){
   if(turn!==stamp)return
   if(agendaOnly && paused===r.paused)return drawAgenda(r)
   if(agendaOnly)return refresh()
+  $('backupNotice').hidden=!r.backupNotice
+  $('backupNotice').textContent=r.backupNotice??''
   if(paused!==undefined && paused!==r.paused){
     changePrivacy(r.paused)
     $('messages').replaceChildren()

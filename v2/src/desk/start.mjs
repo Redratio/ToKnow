@@ -8,6 +8,7 @@ import {root,workspace} from '../paths.mjs'
 import {openStore} from '../store.mjs'
 import {operation} from '../modules/approval.mjs'
 import {desk} from './service.mjs'
+import {backupNotice} from '../maintenance/automatic.mjs'
 import {serve} from './http.mjs'
 import {fingerprint} from '../images.mjs'
 
@@ -51,7 +52,7 @@ if(demo){
 }
 const managed=process.argv.includes('--managed')
 const headless=process.argv.includes('--no-open')
-const service=desk(dataDir,{demo,review})
+const service=desk(dataDir,{demo,review,backupNotice})
 const app=await serve(service,managed?{onIdle:stop}:{})
 let backup,interval,last=0
 const maintenance=()=>existsSync(join(dataDir,'automatic.json'))||existsSync(join(dataDir,'learning','.tier.json'))

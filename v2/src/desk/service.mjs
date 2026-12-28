@@ -108,7 +108,7 @@ const inspectionReads=new Set(['home','agenda','restore','recent','read','search
 // Only use fixed hints. An upstream error can include private paths, account
 // details or parts of the user's original prompt.
 function turnFailure(e){
-  if(e?.message==='CODEX_NOT_FOUND')return '未找到 Codex。请先安装并登录，教材、历史和日程仍可用。'
+  if(e?.message==='CODEX_NOT_FOUND')return '未找到 Codex。请安装 Codex 并登录 ChatGPT，再回这里手动发送。教材、随手记和日程仍可用。'
   switch(e?.code){
     case 'CODEX_ACCOUNT_AUTHENTICATION':
     case 'CODEX_LOGIN_REQUIRED':return '请在本机 Codex 中登录 ChatGPT，再回来发送。教材、历史和日程仍可用。'
@@ -120,7 +120,7 @@ function turnFailure(e){
     default:return '对话未完成。教材、历史和日程仍可用。若已确认保存，请先核对进度再重试。'
   }
 }
-export function desk(dataDir,{demo=false,review=false,transport,classifier=demo||transport?null:inferRecall,researcher=demo||transport?null:investigate,budget=semanticBudget()}={}){
+export function desk(dataDir,{demo=false,review=false,transport,backupNotice,classifier=demo||transport?null:inferRecall,researcher=demo||transport?null:investigate,budget=semanticBudget()}={}){
   const store=review?services(wrapDatabase(readDatabase(join(dataDir,databaseName)))):openStore(dataDir,workspace)
   const api=store.conversation()
   let session,pending,deliver,importer,flight,busy=false,closed=false
@@ -385,7 +385,8 @@ export function desk(dataDir,{demo=false,review=false,transport,classifier=demo|
         assessed:!!api.review({topic:s.topic,limit:10}).entries?.some(r=>r.assessment),
         node:active?.node??plan.next,question:active?.text??s.nextExercise,draft:s.inProgress?s.attempt:undefined,needsCheck:s.needsCheck,
         prepared:!active && !s.inProgress && store.prep.read(s.topic).status==='ready'}:undefined
-      return {study,...agenda(q.day)}
+      const warning=!demo&&!review&&backupNotice?.(dataDir)
+      return {study,...agenda(q.day),...(warning?{backupNotice:warning}:{})}
     }
     if(action==='search'){
       const page=store.search({kind:'turn',text:q.text,before:q.before,limit:10})

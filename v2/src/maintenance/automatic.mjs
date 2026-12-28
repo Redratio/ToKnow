@@ -26,7 +26,19 @@ export function automaticStatus(root){
   if(!existsSync(config(root)))return {status:'disabled'}
   const s=JSON.parse(readFileSync(config(root),'utf8'))
   const active=existsSync(owner(root))&&readFileSync(owner(root),'utf8')===s.owner
-  return {status:active?s.status:'other_library',last:s.last,verified:s.verified}
+  return {status:active?s.status:'other_library',last:s.last,verified:s.verified,since:s.since}
+}
+// Read only local metadata. Never open a potentially absent drive on the UI thread.
+export function backupNotice(root,now=Date.now()){
+  try{
+    const {status,last,since}=automaticStatus(root)
+    if(status==='other_library')return '切换主库后自动备份已暂停。可在「换机与提醒」中为当前库重新设置。'
+    if(!['deferred','failed'].includes(status)||!Number.isFinite(since)||now-since<7*day)return
+    const date=Number.isFinite(last)?new Date(last).toLocaleDateString('zh-CN'):null
+    return (date?'最近一次备份在 '+date+'。':'')+(status==='deferred'?
+      '请接回备份盘并确认密钥可用，工作区会自动重试。':
+      '自动备份检查连续失败，请在「换机与提醒」中检查备份。')
+  }catch{return '无法读取自动备份设置，请在「换机与提醒」中核对。'}
 }
 export async function enableAutomatic(root,vault,keyFile){
   if(existsSync(config(root)))throw Error('DESTINATION_EXISTS')
@@ -76,6 +88,8 @@ export async function runAutomatic(root,now=Date.now()){
     }
   }catch{s.status='failed'}
   finally{key?.fill(0)}
+  if(s.status==='current')delete s.since
+  else if(!Number.isFinite(s.since))s.since=now
   if(existsSync(config(root))&&readFileSync(config(root),'utf8')===raw&&JSON.stringify(s)!==raw)save(root,s)
   return automaticStatus(root)
 }
