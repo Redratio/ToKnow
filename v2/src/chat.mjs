@@ -219,7 +219,7 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
     client=next
     onStage?.('connected')
     const {account}=await client.request('account/read',{refreshToken:false})
-    if (account?.type!=='chatgpt') throw Error('请先在 Codex 登录 ChatGPT。')
+    if (account?.type!=='chatgpt') throw Object.assign(Error('请先在 Codex 登录 ChatGPT。'),{code:'CODEX_LOGIN_REQUIRED'})
     onStage?.('account_ready')
     if(transport===connect) available=new Set((await client.request('model/list',{})).data.filter(m=>!m.hidden).map(m=>m.model))
     const init=async(method,params)=>{

@@ -69,6 +69,8 @@ partial class ToKnow {
       if(child.ExitCode!=0){
         string reason=errors.Result.Trim();
         if(reason=="DAMAGED_VAULT")throw new Exception("换机包内容不完整。请保留旧电脑的数据，重新导出到新文件。");
+        if(reason=="TRANSFER_CHANGED")throw new Exception("选择的换机包已变化，请重新选择并核对。");
+        if(reason=="TRANSFER_COUNT_MISMATCH")throw new Exception("恢复结果与导出清单不符，已停止导入。请保留旧库。");
         if(reason=="DESTINATION_EXISTS")throw new Exception("目标文件已存在，请换用新文件名。");
         if(reason=="VAULT_KEY_OR_WORKSPACE_MISMATCH"||reason=="INVALID_TRANSFER"||reason=="NOT_A_TRANSFER")
           throw new Exception("无法核对换机包。请选择同一次导出的数据包和密钥。");
@@ -296,9 +298,16 @@ partial class ToKnow {
     if(save&&(File.Exists(vault)||File.Exists(key)||String.Equals(Path.GetDirectoryName(key),Path.GetDirectoryName(vault),StringComparison.OrdinalIgnoreCase))){
       Tell("请选择不同目录和未使用的文件名，现有文件不会被替换。");return;
     }
-    if(!save&&!Yes("仅导入可信的本人备份。新工作区会保留学习记录、档案和待办。若已有数据，将单独恢复供核对。"))return;
+    string files=Quote(vault)+" "+Quote(key);
+    if(!save){
+      var preview=Busy("正在核对换机包和密钥…",()=>Run("preview "+files));
+      if(!Regex.IsMatch(preview[1],"^[a-f0-9-]{36}$"))throw new Exception("无法核对换机包。");
+      if(!Yes((preview[0]=="separate"?"本机已有个人库。另存只读副本供核对？":"在这台电脑上接续个人库？")+
+        "\n\n"+String.Join("\n",preview.Skip(2))+"\n\n仅导入可信的本人备份。"))return;
+      files+=" "+preview[1];
+    }
     var result=Busy(save?"正在导出并核对加密换机包…":"正在验证换机包并恢复到独立目录…",
-      ()=>Run((save?"export ":"import ")+Quote(vault)+" "+Quote(key)));
+      ()=>Run((save?"export ":"import ")+files));
     if(save){Tell("换机包已保存。请分别传送密钥和数据包，密钥丢失无法解密。原版 PDF 请另行保留。");return;}
     Tell((result[0]=="installed"?"已接续个人数据。核对后请从开始菜单打开 ToKnow。\n请核对 Codex 账号。闲时图片分类和额外语义检索已暂停。":
       "已有工作区未变。可在「换机与提醒」重新打开只读副本。")+

@@ -99,6 +99,21 @@ function scheduleFor(q,old){
 
 // One browser conversation. Resolve approvals in the same turn, never by repeating a write.
 const inspectionReads=new Set(['home','agenda','restore','recent','read','search','image','thumbnail','materials','material','figure'])
+// Only use fixed hints. An upstream error can include private paths, account
+// details or parts of the user's original prompt.
+function turnFailure(e){
+  if(e?.message==='CODEX_NOT_FOUND')return '未找到 Codex。请先安装并登录，教材、历史和日程仍可用。'
+  switch(e?.code){
+    case 'CODEX_ACCOUNT_AUTHENTICATION':
+    case 'CODEX_LOGIN_REQUIRED':return '请在本机 Codex 中登录 ChatGPT，再回来发送。教材、历史和日程仍可用。'
+    case 'CODEX_ACCOUNT_LIMITED':return 'Codex 的账户请求暂时受限，请稍后再发。仍可查教材、看历史或改日程。'
+    case 'CODEX_ACCOUNT_TRANSIENT':
+    case 'CODEX_ACCOUNT_ROUTING':
+    case 'CODEX_ACCOUNT_UNKNOWN':return '暂时无法连接 Codex 账户。请检查网络后再发，仍可使用本机资料。'
+    case 'CONTENT_MODEL_UNAVAILABLE':return '当前账号没有可用的 GPT-6.1 Sol 或更高档内容模型。请核对 Codex 账号和可用型号。'
+    default:return '对话未完成。教材、历史和日程仍可用。若已确认保存，请先核对进度再重试。'
+  }
+}
 export function desk(dataDir,{demo=false,review=false,transport,classifier=demo||transport?null:inferRecall,researcher=demo||transport?null:investigate,budget=semanticBudget()}={}){
   const store=review?services(wrapDatabase(readDatabase(join(dataDir,databaseName)))):openStore(dataDir,workspace)
   const api=store.conversation()
@@ -138,8 +153,7 @@ export function desk(dataDir,{demo=false,review=false,transport,classifier=demo|
           if(!ref.success)return []
           const r=store.library.forAssistant().read(ref.data)
           return r.quote?[{...ref.data,title:r.title,heading:r.heading,page:r.page}]:[]
-        }),privateMode:result.privateMode,once:result.once}}).catch(e=>({error:demo?'演示环境只开放本地操作。':
-          e.message==='CODEX_NOT_FOUND'?'请先安装 Codex 并登录。教材、历史和日程仍可用。':'对话未完成。教材、历史和日程仍可用。若已确认保存，请先核对进度再重试。'}))
+        }),privateMode:result.privateMode,once:result.once}}).catch(e=>({error:demo?'演示环境只开放本地操作。':turnFailure(e)}))
         .then(result=>{busy=false;flight=undefined;if(!closed)idle.touch();deliver?.(result);deliver=undefined})
     })
     if(requestId)flight={requestId,reply,epoch:store.access.epoch()}

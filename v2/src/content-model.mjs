@@ -5,6 +5,6 @@ export function contentTurn(text,available) {
   const extended=difficult || text.length>3000 || /出题|命题|出一[道题]|来一道|换个题|变式|讲解|推导|辨析|错因|设计课程|学习路线|对比教材|修订|改题|重写练习/.test(text)
   const candidates=contentModels.filter(id=>available.has(id))
   const model=difficult?candidates.at(-1):extended?candidates.find(id=>id!=='gpt-6.1-sol')??candidates[0]:candidates[0]
-  if(!model) throw Error('当前没有已确认的 GPT-6.1 Sol 或更高档内容模型。')
+  if(!model) throw Object.assign(Error('当前没有已确认的 GPT-6.1 Sol 或更高档内容模型。'),{code:'CONTENT_MODEL_UNAVAILABLE'})
   return {model,effort:difficult?'high':'medium'}
 }

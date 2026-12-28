@@ -3,7 +3,7 @@ import {join,dirname} from 'node:path'
 import {assistantProject} from './assistant-project.mjs'
 import {tmpdir} from 'node:os'
 import {root} from '../paths.mjs'
-import {prepareUpgrade,exportMove,importMove,reviewCopy} from './transfer.mjs'
+import {prepareUpgrade,exportMove,inspectMove,importMove,reviewCopy} from './transfer.mjs'
 
 // Exercise the packaged native binaries, browser resources and an empty
 // workspace before accessing the user's data directory.
@@ -24,19 +24,28 @@ async function verifyRuntime(){
     rmSync(folder,{recursive:true,force:true,maxRetries:4})
   }
 }
-const [action,vault,key]=process.argv.slice(2)
+const [action,vault,key,expected]=process.argv.slice(2)
 try{
   let result
   if(action==='install'){
     await verifyRuntime()
     result=await prepareUpgrade(root)
   }else if(action==='export')result=await exportMove(root,vault,key)
-  else if(action==='import')result=await importMove(root,vault,key)
+  else if(action==='preview')result=inspectMove(root,vault,key)
+  else if(action==='import')result=await importMove(root,vault,key,expected)
   else if(action==='review')result=reviewCopy(root,vault)
   else if(action==='assistant'||action==='refresh')
     result=assistantProject(dirname(process.execPath),{create:action==='assistant'})
   else throw Error('INVALID_COMMAND')
   console.log(result.status)
+  if(action==='preview'){
+    console.log(result.id)
+    if(result.bytes){
+      console.log('恢复后约 '+Math.ceil(result.bytes/1048576)+' MiB'+
+        (result.free===undefined?'':'，本机可用 '+Math.floor(result.free/1048576)+' MiB'))
+    }
+    if(!result.inventory)console.log('导出时间 '+new Date(result.stamp).toLocaleString('zh-CN',{hour12:false}))
+  }
   if(result.path||result.folder)console.log(result.path??result.folder)
   if(result.inventory){
     const {turns,progress,editions,daily,attachments}=result.inventory

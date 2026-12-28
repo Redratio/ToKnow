@@ -1,12 +1,12 @@
 import {backup,DatabaseSync} from 'node:sqlite'
 import {checkSchema} from './schema.mjs'
-import {constants,copyFileSync,existsSync,linkSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,renameSync,rmSync,writeFileSync} from 'node:fs'
+import {constants,copyFileSync,existsSync,linkSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,renameSync,rmSync,statfsSync,writeFileSync} from 'node:fs'
 import {join,dirname,resolve,isAbsolute,basename} from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {databaseName,schemaVersion,workspaceDirectory} from '../db/database.mjs'
 import {openStore} from '../store.mjs'
 import {checkConnection,readDatabase} from './check.mjs'
-import {backupDue,listPoints,recoverPoint,recoveryKey,verifyTransfer} from './vault.mjs'
+import {backupDue,inspectPoint,recoverPoint,recoveryKey,verifyTransfer} from './vault.mjs'
 
 const name='learning'
 const target=root=>workspaceDirectory(root,name)
@@ -91,7 +91,7 @@ export async function exportMove(root,vault,keyFile){
   const stage=mkdtempSync(join(dirname(vault),'.toknow-move-'))
   try{
     const temp=join(stage,'transfer')
-    const point=await backupDue(root,name,temp,key)
+    const point=await backupDue(root,name,temp,key,{describe:inventory})
     writeFileSync(keyFile,key,{flag:'wx',mode:0o600,flush:true})
     const saved=readFileSync(keyFile)
     try{
@@ -111,21 +111,47 @@ export async function exportMove(root,vault,keyFile){
   }finally{key.fill(0);rmSync(stage,{recursive:true,force:true,maxRetries:4})}
 }
 
-// Decrypt, migrate and check outside the active workspace. A concurrent
-// first launch wins over the import. Never merge or replace a live database.
-export async function importMove(root,vault,keyFile){
+function openTransfer(vault,keyFile){
   if(![vault,keyFile].every(isAbsolute)||!lstatSync(keyFile).isFile()||lstatSync(keyFile).size!==32||
     !lstatSync(vault).isFile())throw Error('INVALID_TRANSFER')
+  return readFileSync(keyFile)
+}
+function available(path){
+  try{
+    let dir=resolve(path)
+    while(!existsSync(dir)&&dirname(dir)!==dir)dir=dirname(dir)
+    const {bavail,bsize}=statfsSync(dir)
+    return bavail*bsize
+  }catch{return undefined}
+}
+// Authenticate the header without restoring plaintext or creating a library.
+// Legacy points have neither counts nor size and can still be imported.
+export function inspectMove(root,vault,keyFile){
+  const key=openTransfer(vault,keyFile)
+  try{
+    const {id,stamp,bytes,summary}=inspectPoint(vault,key,name)
+    const fields=['turns','progress','editions','daily','attachments','reminders']
+    if((bytes!==undefined&&(!Number.isSafeInteger(bytes)||bytes<=0))||
+      (summary!==undefined&&fields.some(k=>!Number.isSafeInteger(summary?.[k])||summary[k]<0)))throw Error('INVALID_TRANSFER')
+    return {status:existsSync(target(root))?'separate':'fresh',id,stamp,bytes,inventory:summary,free:available(root)}
+  }finally{key.fill(0)}
+}
+// Decrypt, migrate and check outside the active workspace. A concurrent
+// first launch wins over the import. Never merge or replace a live database.
+export async function importMove(root,vault,keyFile,expected){
+  const info=inspectMove(root,vault,keyFile)
+  if(expected!==undefined&&expected!==info.id)throw Error('TRANSFER_CHANGED')
+  if(info.free<info.bytes)throw Error('ENOSPC')
   const dest=target(root)
   mkdirSync(root,{recursive:true,mode:0o700})
   const stage=mkdtempSync(join(root,'.move-'))
   let key
   try{
-    key=readFileSync(keyFile)
-    const points=listPoints(vault,key,name)
-    if(points.length!==1)throw Error('NOT_A_TRANSFER')
-    const {path,stats}=await recoverPoint(vault,key,name,points[0].id,stage,name,{move:true})
-    const details={stats,inventory:inventory(path),stamp:points[0].stamp}
+    key=openTransfer(vault,keyFile)
+    const {path,stats}=await recoverPoint(vault,key,name,info.id,stage,name,{move:true})
+    const details={stats,inventory:inventory(path),stamp:info.stamp}
+    if(info.inventory&&Object.keys(details.inventory).some(field=>details.inventory[field]!==info.inventory[field]))
+      throw Error('TRANSFER_COUNT_MISMATCH')
     const copy=join(root,'review-'+randomUUID())
     if(!existsSync(dest)){
       try{renameSync(path,dest);return {status:'installed',path:dest,...details}}

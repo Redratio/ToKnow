@@ -79,7 +79,7 @@ export function listPoints(path,key,workspace) {
 
 // Run on a maintenance worker when idle. The host supplies an independent 32-byte
 // recovery key, never an account token or a password passed on the command line.
-export async function backupDue(root,workspace,path,key,{now=Date.now(),upgrade=false}={}) {
+export async function backupDue(root,workspace,path,key,{now=Date.now(),upgrade=false,describe}={}) {
   workspaceDirectory(root,workspace)
   if(!Number.isSafeInteger(now) || now<0 || now>8640000000000000) throw Error('INVALID_TIME')
   const db=connect(path,key,workspace,true)
@@ -88,7 +88,7 @@ export async function backupDue(root,workspace,path,key,{now=Date.now(),upgrade=
     if(!upgrade && db.prepare('SELECT 1 FROM points WHERE pinned=0 AND stamp>=?').get(Math.floor(now/day)*day))
       return {status:'current'}
     staged=await saveSnapshot(root,workspace,tmpdir())
-    const saved=await putPoint(db,key,workspace,join(staged.path,databaseName),randomUUID(),now,Number(upgrade))
+    const saved=await putPoint(db,key,workspace,join(staged.path,databaseName),randomUUID(),now,Number(upgrade),describe?.(staged.path))
     prune(db,now)
     db.exec('COMMIT')
     return {status:'saved',...saved}
@@ -103,19 +103,39 @@ export async function recoverPoint(path,key,workspace,id,root,destination,{move=
   const db=connect(path,key,workspace)
   try {return await recoverFrom(db,key,workspace,id,root,destination,move)} finally {db.close()}
 }
-function* readBlocks(db,key,workspace,id){
+function header(db,key,workspace,id){
   const point=db.prepare('SELECT * FROM points WHERE id=?').get(id)
   if(!point)throw Error('UNKNOWN_POINT')
   try{
     const meta=JSON.parse(unseal(key,id,point.manifest))
     if(meta.workspace!==workspace || point.stamp!==meta.stamp || point.pinned!==meta.pinned ||
       !Array.isArray(meta.ids)||!meta.ids.length)throw Error('DAMAGED_VAULT')
+    return meta
+  }catch{throw Error('DAMAGED_VAULT')}
+}
+export function inspectPoint(path,key,workspace){
+  const db=connect(path,key,workspace)
+  try{
+    const list=points(db)
+    if(list.length!==1)throw Error('NOT_A_TRANSFER')
+    const {id}=list[0]
+    const {stamp,bytes,summary}=header(db,key,workspace,id)
+    if(!/^[a-f0-9-]{36}$/.test(id)||!Number.isSafeInteger(stamp))throw Error('INVALID_TRANSFER')
+    return {id,stamp,bytes,summary}
+  }finally{db.close()}
+}
+function* readBlocks(db,key,workspace,id){
+  const meta=header(db,key,workspace,id)
+  try{
+    let length=0
     const chunk=db.prepare('SELECT body FROM chunks WHERE id=?')
     for(const hash of meta.ids){
       const raw=gunzipSync(unseal(key,hash,chunk.get(hash)?.body),{maxOutputLength:block})
       if(tag(key,raw)!==hash)throw Error('DAMAGED_VAULT')
+      length+=raw.length
       yield raw
     }
+    if(meta.bytes!==undefined&&length!==meta.bytes)throw Error('DAMAGED_VAULT')
   }catch{throw Error('DAMAGED_VAULT')}
 }
 
@@ -151,7 +171,19 @@ async function recoverFrom(db,key,workspace,id,root,destination,move=false) {
     },{move})
 }
 
-async function putPoint(db,key,workspace,file,id,now,pinned) {
+// JPEG/PNG payload pages rarely shrink a second time. Sample distant spans
+// so a single image header cannot disable compression for a whole text block.
+// Gzip level 0 retains the original file format and decoder.
+function compressBlock(raw){
+  if(raw.length>=65536){
+    const middle=raw.length>>>1
+    const sample=Buffer.concat([raw.subarray(0,4096),raw.subarray(middle,middle+4096),raw.subarray(-4096)])
+    if(gzipSync(sample,{level:1}).length>=sample.length)
+      return gzipSync(raw,{level:0})
+  }
+  return gzipSync(raw,{level:3})
+}
+async function putPoint(db,key,workspace,file,id,now,pinned,summary) {
   const ids=[]
   const put=db.prepare('INSERT INTO chunks VALUES(?,?)')
   const old=db.prepare('SELECT body FROM chunks WHERE id=?')
@@ -160,13 +192,13 @@ async function putPoint(db,key,workspace,file,id,now,pinned) {
     const hash=tag(key,raw)
     const found=old.get(hash)
     if(!found) {
-      put.run(hash,seal(key,hash,gzipSync(raw,{level:3})))
+      put.run(hash,seal(key,hash,compressBlock(raw)))
       added++
     } else if(tag(key,gunzipSync(unseal(key,hash,found.body),{maxOutputLength:block}))!==hash)
       throw Error('DAMAGED_VAULT')
     ids.push(hash)
   }
-  const data=Buffer.from(JSON.stringify({ids,workspace,stamp:now,pinned}))
+  const data=Buffer.from(JSON.stringify({ids,workspace,stamp:now,pinned,bytes:lstatSync(file).size,summary}))
   db.prepare('INSERT INTO points VALUES(?,?,?,?)').run(id,now,pinned,seal(key,id,data))
   const ref=db.prepare('INSERT OR IGNORE INTO refs VALUES(?,?)')
   for(const hash of ids) ref.run(id,hash)

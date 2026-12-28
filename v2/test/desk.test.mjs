@@ -24,6 +24,26 @@ function seed(db){
     exercise:'原练习',assessment:{node:'参考方向',result:'correct',support:'依据'}})).status,'saved')
 }
 
+test('new device reports sign-in and quota problems without leaking errors or clearing unsent work',async t=>{
+  let state='login'
+  const {call}=fixture(t,{transport:async()=>({
+    close:async()=>{},
+    async request(method){
+      assert.equal(method,'account/read')
+      if(state==='login')return {account:null}
+      throw Object.assign(Error('private account id'),{code:state})
+    }
+  })})
+  await call('checkpoint',{revision:0,text:'待核对的输入'})
+  for(const [issue,pattern] of [['login',/登录 ChatGPT/],['CODEX_ACCOUNT_LIMITED',/暂时受限/],
+    ['CODEX_ACCOUNT_ROUTING',/检查网络/],['CONTENT_MODEL_UNAVAILABLE',/GPT-6.1 Sol/],['other',/对话未完成/]]){
+    state=issue
+    const reply=await call('ask',{text:'帮我看看这个思路'})
+    assert.match(reply.error,pattern)
+    assert.doesNotMatch(reply.error,/private/)
+    assert.equal((await call('restore',{})).draft.text,'待核对的输入')
+  }
+})
 test('desk imports a selected book without accepting paths, exposing excerpts or overwriting editions',async t=>{
   const {app,db,call}=fixture(t)
   seed(db)

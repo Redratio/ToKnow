@@ -22,7 +22,8 @@ export async function subscriptionRequest(sendOnce,method,params,delay=wait) {
     catch(error) {
       const kind=accountFailure(error?.message)
       if(attempt || params?.refreshToken!==false || !['routing','transient'].includes(kind))
-        throw Error('Codex 账户读取失败（'+reasons[kind]+'），未发出模型请求。')
+        throw Object.assign(Error('Codex 账户读取失败（'+reasons[kind]+'），未发出模型请求。'),
+          {code:'CODEX_ACCOUNT_'+kind.toUpperCase()})
       await delay(1000)
     }
   }

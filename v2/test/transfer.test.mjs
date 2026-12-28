@@ -8,7 +8,7 @@ import {legacy} from './legacy.mjs'
 import {data} from './sample-pdf.mjs'
 import {openStore} from '../src/store.mjs'
 import {desk} from '../src/desk/service.mjs'
-import {prepareUpgrade,exportMove,importMove,reviewCopy} from '../src/maintenance/transfer.mjs'
+import {prepareUpgrade,exportMove,inspectMove,importMove,reviewCopy} from '../src/maintenance/transfer.mjs'
 import {databaseName,schemaVersion} from '../src/db/database.mjs'
 import {pending} from '../src/recover.mjs'
 import {checkDatabase} from '../src/maintenance/check.mjs'
@@ -130,7 +130,7 @@ test('wrong key and damaged transfer never publish, another import preserves des
     const broken=join(base,'broken')
     writeFileSync(broken,readFileSync(vault).subarray(0,100))
     await assert.rejects(importMove(b,broken,key))
-    assert.deepEqual(readdirSync(b),[])
+    assert.equal(existsSync(b),false)
     assert.equal((await importMove(b,vault,key)).status,'installed')
     const dest=openStore(b,'learning')
     try{
@@ -150,6 +150,26 @@ test('wrong key and damaged transfer never publish, another import preserves des
   }finally{db.close()}
 })
 
+test('the confirmation is bound to one export and exposes counts without creating a library',async t=>{
+  const {a,b,key,vault}=setup(t)
+  const store=openStore(a,'learning')
+  store.archive({policy:'record',sourceId:'q',conversationId:'example',user:'模拟题目原文',assistant:'回答'})
+  store.close()
+  await exportMove(a,vault,key)
+  const preview=inspectMove(b,vault,key)
+  assert.equal(preview.status,'fresh')
+  assert.equal(preview.inventory.turns,1)
+  assert.ok(preview.bytes>0)
+  assert.ok(!JSON.stringify(preview).includes('模拟题目原文'))
+  assert.equal(existsSync(b),false)
+  const second=vault+'.second',another=key+'.second'
+  await exportMove(a,second,another)
+  await assert.rejects(importMove(b,second,another,preview.id),/TRANSFER_CHANGED/)
+  assert.equal(existsSync(b),false)
+  const result=await importMove(b,vault,key,preview.id)
+  assert.deepEqual(result.inventory,preview.inventory)
+  assert.equal(inspectMove(b,vault,key).status,'separate')
+})
 test('read-back checks the stored data blocks even when the point list is intact',async t=>{
   const {a,b,vault,key}=setup(t)
   openStore(a,'learning').close()
