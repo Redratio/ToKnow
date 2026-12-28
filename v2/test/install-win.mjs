@@ -18,6 +18,7 @@ const home=q=>join(q,'profile')
 const root=q=>join(home(q),'.toknow','v2')
 const marker='.toknow-install-test'
 const topic='国家电网二批电工类考试'
+const screenshot='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
 function install(q){
   mkdirSync(q,{recursive:true})
   writeFileSync(join(q,marker),'')
@@ -30,11 +31,26 @@ function install(q){
   assert.ok(existsSync(join(q,'menu','ToKnow.lnk')))
   assert.ok(existsSync(join(q,'menu','ToKnow 换机与提醒.lnk')))
   assert.ok(existsSync(join(q,'install','Launch.exe')))
+  const registration=readFileSync(join(q,'menu','registration.txt'),'utf8').trim().split(/\r?\n/)
+  assert.deepEqual(registration,[version,'"'+join(q,'install','Launch.exe')+'" --uninstall'])
   assert.ok(!existsSync(join(q,'startup','ToKnow 登录提醒.lnk')))
   const bundle=join(q,'install',id)
   assert.ok(!existsSync(join(bundle,'learning','.codex')))
   assert.ok(!existsSync(join(bundle,'test')))
   return bundle
+}
+function remove(q){
+  const helper=join(base,'remove-probe.exe')
+  const compiler=join(process.env.WINDIR,'Microsoft.NET/Framework64/v4.0.30319/csc.exe')
+  const build=spawnSync(compiler,['/nologo','/codepage:65001','/platform:x64','/target:exe','/out:'+helper,
+    '/main:RemoveProbe','/define:STUB','/reference:System.IO.Compression.dll','/reference:System.IO.Compression.FileSystem.dll',
+    resolve('scripts/Windows.cs'),resolve('scripts/Maintenance.cs'),resolve('test/windows-remove.cs')],{windowsHide:true,encoding:'utf8'})
+  assert.equal(build.status,0,build.stdout)
+  const result=spawnSync(helper,[q],{windowsHide:true,encoding:'utf8',timeout:90000})
+  assert.equal(result.status,0,result.stderr)
+  assert.ok(!existsSync(join(q,'menu','registration.txt')))
+  assert.ok(!existsSync(join(q,'menu','ToKnow.lnk')))
+  assert.ok(!existsSync(join(q,'install','current.txt')))
 }
 function run(q,bundle,...args){
   const r=spawnSync(join(bundle,'node.exe'),['src/maintenance/release.mjs',...args],{
@@ -86,6 +102,7 @@ async function managedDesk(q,bundle,review){
       assert.equal(home.study.topic,topic)
       const state=await (await post('restore')).json()
       assert.equal(state.draft.text,'写到第二步')
+      assert.equal(state.draft.images[0].url,screenshot)
       assert.match((await (await post('material',state.draft.reader)).json()).quote,/节选乙/)
       if(!review){
         child.stdin.write('open\n')
@@ -126,7 +143,7 @@ try{
     const r=await app.handle('importBook',{topic,version:1,name:'参考资料.md',bytes:Buffer.from('# 方向\n节选甲\n\n# 节点\n节选乙')})
     assert.equal(r.status,'saved')
     const reader={topic,uid:r.uid,version:1,section:2}
-    assert.equal((await app.handle('checkpoint',{revision:0,topic,version:1,text:'写到第二步',reader})).status,'saved')
+    assert.equal((await app.handle('checkpoint',{revision:0,topic,version:1,text:'写到第二步',reader,images:[{url:screenshot}]})).status,'saved')
     await app.handle('add',{day:'2031-04-01',title:'模拟取件',reminder:null})
   }finally{await app.close()}
   assert.equal(first,install(a))
@@ -170,9 +187,20 @@ try{
     assert.equal(tasks[0].title,'模拟取件')
     const {draft}=await copy.handle('restore',{})
     assert.equal(draft.text,'写到第二步')
+    assert.equal(draft.images[0].url,screenshot)
     assert.match((await copy.handle('material',draft.reader)).quote,/节选乙/)
   }finally{await copy.close()}
   console.log('Reinstall, clean install, encrypted transfer, conflict isolation and learning resume passed')
   await Promise.all([managedDesk(a,updated,false),managedDesk(b,fresh,true)])
   console.log('Bundled desktop and read-only review both released after last disconnect')
+  const note=join(updated,'个人笔记.txt')
+  writeFileSync(note,'保留')
+  remove(a)
+  assert.ok(!existsSync(join(updated,'node.exe')))
+  assert.equal(readFileSync(note,'utf8'),'保留')
+  assert.equal(readFileSync(join(first,'src','desk','app.js'),'utf8'),'damaged')
+  assert.ok(existsSync(join(a,'install','Assistant','AGENTS.md')))
+  const repaired=install(a)
+  await assistant(a,repaired)
+  console.log('Uninstall preserved modified files, unrelated notes, project and progress after reinstall')
 }finally{rmSync(base,{recursive:true,force:true,maxRetries:6})}

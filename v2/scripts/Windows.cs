@@ -25,7 +25,6 @@ partial class ToKnow {
   const string marker="ToKnow Windows launcher";
   static void Tell(string text){MessageBox.Show(text,"ToKnow",MessageBoxButtons.OK,MessageBoxIcon.Information);}
   static bool Yes(string text){return MessageBox.Show(text,"ToKnow",MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes;}
-#if !STUB
   static T Busy<T>(string label,Func<T> work){
     if(probe)return work();
     Exception failure=null;
@@ -50,7 +49,6 @@ partial class ToKnow {
     if(failure!=null)throw failure;
     return result;
   }
-#endif
   static string Quote(string arg){return "\""+arg+"\"";}
   static ProcessStartInfo Node(string args,bool hidden){
     var p=new ProcessStartInfo(Path.Combine(here,"node.exe"),args);
@@ -102,6 +100,8 @@ partial class ToKnow {
   }
 #if STUB
   [STAThread] static int Main(string[] args){
+    Application.EnableVisualStyles();
+    if(args.Length==1&&args[0]=="--uninstall")return Uninstall();
     try{
       using(var mutex=new Mutex(false,setupLock)){
         if(!Acquire(mutex,120000))throw new Exception();
@@ -152,6 +152,7 @@ partial class ToKnow {
     EnsureLinkAvailable(menu,"ToKnow");
     EnsureLinkAvailable(menu,"ToKnow 换机与提醒");
     EnsureLinkAvailable(startup,"ToKnow 登录提醒");
+    CheckRegistration();
     Directory.CreateDirectory(install);
     string current=Path.Combine(install,"current.txt");
     string folder=Path.Combine(install,"build-"+Guid.NewGuid().ToString("N"));
@@ -199,6 +200,7 @@ partial class ToKnow {
         Link(menu,"ToKnow","",false);
         Link(menu,"ToKnow 换机与提醒","--manage",false);
         Link(startup,"ToKnow 登录提醒","--login",true);
+        Register(version.ToString());
       }finally{File.Delete(next);File.Delete(stub);}
       string note="";
       if(Directory.Exists(Path.Combine(install,"Assistant"))){

@@ -1,7 +1,7 @@
 import {execFileSync} from 'node:child_process'
 import {join,resolve,dirname,relative} from 'node:path'
 import {fileURLToPath} from 'node:url'
-import {copyFileSync,mkdirSync,readFileSync,writeFileSync,existsSync,mkdtempSync,rmSync,cpSync} from 'node:fs'
+import {copyFileSync,mkdirSync,readFileSync,writeFileSync,existsSync,mkdtempSync,rmSync,cpSync,readdirSync} from 'node:fs'
 import {createHash} from 'node:crypto'
 const cwd=fileURLToPath(new URL('../',import.meta.url))
 process.chdir(cwd)
@@ -22,11 +22,11 @@ const app=join(stage,'app'),zip=join(stage,'app.zip')
 const csc=join(process.env.WINDIR,'Microsoft.NET/Framework64/v4.0.30319/csc.exe')
 function compile(path,args=[]){
   run(csc,['/nologo','/codepage:65001','/platform:x64','/target:winexe','/optimize+','/out:'+path,
-    '/reference:System.IO.Compression.dll','/reference:System.IO.Compression.FileSystem.dll',...args,resolve('scripts/Windows.cs')])
+    '/reference:System.IO.Compression.dll','/reference:System.IO.Compression.FileSystem.dll',...args,resolve('scripts/Windows.cs'),resolve('scripts/Maintenance.cs')])
 }
 try{
   const files=execFileSync('git',['ls-files','-z','--','src'],{encoding:'utf8'}).split('\0').filter(Boolean)
-  for(const f of [...files,'package.json','package-lock.json','learning/AGENTS.md','learning/memory.mjs','MAINTENANCE.md']){
+  for(const f of [...files,'package.json','package-lock.json','learning/AGENTS.md','learning/memory.mjs','MAINTENANCE.md','WINDOWS.md']){
     if(!/\.(mjs|js|css|html|sql|json|md)$/.test(f))throw Error('UNEXPECTED_INPUT')
     mkdirSync(dirname(join(app,f)),{recursive:true})
     copyFileSync(f,join(app,f))
@@ -49,6 +49,14 @@ try{
   writeFileSync(join(app,'version.txt'),version)
   compile(join(app,'ToKnow.exe'))
   compile(join(app,'Launch.exe'),['/define:STUB'])
+  const manifest=[]
+  for(const entry of readdirSync(app,{recursive:true,withFileTypes:true})){
+    if(!entry.isFile())continue
+    const path=join(entry.parentPath,entry.name)
+    const digest=createHash('sha256').update(readFileSync(path)).digest('hex')
+    manifest.push(digest+'\t'+relative(app,path).replaceAll('\\','/'))
+  }
+  writeFileSync(join(app,'release.tsv'),manifest.sort().join('\n')+'\n')
   run('tar.exe',['-a','-cf',zip,'.'],app)
   const checksum=join(stage,'sha256.txt')
   writeFileSync(checksum,createHash('sha256').update(readFileSync(zip)).digest('hex'))
