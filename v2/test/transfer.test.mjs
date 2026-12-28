@@ -9,6 +9,7 @@ import {data} from './sample-pdf.mjs'
 import {openStore} from '../src/store.mjs'
 import {operation} from '../src/modules/approval.mjs'
 import {desk} from '../src/desk/service.mjs'
+import {serve} from '../src/desk/http.mjs'
 import {prepareUpgrade,exportMove,inspectMove,importMove,reviewCopy} from '../src/maintenance/transfer.mjs'
 import {databaseName,schemaVersion} from '../src/db/database.mjs'
 import {pending,recover} from '../src/recover.mjs'
@@ -291,6 +292,28 @@ test('login after transfer delivers only outstanding reminders and remains idle 
   assert.equal(await recover(b,'learning',{start:assert.fail}),'idle')
   // The old machine is independent; the UI must advise disabling it.
   assert.equal(pending(a,'learning'),true)
+})
+test('PDF original streams only with the local session and permitted edition; pausing blocks the same link',async t=>{
+  const {a}=setup(t)
+  const app=desk(a,{demo:true})
+  const server=await serve(app)
+  const {origin,hash}=new URL(server.url)
+  const post=(ref,token=hash.slice(1))=>fetch(origin+'/original',{method:'POST',body:JSON.stringify(ref),
+    headers:{origin,authorization:'Bearer '+token,'content-type':'application/json'}})
+  try{
+    const result=await app.handle('importBook',{topic,name:'例题.pdf',bytes:Buffer.from(data)})
+    const ref={topic,uid:result.uid,version:result.version,section:1}
+    const response=await post(ref)
+    assert.equal(response.status,200)
+    assert.equal(response.headers.get('cache-control'),'no-store')
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()),Buffer.from(data))
+    assert.equal((await post(ref,'wrong')).status,403)
+    assert.equal((await post({...ref,version:2})).status,404)
+    assert.equal((await post({...ref,topic:'其他课程'})).status,404)
+    const other=openStore(a,'learning')
+    try{other.access.pause(true)}finally{other.close()}
+    assert.equal((await post(ref)).status,404)
+  }finally{await server.close()}
 })
 test('a new computer keeps reading position, local-only PDF text, reminder and paused state',async t=>{
   const {a,b,key,vault}=setup(t)
