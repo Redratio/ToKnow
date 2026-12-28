@@ -1,4 +1,5 @@
-import {mkdtempSync,rmSync} from 'node:fs'
+import {mkdtempSync,rmSync,existsSync} from 'node:fs'
+import {fileURLToPath} from 'node:url'
 import {tmpdir} from 'node:os'
 import {join,isAbsolute} from 'node:path'
 import {spawn} from 'node:child_process'
@@ -46,7 +47,21 @@ if(demo){
 }
 const managed=process.argv.includes('--managed')
 const headless=process.argv.includes('--no-open')
-const app=await serve(desk(dataDir,{demo,review}),managed?{onIdle:stop}:{})
+const service=desk(dataDir,{demo,review})
+const app=await serve(service,managed?{onIdle:stop}:{})
+let backup,interval,last=0
+function backupIfDue(){
+  if(demo||review||backup||service.active()||Date.now()-last<60000||!existsSync(join(dataDir,'automatic.json')))return
+  last=Date.now()
+  backup=spawn(process.execPath,[fileURLToPath(new URL('../maintenance/release.mjs',import.meta.url)),'backup-run'],
+    {windowsHide:true,stdio:'ignore'})
+  backup.once('error',()=>{backup=null})
+  backup.once('exit',()=>{backup=null})
+}
+if(!demo&&!review&&existsSync(join(dataDir,'automatic.json'))){
+  interval=setInterval(backupIfDue,15*60000)
+  interval.unref()
+}
 if(!managed||headless)console.log('ToKnow '+(review?'恢复核对 · 只读':demo?'本机演示':'本机工作区')+' · Ctrl+C 退出\n'+app.url)
 function show(){
   app.reopening()
@@ -61,9 +76,11 @@ if(managed&&!review){
 }
 show()
 async function stop(){
+  clearInterval(interval)
   control?.close()
   if(control)process.stdin.destroy()
   await app.close()
+  backupIfDue()
   if(demo) rmSync(dataDir,{recursive:true,force:true,maxRetries:4})
 }
 process.once('SIGINT',stop)

@@ -1,8 +1,8 @@
 import { DatabaseSync } from 'node:sqlite'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, existsSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 
-export const schemaVersion=30
+export const schemaVersion=31
 export const applicationId=0x544b5031
 export const databaseName='toknow-probe.sqlite'
 export function migrationSQL(n) {
@@ -17,6 +17,7 @@ export function workspaceDirectory(root,workspace) {
 }
 export function connectDatabase(root,workspace,backfill,hooks) {
   const dir=workspaceDirectory(root,workspace)
+  if(workspace==='learning'&&existsSync(join(root,'.switch.json')))throw Error('SWITCH_PENDING')
   mkdirSync(dir,{recursive:true,mode:0o700})
   // Concurrent first opens can hit SQLITE_BUSY when switching journal modes,
   // even with busy_timeout. Only retry connection setup, never a user mutation.

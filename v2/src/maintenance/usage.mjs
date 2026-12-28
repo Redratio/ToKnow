@@ -4,6 +4,7 @@ import { readDatabase } from './check.mjs'
 // Report fixed categories only. Do not surface source IDs, topic names, image
 // digests or arbitrary schema/table names in diagnostics.
 const groups={
+  originals:['originals','book_originals'],
   registry:['objects','changes','aliases'],
   transcripts:['transcripts','excluded_threads'],
   images:['images','transcript_images','book_pages','page_images','desk_images','visuals','visual_bands','visual_words','visual_tasks','visual_settings','visual_tags'],

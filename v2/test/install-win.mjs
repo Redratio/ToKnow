@@ -199,7 +199,11 @@ try{
   assert.deepEqual(readFileSync(shortcut),changed)
   writeFileSync(shortcut,saved)
   console.log('Redirected shortcut was left untouched')
-  const app=desk(root(a),{demo:true})
+  const seed=spawnSync(join(first,'node.exe'),['--input-type=module','-e',String.raw`
+  import {desk} from './src/desk/service.mjs'
+  import assert from 'node:assert/strict'
+  const [dir,topic,screenshot]=process.argv.slice(1)
+  const app=desk(dir,{demo:true})
   try{
     const r=await app.handle('importBook',{topic,version:1,name:'参考资料.md',bytes:Buffer.from('# 方向\n节选甲\n\n# 节点\n节选乙')})
     assert.equal(r.status,'saved')
@@ -207,6 +211,8 @@ try{
     assert.equal((await app.handle('checkpoint',{revision:0,topic,version:1,text:'写到第二步',reader,images:[{url:screenshot}]})).status,'saved')
     await app.handle('add',{day:'2031-04-01',title:'模拟取件',reminder:null})
   }finally{await app.close()}
+  `,root(a),topic,screenshot],{cwd:first,windowsHide:true,timeout:60000,encoding:'utf8',env:{...process.env,USERPROFILE:home(a)}})
+  assert.equal(seed.status,0,seed.stderr)
   assert.equal(run(a,first,'assistant'),'created')
   if(previous)await interruptUpgrade(a,first)
   const active=previous?install(a):first

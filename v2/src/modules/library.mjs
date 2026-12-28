@@ -45,8 +45,15 @@ function snippet(sql,row,offset,length,original) {
 }
 
 export function library({sql,transaction,view},catalog,policy,progress) {
-  function put(input) {
+  function put(input,original) {
     const {key,updates,body,share,expectedVersion,topics,pages,sharePages,...meta}=book.parse(input)
+    if(original!==undefined&&(!Buffer.isBuffer(original)||hash(original)!==meta.fileHash))return skipped
+    function retain(id,version){
+      if(!original)return
+      if(!sql('SELECT 1 FROM originals WHERE digest=?').get(meta.fileHash))
+        sql('INSERT INTO originals VALUES(?,?)').run(meta.fileHash,original)
+      sql('INSERT OR IGNORE INTO book_originals VALUES(?,?,?)').run(id,version,meta.fileHash)
+    }
     if(sharePages && (!share || !pages) || pages && (meta.format!=='pdf' ||
         pages.some(p=>!!p.bytes!==!!sharePages))) return skipped
     if(pages) Object.assign(meta,{pageCount:pages.length,sharePages:!!sharePages,pageDigest:hash(pages.map(p=>p.digest).join(''))})
@@ -67,7 +74,10 @@ export function library({sql,transaction,view},catalog,policy,progress) {
       if(old) {
         const row=sql('SELECT fingerprint FROM books WHERE object_id=? AND version=?').get(old.id,old.version)
         if(!row || !policy.guard.permitted(old.id,undefined,'reference')) return skipped
-        if(row.fingerprint===fingerprint) return {status:'duplicate',uid:old.uid,version:old.version}
+        if(row.fingerprint===fingerprint){
+          retain(old.id,old.version)
+          return {status:'duplicate',uid:old.uid,version:old.version}
+        }
       }
       if((old?.version??0)!==expectedVersion) return {status:'conflict',version:old?.version??0}
       if(old) sql('DELETE FROM book_fts WHERE rowid IN (SELECT id FROM book_sections WHERE object_id=? AND version=?)').run(old.id,old.version)
@@ -76,6 +86,7 @@ export function library({sql,transaction,view},catalog,policy,progress) {
         action:'resource.imported',text:meta.title,alias:meta.title})
       sql('INSERT INTO resources VALUES(?,?,?,?)').run(id,version,meta.title,body)
       sql('INSERT INTO books VALUES(?,?,?,?,?,?)').run(id,version,metadata,digest,fingerprint,Number(share))
+      retain(id,version)
       if(pages) storePages(sql,id,version,pages)
       for(const t of labels) sql('INSERT INTO book_topics VALUES(?,?,?)').run(id,version,t)
       const count=indexBook(sql,id,version,body,labels,meta.format==='pdf')
@@ -207,5 +218,15 @@ export function library({sql,transaction,view},catalog,policy,progress) {
       return {status:'saved'}
     })
   }
-  return {put,allowExcerpts,...reader(),forAssistant:scope=>reader({...scope,external:true})}
+  const local=reader()
+  function original(input){
+    return view(()=>{
+      const item=local.read(input)
+      if(!item.quote||!item.fileHash)return skipped
+      const row=sql('SELECT f.bytes FROM objects o JOIN book_originals a ON a.book=o.id JOIN originals f ON f.digest=a.digest WHERE o.uid=? AND a.edition=? AND a.digest=?')
+        .get(item.uid,item.version,item.fileHash)
+      return row&&hash(row.bytes)===item.fileHash?{bytes:Buffer.from(row.bytes.buffer,row.bytes.byteOffset,row.bytes.byteLength)}:skipped
+    })
+  }
+  return {put,allowExcerpts,original,...local,forAssistant:scope=>reader({...scope,external:true})}
 }

@@ -79,16 +79,26 @@ export function listPoints(path,key,workspace) {
 
 // Run on a maintenance worker when idle. The host supplies an independent 32-byte
 // recovery key, never an account token or a password passed on the command line.
-export async function backupDue(root,workspace,path,key,{now=Date.now(),upgrade=false,describe}={}) {
+export async function backupDue(root,workspace,path,key,{now=Date.now(),upgrade=false,describe,light=false,changed=false}={}) {
   workspaceDirectory(root,workspace)
   if(!Number.isSafeInteger(now) || now<0 || now>8640000000000000) throw Error('INVALID_TIME')
   const db=connect(path,key,workspace,true)
   let staged
   try {
-    if(!upgrade && db.prepare('SELECT 1 FROM points WHERE pinned=0 AND stamp>=?').get(Math.floor(now/day)*day))
+    if(!upgrade && !changed && db.prepare('SELECT 1 FROM points WHERE pinned=0 AND stamp>=?').get(Math.floor(now/day)*day))
       return {status:'current'}
     staged=await saveSnapshot(root,workspace,tmpdir())
+    if(light){
+      const file=join(staged.path,databaseName)
+      const copy=new DatabaseSync(file)
+      try{copy.exec('PRAGMA trusted_schema=OFF; DELETE FROM book_originals; VACUUM')}
+      finally{copy.close()}
+      checkDatabase(file)
+    }
     const saved=await putPoint(db,key,workspace,join(staged.path,databaseName),randomUUID(),now,Number(upgrade),describe?.(staged.path))
+    if(changed)for(const raw of readBlocks(db,key,workspace,saved.id)){
+      if(!raw.length)throw Error('DAMAGED_VAULT')
+    }
     prune(db,now)
     db.exec('COMMIT')
     return {status:'saved',...saved}
@@ -113,11 +123,11 @@ function header(db,key,workspace,id){
     return meta
   }catch{throw Error('DAMAGED_VAULT')}
 }
-export function inspectPoint(path,key,workspace){
+export function inspectPoint(path,key,workspace,{latest=false}={}){
   const db=connect(path,key,workspace)
   try{
     const list=points(db)
-    if(list.length!==1)throw Error('NOT_A_TRANSFER')
+    if(!list.length||(!latest&&list.length!==1))throw Error('NOT_A_TRANSFER')
     const {id}=list[0]
     const {stamp,bytes,summary}=header(db,key,workspace,id)
     if(!/^[a-f0-9-]{36}$/.test(id)||!Number.isSafeInteger(stamp))throw Error('INVALID_TRANSFER')

@@ -62,7 +62,7 @@ const schema={
   search:z.object({text:line.max(256).refine(allowed),before:version.optional()}),
   read:z.object({uid}),
   image:z.object({uid,digest:z.string().regex(/^[a-f0-9]{64}$/)}),
-  materials:materialQuery,material:materialRef,figure:materialRef,allowExcerpts:materialRef,
+  materials:materialQuery,material:materialRef,original:materialRef,figure:materialRef,allowExcerpts:materialRef,
   importBook:z.object({topic:line.max(120).refine(allowed),version:version.optional(),share:z.boolean().default(false),
     name:line.max(180).regex(/^[^\\/:\x00-\x1f]+\.(?:pdf|txt|md)$/i),bytes:z.instanceof(Buffer).refine(b=>b.length>0&&b.length<=128*1024*1024)}).strict(),
   draft:z.object({topic:line.max(120),version,question:line.max(2000),attempt:line.max(2000).refine(allowed)}),
@@ -98,7 +98,7 @@ function scheduleFor(q,old){
 }
 
 // One browser conversation. Resolve approvals in the same turn, never by repeating a write.
-const inspectionReads=new Set(['home','agenda','restore','recent','read','search','image','thumbnail','materials','material','figure'])
+const inspectionReads=new Set(['home','agenda','restore','recent','read','search','image','thumbnail','materials','material','original','figure'])
 // Only use fixed hints. An upstream error can include private paths, account
 // details or parts of the user's original prompt.
 function turnFailure(e){
@@ -313,7 +313,7 @@ export function desk(dataDir,{demo=false,review=false,transport,classifier=demo|
         })
         if(!parsed.book)return parsed
         if(!valid()||epoch!==store.access.epoch())return {status:'stale'}
-        return store.library.put(parsed.book)
+        return store.library.put(parsed.book,q.bytes)
       }catch{return {status:'invalid_file'}}
       finally{importer=undefined}
     }
@@ -329,6 +329,7 @@ export function desk(dataDir,{demo=false,review=false,transport,classifier=demo|
       }
       return {...page,items:[...extra,...page.items]}
     }
+    if(action==='original')return store.library.original(q)
     if(action==='material'){
       const r=store.library.read(q)
       return {...r,canQuote:!!r.quote && !!store.library.forAssistant().read(q).quote}

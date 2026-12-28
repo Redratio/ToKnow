@@ -14,6 +14,9 @@ import {databaseName,schemaVersion} from '../src/db/database.mjs'
 import {pending,recover} from '../src/recover.mjs'
 import {dispatch} from '../src/notifications.mjs'
 import {checkDatabase} from '../src/maintenance/check.mjs'
+import {recoverSwitch,switchLibrary} from '../src/maintenance/transfer.mjs'
+import {basename} from 'node:path'
+import {randomUUID} from 'node:crypto'
 import {backupDue,verifyTransfer,recoveryKey} from '../src/maintenance/vault.mjs'
 
 const topic='国家电网二批电工类考试'
@@ -219,6 +222,45 @@ test('a hinted answer keeps its assessment, both editions and pending citation c
     }
   }finally{dest.close()}
 })
+test('light move omits only originals; safe selection and interrupted exchange preserve both drafts',async t=>{
+  const {a,b,vault,key}=setup(t)
+  const app=desk(a,{demo:true})
+  let ref
+  try{
+    const bytes=Buffer.from('# 第一节\n模拟内容')
+    for(const name of ['甲.md','乙.md']){
+      const r=await app.handle('importBook',{topic,name,bytes})
+      assert.equal(r.status,'saved')
+      ref={topic,uid:r.uid,version:r.version,section:1}
+      assert.deepEqual((await app.handle('original',ref)).bytes,bytes)
+    }
+    await app.handle('checkpoint',{revision:0,text:'迁入的草稿',reader:ref})
+    await exportMove(a,vault,key,{light:true})
+    assert.equal(inspectMove(b,vault,key).inventory.originals,0)
+    assert.deepEqual((await app.handle('original',ref)).bytes,bytes)
+    await exportMove(a,vault+'.full',key+'.full')
+    assert.equal(inspectMove(b,vault+'.full',key+'.full').inventory.originals,1)
+  }finally{await app.close()}
+  const dest=openStore(b,'learning')
+  dest.deskState.save({revision:0,text:'原草稿',images:[]})
+  dest.close()
+  const copy=await importMove(b,vault,key)
+  const old='review-'+randomUUID()
+  writeFileSync(join(b,'.switch.json'),JSON.stringify({old,selected:basename(copy.path)}))
+  renameSync(join(b,'learning'),join(b,old))
+  assert.throws(()=>openStore(b,'learning'),/SWITCH_PENDING/)
+  assert.equal(recoverSwitch(b).status,'recovered')
+  const previous=switchLibrary(b,copy.path)
+  const active=openStore(b,'learning')
+  try{
+    assert.equal(active.deskState.load().draft.text,'迁入的草稿')
+    assert.match(active.library.read(ref).quote,/模拟内容/)
+    assert.equal(active.library.original(ref).status,'skipped')
+  }finally{active.close()}
+  switchLibrary(b,previous.path)
+  const restored=openStore(b,'learning')
+  try{assert.equal(restored.deskState.load().draft.text,'原草稿')}finally{restored.close()}
+})
 test('login after transfer delivers only outstanding reminders and remains idle once acknowledged',async t=>{
   const {a,b,key,vault}=setup(t)
   const old=openStore(a,'learning')
@@ -274,7 +316,7 @@ test('a new computer keeps reading position, local-only PDF text, reminder and p
   db.close()
   await exportMove(a,vault,key)
   const result=await importMove(b,vault,key)
-  assert.deepEqual(result.inventory,{turns:0,progress:0,editions:1,daily:1,attachments:0,reminders:1})
+  assert.deepEqual(result.inventory,{turns:0,progress:0,editions:1,daily:1,attachments:0,reminders:1,originals:1})
   const local=openStore(b,'learning')
   try{
     assert.equal(local.access.paused(),true)
@@ -285,6 +327,8 @@ test('a new computer keeps reading position, local-only PDF text, reminder and p
     assert.ok(pending(b,'learning'))
     assert.deepEqual(local.deskState.load().draft.reader,reader)
     assert.equal(local.library.read(reader).quote.trim(),'sample2')
+    assert.deepEqual(local.library.original(reader).bytes,Buffer.from(data))
+    assert.equal(local.library.forAssistant().original,undefined)
     assert.equal(local.library.forAssistant().read(reader).quote,undefined)
   }finally{local.close()}
 })

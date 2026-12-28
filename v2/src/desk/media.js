@@ -220,7 +220,7 @@ async function importBook(file){
   },'primary')
   permissions.onchange=()=>{submit.textContent=!current&&permissions.value==='share'?'导入并备课':'导入并打开'}
   open('导入教材',node('strong',file.name),current?node('p','用于「'+current+'」'):label,
-    node('small','原文件留在本机。'+(current?'':'备课会允许模型按需读取书名、来源和文字摘录。联网查询只用上方主题，请去掉个人信息。')),permissions,submit)
+    node('small','原件存入个人库，完整换机会携带。'+(current?'':'备课会允许模型按需读取书名、来源和文字摘录。联网查询只用上方主题，请去掉个人信息。')),permissions,submit)
 }
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!modal.open&&!panel.hidden)foldReader()})
 function browse(uid,title){
@@ -342,4 +342,11 @@ async function readSection(target){
   }
   file.onchange=()=>{if(file.files[0])render(file.files[0]);file.value=''}
   if(docHash===r.fileHash)render()
+  else try{
+    const saved=await fetch('/original',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify(ref)})
+    if(saved.ok&&id===generation){
+      const blob=await saved.blob()
+      if(id===generation)await render(blob)
+    }
+  }catch{ /* Existing editions can still be opened with a selected file. */ }
 }

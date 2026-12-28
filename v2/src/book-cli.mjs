@@ -14,10 +14,11 @@ async function run() {
   const {file,topic,version,'share-excerpts':share,'share-pages':sharePages,...fields}=values
   if(extra.length || !topic?.length || !['import','find','read'].includes(action)) throw Error('INVALID_REQUEST')
   for(const k of ['section','page','offset','before','after']) if(fields[k]) fields[k]=Number(fields[k])
-  const input=action==='import'?bookFile(file,{...fields,topics:topic,expectedVersion:Number(version??0),share,sharePages}):
+  let original
+  const input=action==='import'?bookFile(file,{...fields,topics:topic,expectedVersion:Number(version??0),share,sharePages},bytes=>{original=bytes}):
     {...fields,topic:topic[0],...(version?{version:Number(version)}:{})}
   const store=openStore(root,workspace)
-  try {return store.library[action==='import'?'put':action](input)}
+  try {return store.library[action==='import'?'put':action](input,original)}
   finally {store.close()}
 }
 try {console.log(JSON.stringify(await run()))}

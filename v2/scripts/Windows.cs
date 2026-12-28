@@ -81,6 +81,7 @@ partial class ToKnow {
         if(reason=="UNSUPPORTED_DATABASE")throw new Exception("工作区版本不兼容，请使用更新的安装包。");
         if(reason=="WORKSPACE_CHANGED")throw new Exception("升级期间工作区发生变化，请关闭旧程序后重试。");
         if(reason=="WORKSPACE_BUSY")throw new Exception("个人库正在写入。请等保存完成并关闭旧工作区后重试。");
+        if(reason=="SWITCH_PENDING")throw new Exception("上次切换未完成，请从开始菜单重新打开 ToKnow 恢复。");
         if(reason=="MISSING_SCHEMA_OBJECT"||reason=="SCHEMA_MISMATCH")throw new Exception("数据库结构不完整。请先核对备份和数据库检查报告，安装已停止。");
         if(reason=="ENOSPC")throw new Exception("存储空间不足，请腾出空间后重试。");
         throw new Exception("操作未完成。请检查可用空间、工作区版本和文件权限。\n"+reason);
@@ -210,12 +211,18 @@ partial class ToKnow {
         Register(version.ToString());
       }finally{File.Delete(next);File.Delete(stub);}
       string note="";
+      bool clean=true;
       if(Directory.Exists(Path.Combine(install,"Assistant"))){
         here=reuse??folder;
         try{
-          if(Run("refresh")[0]=="custom")note="\nCodex 项目有自定义修改，未自动更新。请先核对项目配置。";
+          if(Run("refresh")[0]=="custom"){clean=false;note="\nCodex 项目有自定义修改，未自动更新。请先核对项目配置。";}
           else note="\n请在 Codex 中重开助理项目，以加载新版工具。";
-        }catch{note="\nCodex 项目尚未更新，请从「换机与提醒」重试连接。";}
+        }catch{clean=false;note="\nCodex 项目尚未更新，请从「换机与提醒」重试连接。";}
+      }
+      here=reuse??folder;
+      if(clean){
+        try{var tracked=Run("installed");if(tracked.Length>1)note+="\n"+tracked[1];}
+        catch{note+="\n旧程序清理已延期。";}
       }
       return "ToKnow "+version+" 已安装。请从开始菜单打开。\n换电脑时先打开「ToKnow 换机与提醒」导入数据。"+note+
         (result.Length>1?"\n旧版数据库副本保存在 "+result[1]:"");
@@ -295,6 +302,12 @@ partial class ToKnow {
     }
   }
   static void Move(bool save){
+    bool light=false;
+    if(save){
+      var choice=MessageBox.Show("携带已保存的教材原件？\n是 · 完整迁移，可直接查看原页。\n否 · 轻量迁移，保留正文、已有页图、引用和进度。","ToKnow",MessageBoxButtons.YesNoCancel);
+      if(choice==DialogResult.Cancel)return;
+      light=choice==DialogResult.No;
+    }
     string vault=Choose(save,false);
     if(vault==null)return;
     string key=Choose(save,true);
@@ -311,8 +324,8 @@ partial class ToKnow {
       files+=" "+preview[1];
     }
     var result=Busy(save?"正在导出并核对加密换机包…":"正在验证换机包并恢复到独立目录…",
-      ()=>Run((save?"export ":"import ")+files));
-    if(save){Tell("换机包已保存。请分别传送密钥和数据包，密钥丢失无法解密。原版 PDF 请另行保留。");return;}
+      ()=>Run((save?(light?"light ":"export "):"import ")+files));
+    if(save){Tell((light?"轻量换机包已保存，请另带教材原件。":"完整换机包已保存，含库中已保存的教材原件。")+"请分别传送密钥和数据包。");return;}
     Tell((result[0]=="installed"?"已接续个人数据。核对后请从开始菜单打开 ToKnow。\n请核对 Codex 账号。闲时图片分类和额外语义检索已暂停。":
       "已有工作区未变。可在「换机与提醒」重新打开只读副本。")+
       "\n"+result[3]+"\n"+result[2]+(result.Length>4?"\n"+result[4]:"")+"\n"+result[1]);
@@ -324,11 +337,12 @@ partial class ToKnow {
     if(root.Exists)foreach(var dir in root.EnumerateDirectories("review-*")
       .Where(x=>Regex.IsMatch(x.Name,@"^review-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$")&&
         (x.Attributes&FileAttributes.ReparsePoint)==0).OrderByDescending(x=>x.CreationTimeUtc)){
-      list.Items.Add(new ReviewEntry{PathName=dir.FullName,Title="导入于 "+dir.CreationTime.ToString("yyyy-MM-dd HH:mm:ss")+"  "+dir.Name.Substring(7,6)});
+      list.Items.Add(new ReviewEntry{PathName=dir.FullName,Title=dir.CreationTime.ToString("yyyy-MM-dd HH:mm:ss")+"  "+dir.Name.Substring(7,6)});
     }
     open.Visible=list.Visible=list.Items.Count>0;
     if(list.Items.Count>0)list.SelectedIndex=0;
-    list.FindForm().Height=list.Items.Count>0?378:328;
+    list.FindForm().Controls["select"].Visible=list.Items.Count>0;
+    list.FindForm().Height=list.Items.Count>0?454:370;
   }
   class ReviewEntry {
     public string PathName,Title;
@@ -360,14 +374,57 @@ partial class ToKnow {
     }
     if(launch)OpenDesk();
   }
+  static string DataRoot(){return Path.Combine(profile,".toknow","v2");}
+  static void SwitchLibrary(ReviewEntry entry){
+    var check=Busy("正在核对副本…",()=>Run("review "+Quote(entry.PathName)));
+    if(!Yes("将这份副本设为主库？\n"+entry.Title+"\n"+check[2]+
+      "\n原库保留为可切回的副本，两个库不会合并。原库的自动备份将暂停。请先关掉所有相关页面、助手和提醒进程。"))return;
+    using(var m=new Mutex(false,setupLock)){
+      if(!Acquire(m,0))throw new Exception("安装程序正在运行。");
+      try{
+        foreach(string path in new[]{entry.PathName,Path.Combine(DataRoot(),"learning")}){
+          try{using(File.Open(Path.Combine(path,"toknow-probe.sqlite"),FileMode.Open,FileAccess.Read,FileShare.None)){}}
+          catch(IOException){throw new Exception("个人库仍在使用，请关闭相关页面和助理项目，等 15 秒后重试。");}
+        }
+        Busy("正在验证两个库并切换…",()=>Run("switch "+Quote(entry.PathName)));
+      }finally{m.ReleaseMutex();}
+    }
+    Tell("主库已切换。请重新打开 ToKnow 并核对备份和提醒。");
+  }
+  static void Backup(){
+    var status=Run("backup-status");
+    if(status[0]=="disabled"){
+      if(!Yes("启用自动加密备份？\n首次会完整备份并做恢复演练。工作区打开时每 15 分钟检查一次，退出时再检查。请选择外接盘上的新文件，密钥保存在另一位置。"))return;
+      var path=Choose(true,false);
+      if(path==null)return;
+      var key=Choose(true,true);
+      if(key==null)return;
+      status=Busy("正在备份并验证可恢复性…",()=>Run("backup-start "+Quote(path)+" "+Quote(key)));
+    }else{
+      var action=MessageBox.Show(status[1]+"\n"+(status[0]=="other_library"?"当前配置属于其他主库，已暂停。\n":"")+
+        "是 · 现在检查并补备份\n否 · 停止自动备份，保留现有文件\n取消 · 关闭","ToKnow",MessageBoxButtons.YesNoCancel);
+      if(action==DialogResult.Cancel)return;
+      if(action==DialogResult.No){
+        if(Yes("停止自动备份？数据包和密钥会保留。"))Run("backup-stop");
+        return;
+      }
+      status=Busy("正在检查备份…",()=>Run("backup-run"));
+    }
+    Tell((status[0]=="current"?"已完成备份检查。":status[0]=="deferred"?"数据包或密钥未连接，已延期。":
+      status[0]=="other_library"?"当前配置属于其他主库。":"备份检查失败，请核对存储空间和文件。")+"\n"+status[1]);
+  }
   static void Manage(){
     bool launch=false;
     using(var f=new Form{Text="ToKnow · 换机与提醒",Width=440,Height=286,StartPosition=FormStartPosition.CenterScreen}){
       f.AutoScaleMode=AutoScaleMode.Dpi;
       f.MaximizeBox=false;f.FormBorderStyle=FormBorderStyle.FixedDialog;
-      var list=new ComboBox{Left=24,Top=278,Width=248,DropDownStyle=ComboBoxStyle.DropDownList};
-      var open=new Button{Left=279,Top=272,Width=117,Height=36,Text="核对只读副本"};
-      f.Controls.Add(list);f.Controls.Add(open);
+      var list=new ComboBox{Left=24,Top=320,Width=248,DropDownStyle=ComboBoxStyle.DropDownList};
+      var open=new Button{Left=279,Top=314,Width=117,Height=36,Text="核对只读副本"};
+      var select=new Button{Name="select",Left=24,Top=356,Width=372,Height=36,Text="切换到选中副本 · 保留当前库"};
+      f.Controls.Add(list);f.Controls.Add(open);f.Controls.Add(select);
+      select.Click+=delegate{
+        try{SwitchLibrary((ReviewEntry)list.SelectedItem);Reviews(list,open);}catch(Exception e){Tell(e.Message);}
+      };
       open.Click+=delegate{
         try{
           var entry=(ReviewEntry)list.SelectedItem;
@@ -378,7 +435,7 @@ partial class ToKnow {
       };
       Reviews(list,open);
       f.Controls.Add(new Label{Left=24,Top=14,Width=385,Height=42,Text="换机前等草稿保存完毕。请分开保管数据包和密钥。\n迁移不会复制登录凭据或电脑上的外部原件。"});
-      string[] labels={"旧电脑 · 导出加密换机包","新电脑 · 导入并核对","启用本机登录提醒","连接 Codex 项目","打开 ToKnow"};
+      string[] labels={"旧电脑 · 导出加密换机包","新电脑 · 导入并核对","启用本机登录提醒","连接 Codex 项目","自动备份与恢复检查","打开 ToKnow"};
       if(File.Exists(LoginPath()))labels[2]="关闭本机登录提醒";
       for(int i=0;i<labels.Length;i++){
         int index=i;
@@ -388,6 +445,7 @@ partial class ToKnow {
             if(index<2){Move(index==0);if(index==1)Reviews(list,open);}
             else if(index==2)ToggleLogin(b);
             else if(index==3)ConnectProject();
+            else if(index==4)Backup();
             else{launch=true;f.Close();}
           }catch(Exception e){Tell(e.Message);}
         };
@@ -408,6 +466,12 @@ partial class ToKnow {
   [STAThread] static int Main(string[] args){
     Application.EnableVisualStyles();
     try{
+      if(File.Exists(Path.Combine(DataRoot(),".switch.json"))){
+        using(var mutex=new Mutex(false,setupLock)){
+          if(!Acquire(mutex,5000))throw new Exception("正在切换个人库，请稍后再试。");
+          try{Run("recover-switch");}finally{mutex.ReleaseMutex();}
+        }
+      }
       if(args.Length>0&&args[0]=="--login")Process.Start(Node("src\\login.mjs",true));
       else if(args.Length>0)Manage();
       else if(!HasLibrary())Welcome();

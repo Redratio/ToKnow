@@ -67,6 +67,11 @@ export async function serve(service,{onIdle,graceMs=15000,initialMs=90000}={}){
       const body=book?{...JSON.parse(decodeURIComponent(req.headers['x-book'])),bytes:Buffer.concat(chunks)}:
         JSON.parse(Buffer.concat(chunks).toString())
       const result=await service.handle(req.url.slice(1),body)
+      if(req.url==='/original'){
+        if(!Buffer.isBuffer(result.bytes))return send(404,'{}')
+        res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Length':result.bytes.length})
+        return res.end(result.bytes)
+      }
       if(onIdle&&req.url==='/home')result.managed=true
       send(200,JSON.stringify(result))
     } catch {send(400,JSON.stringify({error:'操作未完成，请核对输入或刷新。'}))}

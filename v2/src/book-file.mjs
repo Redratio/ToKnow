@@ -36,11 +36,14 @@ export async function desktopBook(file,bytes,options){
 }
 
 // Owner-selected local file only. Never expose a path-reading tool to the model.
-export function bookFile(path,options) {
+export function bookFile(path,options,onOriginal) {
   const file=resolve(path)
   const stat=lstatSync(file)
   if(!stat.isFile() || stat.size>128*1024*1024) throw Error('INVALID_BOOK_FILE')
-  return bookBytes(basename(file),readFileSync(file),options)
+  const bytes=readFileSync(file)
+  const book=bookBytes(basename(file),bytes,options)
+  onOriginal?.(bytes)
+  return book
 }
 export function bookBytes(file,bytes,options){
   if(!Buffer.isBuffer(bytes)||!bytes.length||bytes.length>128*1024*1024)throw Error('INVALID_BOOK_FILE')

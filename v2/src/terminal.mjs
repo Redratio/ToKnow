@@ -86,12 +86,13 @@ if (mode==='codex') {
           const share=(await rl.question('允许将书名、来源和检索到的摘录提供给对话模型吗？输入 y 允许，回车仅保存在本机 ')).trim().toLowerCase()==='y'
           const sharePages=share && /\.pdf$/i.test(file) &&
             (await rl.question('还允许保存并按需向模型提供整页图片吗？含图表、批注等可见信息。输入 y 允许，回车仅比对指纹 ')).trim().toLowerCase()==='y'
-          const input=bookFile(file,{topics:[topic],share,sharePages,updates,expectedVersion})
+          let original
+          const input=bookFile(file,{topics:[topic],share,sharePages,updates,expectedVersion},bytes=>{original=bytes})
           if(input.format==='pdf' && !input.pages) console.log('未能生成页图指纹，换版时需人工核实图表。')
-          let result=db.library.put(input)
+          let result=db.library.put(input,original)
           if(!updates && result.status==='conflict' && result.version>0) {
             const reply=await rl.question('已有同名资料。作为第 '+(result.version+1)+' 版保存并保留旧版吗？输入 y 确认 ')
-            if(reply.trim().toLowerCase()==='y') result=db.library.put({...input,expectedVersion:result.version})
+            if(reply.trim().toLowerCase()==='y') result=db.library.put({...input,expectedVersion:result.version},original)
             else {console.log('已保留原版本。');continue}
           }
           console.log(({saved:'教材已入库，共 '+result.sections+' 段。',duplicate:'已有相同版本。',conflict:'同名资料有变化，请核对版次后再更新。'})[result.status]??'未导入。')
