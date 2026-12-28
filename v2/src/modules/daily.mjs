@@ -122,6 +122,15 @@ export function daily({sql,transaction,view},catalog,policy,channel='external') 
       if(row && safe(row.title) && safe(row.detail)) return project({...row,uid})
     })
   }
-  return {find:input=>search(input),agenda:value=>search({category:'task',day:day.parse(value)},true),create,edit,lookup,
+  function reusableNote(uid){
+    return view(()=>{
+      if(policy.guard.paused())return
+      const obj=catalog.byId(uid)
+      if(obj?.kind!=='daily'||(policy.guard.level(obj.id)??'ordinary')!=='ordinary')return
+      const row=lookup(uid)
+      if(row?.category==='note'&&safe(row.title+'\n'+row.detail))return row
+    })
+  }
+  return {find:input=>search(input),agenda:value=>search({category:'task',day:day.parse(value)},true),create,edit,lookup,reusableNote,
     backlog:(date,before)=>search({category:'task',before,limit:12},false,day.parse(date))}
 }

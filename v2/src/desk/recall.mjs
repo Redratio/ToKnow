@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto'
 import {nameKey} from '../core/index.mjs'
+import {eligible} from '../modules/profile-rules.mjs'
 import {likelySensitive,recordingIntent} from '../core/privacy.mjs'
 import {materialRef} from '../modules/library.mjs'
 import {descriptors} from '../modules/visual.mjs'
@@ -11,7 +12,8 @@ const visualPointer=/[那这]张题?图|上次的图|原图|图中|图里|图上
 const book=/教材|课本|书里|原文|那页|这页|这段|那段|这一节|章节|第\s*\d+\s*页|右侧|textbook/i
 const fresh=/(别|不|无需|不要|不用|忽略|跳过|忘掉).{0,8}(上次|之前|原话|历史|接续|旧|参考|引用|关联|回顾|带上|沿用|再用|那张图|那道题|教材)|换(一?个)?(话题|主题|问题)|从头来|重新开始|新话题|单独分析|start over/i
 const commands=/^(?:\/|保存草稿|存草稿|做备好的题|继续学习[。！!？?]?$|上次怎么判的|给点提示|查原话)|提醒我|添加待办|帮我记下|改期|创建日程/
-export const wantsFresh=text=>fresh.test(text)
+const omitNotes=/(?:别|不|不用|无需|禁止|忽略|跳过).{0,8}(?:笔记|随手记)/
+export const wantsFresh=text=>fresh.test(text)||omitNotes.test(text)
 const stop=/上次|上回|之前|昨天|前天|接着|继续|想问|我想|我们|帮我|请你|那个|这道|那道|那张|这张|那本|那段|这段|这页|那页|当时|问题|为什么|怎么|可以|一下|说过|讲过|再讲|再看|解释|刚才|前面|里面|截图|图片|题图|教材|课本|原文|图里|图上|图中|记得|能否|还是|上一轮|的|在|和|吗|了|[，。？、：！\s]/gu
 const segmenter=new Intl.Segmenter('zh',{granularity:'word'})
 const generic=new Set('the last time previous continue image screenshot earlier 原来 上面 这个 什么 哪个 不是 再次 一个 还有 那个 现在 方块 根据 里面 需要 觉得 确认 讨论 这个 解释 对照 相关'.split(' '))
@@ -50,7 +52,7 @@ function match(terms,user,reply=''){
 // Bounded FTS lookups, never a scan of every transcript or image. A cursor is a hint, not permission.
 export function recallDaily(store,original,q){
   const mode=store.deskState.mode()
-  if(q.images?.length||mode==='off'||!past.test(q.text)||fresh.test(q.text)||commands.test(q.text)||q.text.length>600||
+  if(q.images?.length||mode==='off'||!past.test(q.text)||wantsFresh(q.text)||commands.test(q.text)||q.text.length>600||
     recordingIntent(q.text)!=='normal'||likelySensitive(q.text)||store.access.paused())return
   const choices=[],seen=new Set(),image=picture.test(q.text)||/那张|原图/.test(q.text)
   for(const word of keys(q.text)){
@@ -75,7 +77,7 @@ export function recall(store,original,q,expand=false){
   const {text,topic}=q
   const mode=store.deskState.mode()
   if(!text||text.length>600||store.access.paused()||recordingIntent(text)!=='normal'||likelySensitive(text)||
-    fresh.test(text)||commands.test(text)||q.previous||q.material||q.images?.length)return
+    wantsFresh(text)||commands.test(text)||q.previous||q.material||q.images?.length)return
   const indirect=mode==='smart'&&/先前|前几|还没说完|说回|回到|回头|当初|提到过|没弄明白的|那(?:个|回|件|次|套|份|种|组|块|条|边|一步|会儿|时候)|它们?|咱们聊|前一阵|上周|earlier|that one/i.test(text)
   const paired=/同一(?:次|轮|组|批)|一起(?:发|传|拍)|另一张/.test(text)&&/图|张|波形|照片/.test(text)
   const reading=book.test(text),history=paired||past.test(text)||indirect||/很久|以前|当初|去年|上个月|前几天/.test(text)
@@ -223,9 +225,44 @@ export function recall(store,original,q,expand=false){
   return {auto,mode,choices}
 }
 
+// Let the existing picker handle ambiguity. A lone common noun is not enough
+// to interrupt somebody who did not ask to look up a note.
+const filler=new Set('今天 明天 这次 周末 最近 下次 打算 有点 想要 有什么 什么 想法 灵感 建议 帮忙 简短 给我 之前 记下 笔记 随手 随手记 准备 推荐 可以 计划 新意'.split(' '))
+export function noteRecall(store,q){
+  const {text}=q
+  const mode=store.deskState.mode()
+  if(mode==='off'||!text||text.length>400||q.previous||q.material||q.images?.length||
+    !eligible(text)||wantsFresh(text)||commands.test(text)||store.access.paused()||
+    /(?:别|不|不用|无需|禁止).{0,8}(?:查|参考|联想|笔记|随手记)|专心|专注|只回答|只讲|只翻译|提醒我/.test(text))return
+  const explicit=/笔记|随手记|记下的|记过的/.test(text)
+  if(!explicit&&!/怎么|如何|有没有|有什么|建议|灵感|思路|想法|推荐|出主意/.test(text))return
+  const words=keys(text).filter(w=>!filler.has(w))
+  const hits=new Map()
+  for(const word of words){
+    for(const item of store.daily.find({category:'note',text:word,limit:5}).items??[]){
+      if(!hits.has(item.uid))hits.set(item.uid,new Set())
+      hits.get(item.uid).add(word)
+    }
+  }
+  const choices=[]
+  for(const [uid,matched] of hits){
+    const unique=[...matched]
+    const query=nameKey(text)
+    const strong=unique.some(w=>w.length>=4)||unique.some((a,i)=>unique.slice(i+1).some(b=>
+      query.indexOf(a)+a.length<=query.lastIndexOf(b)||query.indexOf(b)+b.length<=query.lastIndexOf(a)))
+    if(!strong&&!explicit)continue
+    const n=store.daily.reusableNote(uid)
+    if(!n)continue
+    const note={uid,version:n.version,word:unique[0]}
+    choices.push({id:keyFor(['note',uid,n.version]),note,strong,label:'随手记 · '+n.title.slice(0,65),reason:'匹配 '+unique.slice(0,2).join('、')})
+    if(choices.length===3)break
+  }
+  if(choices.length)return {mode,notes:true,auto:mode!=='ask'&&choices.length===1&&choices[0].strong,choices}
+}
+
 export function preview(plan){
   if(!plan)return {}
   if(plan.pending)return {pending:true,mode:plan.mode}
-  return {auto:plan.auto,mode:plan.mode,choices:plan.choices.map(({id,label,reason,when,book,previous,visual,digest,material,prediction})=>
+  return {auto:plan.auto,mode:plan.mode,...(plan.notes?{notes:true}:{}),choices:plan.choices.map(({id,label,reason,when,book,previous,visual,digest,material,prediction})=>
     ({id,label,reason,when,book,history:!!previous,...(visual?{prediction,preview:previous?{uid:previous,digest}:{ref:material}}:{})}))}
 }

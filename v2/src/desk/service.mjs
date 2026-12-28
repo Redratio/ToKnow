@@ -9,7 +9,7 @@ import {workspace} from '../paths.mjs'
 import {chat} from '../chat.mjs'
 import {dailyTurn} from '../core/continuity.mjs'
 import {materialQuery,materialRef} from '../modules/library.mjs'
-import {recall,recallDaily,preview,wantsFresh,keys} from './recall.mjs'
+import {recall,recallDaily,preview,wantsFresh,keys,noteRecall} from './recall.mjs'
 import {idleIndex} from './idle.mjs'
 import {classifyImage} from './classify-image.mjs'
 import {inferRecall,resolveRecall} from './semantic-recall.mjs'
@@ -125,6 +125,11 @@ export function desk(dataDir,{demo=false,review=false,transport,classifier=demo|
   const api=store.conversation()
   let session,pending,deliver,importer,flight,busy=false,closed=false
   const life=q=>session?session.isDaily(q):!q.material&&!q.previous&&dailyTurn(q.text)
+  function related(q,daily){
+    const plan=(daily?recallDaily:recall)(store,original,q)
+    if(plan?.choices?.length)return plan
+    return noteRecall(store,q)??plan
+  }
   let lastProfile=[]
   const refOf=({scope,facet,layer,version})=>({scope,facet,layer,version})
   function history({scope,facet}){
@@ -231,9 +236,9 @@ export function desk(dataDir,{demo=false,review=false,transport,classifier=demo|
       const subject=openingSubject(q.text)
       if(subject&&!store.objects.locate('learning',subject))
         return !demo&&researcher&&!life(q)&&api.guide({topic:subject}).status!=='skipped'?{publicTopic:subject}:{}
-      if(life(q))return preview(recallDaily(store,original,q))
+      if(life(q))return preview(related(q,true))
       if(q.topic&&api.resume({topic:q.topic}).version!==q.version)return {}
-      return preview(recall(store,original,q))
+      return preview(related(q,false))
     }
     if(action==='checkpoint'){
       if(q.topic){
@@ -459,9 +464,9 @@ export function desk(dataDir,{demo=false,review=false,transport,classifier=demo|
       const daily=!paused&&life(q)
       const s=q.topic && !paused&&!daily&&!start?api.resume({topic:q.topic}):undefined
       if(s && (!s.version || s.version!==q.version)) return {error:'学习进度已变化，请刷新后核对。'}
-      let plan=!start&&!paused&&!q.skipRecall?(daily?recallDaily:recall)(store,original,q):undefined
+      let plan=!start&&!paused&&!q.skipRecall?related(q,daily):undefined
       if(plan?.pending)plan=undefined
-      if(!start && !daily && !paused && !q.skipRecall && classifier && store.deskState.mode()==='smart' && !plan?.auto&&!plan?.visual){
+      if(!start && !daily && !paused && !q.skipRecall && classifier && store.deskState.mode()==='smart' && !plan?.auto&&!plan?.visual&&!plan?.notes){
         if(q.pick){
           if(!plan?.choices.some(c=>c.id===q.pick))plan=recall(store,original,q,true)
         }else{
@@ -480,6 +485,8 @@ export function desk(dataDir,{demo=false,review=false,transport,classifier=demo|
       if(demo&&choice)return {error:'演示仅本机匹配，未发送。已找到 '+choice.label}
       const ref=choice?.material??q.material
       const automatic=!!choice&&!q.pick
+      const aside=daily||!!choice?.note&&!/学习|练习|教材|复习|题目|习题|解题|课程|备考/.test(q.text)&&
+        !(q.topic&&q.text.includes(q.topic))
       const epoch=store.access.epoch()
       return turn(async()=>{
         let opening
@@ -502,13 +509,13 @@ export function desk(dataDir,{demo=false,review=false,transport,classifier=demo|
           confirm:update=>confirm(describeUpdate(update)),
           confirmSensitive:()=>confirm('可能含敏感内容。仅本轮发送至当前模型且不记入 ToKnow？')})
         const result=await session.ask(q.text||(images.length?'请帮我看看这张图。':'请讲解所选段落。'),
-          {visibleTopic:s?.topic,images,material:ref,previousUid:choice?.previous??q.previous,
-            recall:choice?{daily,automatic,image:choice.image,digest:choice.digest,word:choice.word,semantic:plan.semantic}:undefined,
+          {visibleTopic:aside?undefined:s?.topic,images,material:ref,previousUid:choice?.previous??q.previous,
+            recall:choice?{daily:aside,automatic,note:choice.note,image:choice.image,digest:choice.digest,word:choice.word,semantic:plan.semantic}:undefined,
             opening,freshContext:!!opening||q.skipRecall||wantsFresh(q.text)})
         if(opening&&!result.privateMode&&!result.local)result.investigation=opening
-        if(daily&&q.topic)result.keepLesson=true
+        if(aside&&q.topic)result.keepLesson=true
         if(choice&&!result.local)result.used={label:choice.label,book:choice.book,reason:choice.reason,automatic}
-        const linked=s?.topic??(!closed&&start&&api.resume({topic:start}).version?start:undefined)
+        const linked=aside?undefined:s?.topic??(!closed&&start&&api.resume({topic:start}).version?start:undefined)
         if(result.archivedUid && linked && !closed){
           const read=materialRef.safeParse(result.reads?.find(v=>v?.topic===linked))
           try{store.deskState.link(result.archivedUid,linked,ref??(read.success?read.data:undefined))}

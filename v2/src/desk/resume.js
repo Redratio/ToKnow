@@ -181,7 +181,7 @@ function suggest(edited=false){
     }
     if(!plan.choices?.length&&!plan.pending)return
     const first=plan.choices?.[0]
-    semanticPending=plan.mode==='smart'&&!plan.auto&&!first?.preview
+    semanticPending=plan.mode==='smart'&&!plan.auto&&!first?.preview&&!plan.notes
     let label
     if(semanticPending)label=demo?'演示只查本机，未调用语义模型':'本机匹配不确定，发送时尝试语义接续'
     else if(plan.choices.length>1)label='找到几处相近内容，发送前会请你选择'
@@ -208,11 +208,11 @@ function chooseRecall(plan){
     }
     const many=plan.choices.length>1,first=plan.choices[0]
     const children=[node('small','选择后会将相关片段或图片交给当前模型。关闭窗口可返回编辑。'),group]
-    if(!many&&first.history&&plan.mode==='ask'&&!first.preview){
-      children.push(button('这次使用，以后自动接续相关问答和题图',async()=>{
+    if(!many&&(first.history||plan.notes)&&plan.mode==='ask'&&!first.preview){
+      children.push(button('这次使用，以后自动接续普通问答、题图和随手记',async()=>{
         const r=await api('recallMode',{mode:'auto'})
         if(r.mode==='auto'&&modal.open)finish({pick:first.id})
-      },'primary'),node('small','仅限本工作区的普通对话，可在历史对话里关闭。'))
+      },'primary'),node('small','仅限本工作区的普通内容，可在历史对话里关闭。'))
     }
     children.push(button('本次不带历史，直接发送',()=>finish({skipRecall:true})))
     open(many?'接着哪一处？':'要接着这里问吗？',...children)
@@ -231,7 +231,7 @@ function recallSettings(){
       b.setAttribute('aria-pressed',String(mode===value))
       box.append(b)
     }
-    box.append(node('small','自动接续会把匹配的普通问答和相关题图交给对话模型。开启语义接续后，若本机拿不准，发送时会额外把问题和最多 8 条候选短摘交给 GPT-6 Luna 筛选，不含图片。'))
+    box.append(node('small','自动接续会把匹配的普通问答、随手记或题图交给对话模型。开启语义接续后，若本机拿不准，发送时会额外把问题和最多 8 条候选短摘交给 GPT-6 Luna 筛选，不含图片。'))
     const control=node('div')
     box.append(control)
     function render({enabled,offline}){

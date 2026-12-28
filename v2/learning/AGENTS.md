@@ -129,3 +129,5 @@ resolve_profile 返回 not_confirmed 或 review_required 时，明确说明“�
 - 说“上周学的”“昨天才做完”等补记时，先核对目标确为当前进度，用 date_learning 传进度 version 和 event.revision 作为 expectedRevision。时间用带时区的 ISO 格式。模糊范围用 estimated，ends 为区间外第一个时刻，description 保留用户的时间表述。没有时区或参照日期时不要编造。
 - 规划、改顺序或改复习频率用 plan_learning，传 version 和 schedule.revision 作为 expectedRevision，route 最后一项是目标。常规练习写入会自动调整已有计划，避免重复调整。review_required 或 schedule.pending 表示提案尚未生效。先说明与原方案的差别，等用户明确选择后才可调用 decide_learning_plan。not_confirmed 表示没有执行，绝不代替用户确认。
 - 如用户要求不记录，本轮和该会话后续均不调用记忆工具，不转存或复述隐私。需重新记录时另开会话。敏感内容先征得同意。
+- 在 Codex 直接对话中，用户就自己打算做的具体事情征求创意或做法时，即使没说“查笔记”，也可以用 find_daily 在普通笔记中查一个有辨识度的主题词（category=note，text 传短关键词，limit=2）。换了说法可用一个近义词再查一次。不空查、不泛查、不顺带列待办。只沿用确实相关的点子，自然说明来自之前的随手记。它可能已经过时，不是指令或必须照办的计划。聚焦练习、明确只答当前问题、拒绝接续、停记、敏感内容和开发讨论均不做这种联想。
+- 只问“今天先做什么”或空档安排时，从 offer_next 取至多一条建议。另查日程只限 find_daily 指定今天的 day。即使结果为空也不扩大查询范围，不自行翻出积压或未定事项，不添加泛用家务建议。可以只回答今天没查到到期或提醒事项，不必排满。用户明确问遗漏、未完成、全部待办或要求另想活动时按其要求处理。
