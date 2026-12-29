@@ -53,6 +53,8 @@ const schema={
   projectHints:z.object({text:line.max(120).refine(allowed)}).strict(),
   globalAgenda:z.object({day,next:z.boolean().default(false)}).strict(),
   nextAction:nextInput,
+  startAction:z.object({ticket:digest,constraints:nextInput,project:uid.optional()}).strict(),
+  advanceReading:materialRef.required().extend({project:uid,revision:version,linkRevision:version}),
   projectPriority:z.object({project:uid,revision:version,priority:z.boolean()}).strict(),
   projectSources:z.object({project:uid,source:uid,before:version.optional(),text:line.max(120).refine(allowed).optional()}).strict(),
   pinSource:z.object({project:uid,source:uid,revision:version,ref:materialRef.required()}).strict(),
@@ -228,6 +230,8 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
     if(action==='projectList')return store.projectMemory.overview(q)
     const bridge=store.projectBridge
     if(action==='nextAction')return store.nextActions.choose(q)
+    if(action==='startAction')return store.nextActions.start(q)
+    if(action==='advanceReading')return store.projects.advance(q)
     if(action==='projectPriority')return store.projectMemory.prioritize(q)
     if(action==='projectHints')return projectHints(store,q.text,busy||runner.active()?null:expand,budget,()=>closed)
     if(action==='globalAgenda'){

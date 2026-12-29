@@ -36,6 +36,9 @@ function globalDay(value){
   d.setDate(d.getDate()+['今天','明天','后天'].indexOf(m[1]))
   return iso(d)
 }
+function acceptsSuggestion(value){
+  return /^(?:(?:好(?:的|啊)?|行|可以|嗯)[,，、\s]*)?(?:就做这个|就这个|做这个|开始吧|开始做吧|就做这件事|按这个来)[。!！]*$/.test(value.trim())
+}
 function globalHelper(query=''){
   if(paused||review||$('globalHelper'))return
   const dialog=node('dialog'),row=node('div',null,'modalHead'),input=node('textarea')
@@ -53,9 +56,12 @@ function globalHelper(query=''){
   input.onkeydown=e=>{
     if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();run()}
   }
-  let turn=0
+  let turn=0,accept
   async function run(event,again){
-    const s=again?.query??input.value.trim(),id=++turn
+    const s=again?.query??input.value.trim()
+    if(!again&&accept&&acceptsSuggestion(s))return accept()
+    accept=undefined
+    const id=++turn
     const intent=projectCommand(s)
     const current=()=>dialog.open&&!paused&&turn===id
     if(intent?.note!==undefined)return sendIdea(intent,input,out)
@@ -76,6 +82,48 @@ function globalHelper(query=''){
       for(const t of tasks){
         const line=node('div',t.title)
         line.append(node('small',t.description))
+        if(next){
+          const start=async project=>{
+            if(!current())return
+            const jump=$('projectJump')
+            if(busy||modal.open&&(!jump||jump.disabled||jump.dataset.switching)){
+              line.append(node('small','请先结束当前操作，再开始。'))
+              return
+            }
+            if(!project&&t.projects.length>1){
+              input.value=''
+              line.replaceChildren(node('strong',t.title),node('small','这件事关联多个项目，在哪个继续？'))
+              for(const p of t.projects)line.append(button(projectLabel(p),()=>start(p)))
+              return
+            }
+            const selected=project??t.projects[0]
+            const request={ticket:result.ticket,constraints:{...next,skip:again?.skip},project:selected?.uid}
+            const requestId=++turn
+            accept=undefined
+            input.value=''
+            out.textContent='正在恢复进度…'
+            try{
+              const r=await api('startAction',request)
+              if(!dialog.open||paused||turn!==requestId)return
+              if(r.status!=='ready'){
+                out.replaceChildren(node('small','建议或进度已变化，未切换。'),button('重新看看',()=>run(null,{query:s})))
+                return
+              }
+              if(!r.project){out.replaceChildren(actionView(r));return}
+              if(busy||jump!==$('projectJump')||jump?.disabled||jump?.dataset.switching||modal.open&&!jump){
+                out.textContent='当前操作已变化，未切换。'
+                return
+              }
+              dialog.close()
+              if(jump?.dataset.project===r.project.uid)jump.resumeAction(r)
+              else await showProject(r.project,true,r)
+            }catch{if(turn===requestId)out.textContent='恢复未完成，请重新查看建议。'}
+          }
+          accept=()=>start()
+          line.append(button(t.projects.length===1?'开始 · '+projectLabel(t.projects[0]):'就做这个',accept))
+          out.append(line)
+          continue
+        }
         for(const p of t.projects){
           const jump=$('projectJump')
           if(busy||modal.open&&(!jump||jump.disabled)){
@@ -99,6 +147,62 @@ function globalHelper(query=''){
     }catch{if(current())out.textContent='无法读取日程，请核对日期。'}
   }
   if(query){input.value=query;run()}
+}
+function actionView(r){
+  const panel=node('div',null,'hits')
+  if(r.kind!=='reading')panel.append(node('strong',r.title))
+  if(r.task||r.kind==='review')panel.append(node('small',r.step))
+  if(r.task){
+    if(r.task.detail)panel.append(node('div',r.task.detail,'plain'))
+    let confirmed=false
+    const done=button('标为完成',async()=>{
+      if(r.task.remindAt&&!confirmed){
+        confirmed=true
+        done.textContent='确认完成并取消提醒（撤销不恢复提醒）'
+        return
+      }
+      done.disabled=true
+      try{
+        if(!await finishTask(r.task)){
+          panel.replaceChildren(node('small','事项已变化，请重新核对。'))
+          return
+        }
+        panel.replaceChildren(node('small','已完成 · '+r.title))
+      }catch{panel.replaceChildren(node('small','未能确认完成结果，请查看日程。'))}
+    })
+    panel.append(done)
+  }
+  if(r.study){
+    panel.append(node('small',r.study.topic))
+    if(r.study.question)panel.append(node('div',r.study.question,'plain'))
+    if(r.study.attempt)panel.append(node('div','上次写到\n'+r.study.attempt,'plain'))
+  }
+  if(r.passage){
+    const book=node('details'),label=node('summary'),quote=node('pre')
+    book.open=r.kind==='reading'
+    book.append(label,quote)
+    panel.append(book)
+    function render(p){
+      label.textContent=(r.task?'项目上次阅读 · ':'')+p.title+' · 第 '+p.section+' 节'+(p.page?' · 第 '+p.page+' 页':'')
+      quote.textContent=p.quote
+      quote.scrollTop=0
+      book.replaceChildren(label,quote)
+      if(p.note)book.append(node('small','本书备注 · '+p.note))
+      if(!p.more)return
+      const more=button('继续往下读',async()=>{
+        more.disabled=true
+        try{
+          const next=await api('advanceReading',p.cursor)
+          if(!book.isConnected)return
+          if(next.passage)return render(next.passage)
+          book.replaceChildren(node('small','资料或进度已变化，请重新打开。'))
+        }catch{more.textContent='无法核对位置，请重新打开。'}
+      })
+      book.append(more)
+    }
+    render(r.passage)
+  }
+  return panel
 }
 window.addEventListener('keydown',e=>{
   if(!e.altKey||e.ctrlKey||e.metaKey||e.isComposing||e.code!=='KeyG')return

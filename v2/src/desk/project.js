@@ -129,7 +129,7 @@ async function showProjects({name,last,resume}={},command=false,switching=false)
   }
   await load()
 }
-async function showProject(item,resume=false){
+async function showProject(item,resume=false,action){
   const project=item.uid,box=node('div',null,'projectLog'),status=node('small')
   const input=node('textarea'),send=button('发送',submit,'primary')
   const decision=button('修改约定',edit)
@@ -169,6 +169,7 @@ async function showProject(item,resume=false){
     if(working||editing)return
     remember()
     jumping=!jumping
+    jump.dataset.switching=jumping?'yes':''
     jump.textContent=jumping?'返回原稿':'项目'
     carry.disabled=decision.disabled=earlier.disabled=jumping
     send.textContent=jumping?'执行':'发送'
@@ -195,7 +196,14 @@ async function showProject(item,resume=false){
     }
   }
   const pins=sourcePanel(project,input)
-  open(projectLabel(item),rule,ideas,pins.el,earlier,box,input,status,actions)
+  const focus=node('div')
+  focus.hidden=true
+  jump.resumeAction=r=>{
+    focus.replaceChildren(actionView(r))
+    focus.hidden=false
+    focus.scrollIntoView({block:'nearest'})
+  }
+  open(projectLabel(item),rule,ideas,pins.el,earlier,box,focus,input,status,actions)
   const live=()=>box.isConnected&&modal.open
   function render(r){
     const line=node('article')
@@ -303,6 +311,7 @@ async function showProject(item,resume=false){
   input.oninput=input.onselect=input.onblur=remember
   input.onkeydown=e=>{if(!editing&&e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();submit()}}
   await Promise.all([load(),listIdeas(),pins.load()])
+  if(action&&live()&&!working)jump.resumeAction(action)
 }
 $('projects').onclick=()=>showProjects()
 window.addEventListener('keydown',e=>{

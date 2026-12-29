@@ -45,6 +45,15 @@ export function trial(){
 }
 if(process.argv[2]==='--preview'){
   const fixture=trial()
+  if(process.argv.includes('--reading')){
+    const {db,a}=fixture
+    const topic='国家电网二批电工类考试'
+    const book=db.library.put({key:'resume-demo',title:'波形记录',source:'模拟',format:'text',topics:[topic],
+      body:'# 第一节\n旧位置\n# 采样记录\n模拟记录 A17\n# 检查结果\n模拟记录 B28'})
+    const ref={project:a,topic,uid:book.uid,version:1,expectedRevision:0}
+    db.projects.attach(ref)
+    db.projects.checkpoint({...ref,section:2,note:'从 A17 接着看',linkRevision:1})
+  }
   if(process.argv.includes('--advice')){
     const {db,a,c}=fixture
     db.projectMemory.prioritize({project:a,revision:1,priority:true})

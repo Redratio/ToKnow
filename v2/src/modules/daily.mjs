@@ -136,13 +136,13 @@ export function daily({sql,transaction,view,agendaChanged},catalog,policy,channe
     return view(()=>{
       if(policy.guard.paused())return []
       const items=[]
-      const rows=sql(`SELECT o.uid,o.origin,d.title,d.detail,d.due FROM daily_entries d
+      const rows=sql(`SELECT o.uid,o.origin,d.version,d.title,d.detail,d.due FROM daily_entries d
         CROSS JOIN available o ON o.id=d.object_id AND o.version=d.version
         WHERE d.category='task' AND d.current=1 AND d.done=0 AND d.due IS NOT NULL
         AND substr(d.due,1,10)<=? AND o.kind='daily'
         ORDER BY substr(d.due,1,10),length(d.due)=10,julianday(d.due),d.object_id`).iterate(date)
       for(const r of rows)if(readable(r.origin)&&safe(r.title)&&safe(r.detail)){
-        items.push({uid:r.uid,title:r.title,due:r.due})
+        items.push({uid:r.uid,title:r.title,due:r.due,version:r.version})
         if(items.length>=limit)break
       }
       return items

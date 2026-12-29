@@ -23,6 +23,9 @@ function setup(t){
 test('momentary requests carry only the declared constraints',()=>{
   const src=readFileSync(new URL('../src/desk/bridge.js',import.meta.url),'utf8')
   const parse=runInNewContext(src+'\nnextRequest',{window:{addEventListener(){}}})
+  const accepts=runInNewContext(src+'\nacceptsSuggestion',{window:{addEventListener(){}}})
+  for(const s of ['行，就做这个','好，就这个。','开始吧'])assert.ok(accepts(s))
+  for(const s of ['不行，就做这个吗','行','假设我说就做这个','不做这个'])assert.ok(!accepts(s))
   const q=parse('我只有十分钟，有点累，现在适合做什么？')
   assert.equal(q.minutes,10)
   assert.equal(q.energy,'low')
@@ -78,9 +81,9 @@ test('personal time decays, explicit correction overrides without changing perso
   assert.equal((await next({fresh:true})).paused,true)
 })
 test('reading position and task completion drive the next step, never the note or raw text',async t=>{
-  const {db,a,b,next,task,calls}=setup(t)
+  const {db,a,b,next,task,calls,call}=setup(t)
   const topic='国家电网二批电工类考试'
-  const {uid}=db.library.put({key:'sample',source:'模拟',title:'私人书名',format:'text',body:'# 第一节\n模拟\n# 第二节\n材料正文',topics:[topic]})
+  const {uid}=db.library.put({key:'sample',source:'模拟',title:'私人书名',format:'text',body:'# 第一节\n模拟\n# 第二节\n材料正文\n# 第三节\n下文',topics:[topic]})
   const ref={project:a,uid,topic,version:1,expectedRevision:0}
   db.projects.attach(ref)
   db.projects.checkpoint({...ref,section:2,note:'私人想法',linkRevision:1})
@@ -88,6 +91,17 @@ test('reading position and task completion drive the next step, never the note o
   const a1=await next({energy:'low'})
   assert.match(a1.tasks[0].title,/第 2 节/)
   assert.doesNotMatch(JSON.stringify(a1),/私人想法|私人书名|材料正文/)
+  const request={ticket:a1.ticket,project:a,constraints:{energy:'low'}}
+  const result=await call('startAction',request)
+  assert.equal(result.passage.note,'私人想法')
+  assert.match(result.passage.quote,/材料正文/)
+  const {cursor}=result.passage
+  const saved=await call('advanceReading',cursor)
+  assert.match(saved.passage.quote,/下文/)
+  assert.equal(saved.passage.note,'私人想法')
+  assert.equal(db.projects.open({uid:a}).resume.section,3)
+  assert.equal((await call('advanceReading',cursor)).status,'conflict')
+  assert.equal((await call('startAction',request)).status,'changed')
   assert.equal((await next({minutes:25})).tasks[0].uid,id)
   db.daily.edit({uid:id,expectedVersion:1,done:true})
   assert.equal((await next()).tasks[0].projects[0].uid,a)
@@ -96,7 +110,7 @@ test('reading position and task completion drive the next step, never the note o
   assert.equal(calls.length,0)
 })
 test('only a linked visible learning draft contributes progress',async t=>{
-  const {db,a,next}=setup(t)
+  const {db,a,next,call}=setup(t)
   const topic='国家电网二批电工类考试'
   const change={...first,topic,basis:'observed',nextExercise:'模拟练习',attempt:'私有作答',assistance:'unknown'}
   assert.equal(db.save(change).status,'saved')
@@ -108,6 +122,32 @@ test('only a linked visible learning draft contributes progress',async t=>{
   const r=await next()
   assert.match(r.tasks[0].title,/未完成/)
   assert.doesNotMatch(JSON.stringify(r),/私有作答|模拟练习/)
+  const request={ticket:r.ticket,constraints:{},project:a}
+  const work=await call('startAction',request)
+  assert.equal(work.study.attempt,'私有作答')
+  assert.equal(work.study.question,'模拟练习')
   db.projects.link({...link,expectedRevision:1,enabled:false})
+  assert.equal((await call('startAction',request)).status,'changed')
   assert.equal((await next()).tasks.length,0)
+})
+test('acceptance rechecks the exact suggestion, scope, deadline and completion without model calls',async t=>{
+  const {db,a,b,c,call,task,next,calls}=setup(t)
+  const uid=task(a,'核对报告','2030-02-01')
+  db.projects.link({project:b,uid,version:1,expectedRevision:0,enabled:true})
+  const now=new Date().toISOString().slice(0,10)
+  db.daily.edit({uid,expectedVersion:1,due:now})
+  const request={ticket:(await next()).ticket,constraints:{}}
+  for(const project of [undefined,c])assert.equal((await call('startAction',{...request,project})).status,'changed')
+  const r=await call('startAction',{...request,project:b})
+  assert.equal(r.project.uid,b)
+  assert.equal(r.task.uid,uid)
+  assert.equal(r.task.done,false)
+  db.daily.edit({uid,expectedVersion:2,done:true})
+  const solo=task(null,'取件')
+  assert.equal((await call('startAction',{...request,project:a})).status,'changed')
+  const standalone={ticket:(await next()).ticket,constraints:{}}
+  assert.equal((await call('startAction',standalone)).task.uid,solo)
+  db.access.pause(true)
+  assert.equal((await call('startAction',standalone)).paused,true)
+  assert.equal(calls.length,0)
 })

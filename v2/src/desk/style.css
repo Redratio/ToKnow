@@ -115,8 +115,8 @@ body:not(.reading):not(.focus) #quickTask{display:none}
 #content .projectLog{max-height:37vh;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap}
 #content .projectLog article{margin:8px 0}
 #content .projectLog .mine{margin:0 0 5px auto}
-#content .projectLog+textarea{border:1px solid #acbcdc;padding:10px;border-radius:6px}
-#content .projectLog+textarea:focus{border-color:var(--blue)}
+#content .projectLog~textarea{border:1px solid #acbcdc;padding:10px;border-radius:6px}
+#content .projectLog~textarea:focus{border-color:var(--blue)}
 #globalHelper textarea{width:100%;border:1px solid #acbcdc;border-radius:6px;padding:10px;box-sizing:border-box}
 #globalHelper .hits,.referencePanel .hits{overflow:auto;max-height:36vh;overflow-wrap:anywhere}
 #globalHelper .hits{margin-top:12px}

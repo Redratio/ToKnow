@@ -251,6 +251,9 @@ function placeButton(t){
 }
 async function complete(t){
   if(t.remindAt && !await confirmAction('完成待办',t.title+'\n将取消提醒。撤销完成不会重新开启提醒。','完成'))return
+  return finishTask(t)
+}
+async function finishTask(t){
   const r=await api('edit',{uid:t.uid,version:t.version,done:true})
   await refresh(true)
   const box=$('receipt')
@@ -260,6 +263,7 @@ async function complete(t){
     box.textContent=undo.status==='saved'?'已重新打开':status(undo)
     await refresh(true)
   }))
+  return true
 }
 async function reopenTask(t){
   const date=t.due?.slice(0,10)??iso()

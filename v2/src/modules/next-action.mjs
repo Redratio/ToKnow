@@ -1,4 +1,5 @@
 import {z} from 'zod'
+import {hash} from './chapters.mjs'
 
 export const nextInput=z.object({
   minutes:z.number().int().min(0).max(1440).optional(),
@@ -38,7 +39,7 @@ function windowNow(profile,q,now){
 // Collect only verified, actionable signals. No dialogue excerpts or inferred
 // importance from usage frequency. Each call rechecks visibility and revisions.
 export function nextActions({sql,view},policy,{daily,profile,directory,progress,bridge}){
-  function choose(input,now=Date.now()){
+  function choose(input,now=Date.now(),request){
     const q=nextInput.parse(input)
     return view(()=>{
       if(policy.guard.paused())return {status:'skipped'}
@@ -46,13 +47,13 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
       if(energy==='rest'||budget<2)return {tasks:[],message:energy==='rest'?'先休息，不加新任务。':'现在先不安排任务。',evidence}
       const today=dayOf(now),tomorrow=plus(now,1),options=new Map(),ignored=new Set(q.skip)
       const compact=p=>({uid:p.uid,name:p.name,workspace:p.workspace})
-      const add=(uid,title,projects,base,why,minutes,step)=>{
+      const add=(uid,title,projects,base,why,minutes,step,target)=>{
         if(ignored.has(uid)||!minutes)return
         const focus=projects.some(p=>p.priority)
         const score=base+(focus?26:0)
         if((options.get(uid)?.score??-Infinity)>=score)return
         const reason=[why,focus?'你设为重点的项目':'',...evidence].filter(Boolean).join(' · ')
-        options.set(uid,{uid,title,score,projects:projects.map(compact),minutes,
+        options.set(uid,{uid,title,score,target,step,projects:projects.map(compact),minutes,
           description:reason+'。'+step})
       }
       const seen=new Set()
@@ -72,7 +73,7 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
           estimate?'预计需要 '+estimate+' 分钟，先用 '+Math.min(span,5)+' 分钟确认第一步和缺少的条件。':
           '先用 '+span+' 分钟推进一步，不预设能做完。'
         add(t.uid,t.title,projects,urgency+(fit?20:estimate?-17:0),
-          when,fit?estimate:estimate?Math.min(span,5):span,step)
+          when,fit?estimate:estimate?Math.min(span,5):span,step,{kind:'task',version:t.version})
       }
       // A large overdue backlog must not crowd the next hour out of the pool.
       for(const row of sql(`SELECT o.uid FROM daily_entries d CROSS JOIN available o ON o.id=d.object_id
@@ -99,7 +100,7 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
           if(link.kind==='daily'){task(daily.lookup(link.uid));continue}
           if(link.kind!=='learning'||link.version!==link.linked||
               !progress.accessible(link.origin,'local',undefined,link.version))continue
-          const study=sql(`SELECT json_extract(r.payload,'$.inProgress') AS draft,
+          const study=sql(`SELECT coalesce(json_extract(r.payload,'$.inProgress'),json_extract(r.payload,'$.returnToDraft')) AS draft,
             (s.due<=? AND s.pending IS NULL AND s.source_version=r.version) AS review
             FROM revisions r LEFT JOIN study_plans s ON s.topic=? WHERE r.topic=? AND r.version=?`)
             .get(now,link.id,link.origin,link.version)
@@ -108,7 +109,8 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
             add(link.uid,study.review?'复习一个到期知识点':'接着做未完成的练习',[p],
               study.review?68:budget>=15?62:39,study.review?'复习已到期':'有未提交的解题进度',m,
               study.review?'用 '+m+' 分钟独立回忆，再核对一处不确定的地方。':
-              '用 '+m+' 分钟'+(budget<15?'理清卡住的那一步。':'从已有思路继续推，先不看提示。'))
+              '用 '+m+' 分钟'+(budget<15?'理清卡住的那一步。':'从已有思路继续推，先不看提示。'),
+              {kind:study.review?'review':'draft',version:link.version})
           }
         }
         const last=sql('SELECT touched FROM project_reading WHERE project=? ORDER BY touched DESC LIMIT 1').get(p.id)
@@ -117,16 +119,63 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
         if(!r||!r.current)continue
         const m=Math.min(budget,low?5:12)
         add(p.uid,'从第 '+r.section+' 节接着读',[p],low||budget<10?55:32,
-          '有已保存的阅读位置',m,'用 '+m+' 分钟回看这一段，标出一个疑问。')
+          '有已保存的阅读位置',m,'用 '+m+' 分钟回看这一段，标出一个疑问。',
+          {kind:'reading',uid:r.uid,version:r.version,revision:r.revision,link:r.linkRevision,topic:r.topic})
       }
       for(const row of sql(`SELECT o.uid FROM daily_entries d CROSS JOIN available o ON o.id=d.object_id
         WHERE d.category='task' AND d.current=1 AND d.done=0 AND d.due IS NULL ORDER BY d.object_id DESC LIMIT 8`).all())
         task(daily.lookup(row.uid))
       const ranked=[...options.values()].sort((a,b)=>b.score-a.score)
       if(!ranked.length)return {tasks:[],evidence,message:ignored.size?'没有其他合适的候选。':'暂时没有明确要推进的事，可以留白。'}
-      const {score,...pick}=ranked[0]
-      return {tasks:[pick],more:ranked.length>1&&ignored.size<8}
+      const {score,target,step,...pick}=ranked[0]
+      const ticket=hash(JSON.stringify([pick.uid,pick.projects,target]))
+      if(request){
+        if(ticket!==request.ticket)return {status:'changed'}
+        const project=pick.projects.find(p=>p.uid===request.project)
+        if(pick.projects.length&&!project||!pick.projects.length&&request.project)return {status:'changed'}
+        return restore({...pick,step},target,project)
+      }
+      return {tasks:[pick],ticket,more:ranked.length>1&&ignored.size<8}
     })
   }
-  return {choose}
+  function restore(pick,target,project){
+    const changed={status:'changed'}
+    const result={status:'ready',project,title:pick.title,step:pick.step,kind:target.kind}
+    if(target.kind==='task'){
+      const item=daily.lookup(pick.uid)
+      if(!item||item.done||item.version!==target.version)return changed
+      result.task=item
+      if(!project)return result
+    }
+    const reader=directory.local(project.uid)
+    function passage({uid,topic,version,section,offset,note,revision,linkRevision}){
+      const r=reader.read({uid,topic,version,section,offset})
+      if(!r.current||!r.quote)return
+      return {title:r.title,section,quote:r.quote,note,page:r.page,
+        cursor:revision?{project:project.uid,uid,topic,version,section,offset:r.offset,revision,linkRevision}:undefined,
+        more:!!(revision&&(r.nextOffset!=null||r.nextSection))}
+    }
+    if(target.kind==='reading'||target.kind==='task'){
+      const r=directory.open({uid:project.uid}).resume
+      if(r?.current)result.passage=passage(r)
+      if(target.kind==='reading'&&!result.passage)return changed
+    }else{
+      const study=progress.public.forAssistant('local',{topicUid:pick.uid}).resume({})
+      if(study.version!==target.version||target.kind==='draft'&&!study.inProgress)return changed
+      const draft=target.kind==='draft'
+      result.study={topic:study.topic,question:draft?study.nextExercise:study.exercise,attempt:draft?study.attempt:undefined}
+      const refs=study.sources?.filter(s=>s.role===(draft?'nextExercise':'exercise'))??[]
+      if(refs.some(s=>s.needsCheck||s.replacement||s.review?.decision==='superseded'))return changed
+      for(const ref of refs){
+        result.passage=passage({...ref.original,topic:study.topic})
+        if(result.passage)break
+      }
+    }
+    return result
+  }
+  function start(request){
+    const result=choose(request.constraints,Date.now(),request)
+    return result.status==='ready'?result:{status:'changed'}
+  }
+  return {choose,start}
 }

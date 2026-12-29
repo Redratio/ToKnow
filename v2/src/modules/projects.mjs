@@ -141,22 +141,40 @@ export function projects({sql,transaction,view},policy,library){
     })
   }
   function checkpoint(input){
+    return write(()=>savePosition(input))
+  }
+  function savePosition(input){
     const {project:id,expectedRevision,note,linkRevision,...q}=mark.parse(input)
+    const p=project(id)
+    if(!p)return skipped
+    const link=sql(linkSQL).get(p,q.uid,q.topic)
+    if(!link?.enabled||link.edition!==q.version||link.revision!==linkRevision)return conflict
+    const section=library.read(q)
+    if(!section.quote)return skipped
+    const args=[p,link.book,q.topic,q.version]
+    const old=sql('SELECT revision,note FROM project_reading WHERE project=? AND book=? AND topic=? AND edition=?').get(...args)
+    if((old?.revision??0)!==expectedRevision)return conflict
+    const last=sql('SELECT touched FROM project_reading WHERE project=? ORDER BY touched DESC LIMIT 1').get(p)
+    sql('INSERT INTO project_reading VALUES(?,?,?,?,?,?,?,1,?) ON CONFLICT(project,book,topic,edition) DO UPDATE SET '+
+      'section=excluded.section,position=excluded.position,note=excluded.note,revision=revision+1,touched=excluded.touched')
+      .run(...args,q.section,section.offset,note??old?.note??'',Math.max(Date.now(),(last?.touched??0)+1))
+    return {status:'saved',revision:expectedRevision+1}
+  }
+  function advance({project,revision,linkRevision,...ref}){
     return write(()=>{
-      const p=project(id)
-      if(!p)return skipped
-      const link=sql(linkSQL).get(p,q.uid,q.topic)
-      if(!link?.enabled||link.edition!==q.version||link.revision!==linkRevision)return conflict
-      const section=library.read(q)
-      if(!section.quote)return skipped
-      const args=[p,link.book,q.topic,q.version]
-      const old=sql('SELECT revision,note FROM project_reading WHERE project=? AND book=? AND topic=? AND edition=?').get(...args)
-      if((old?.revision??0)!==expectedRevision)return conflict
-      const last=sql('SELECT touched FROM project_reading WHERE project=? ORDER BY touched DESC LIMIT 1').get(p)
-      sql('INSERT INTO project_reading VALUES(?,?,?,?,?,?,?,1,?) ON CONFLICT(project,book,topic,edition) DO UPDATE SET '+
-        'section=excluded.section,position=excluded.position,note=excluded.note,revision=revision+1,touched=excluded.touched')
-        .run(...args,q.section,section.offset,note??old?.note??'',Math.max(Date.now(),(last?.touched??0)+1))
-      return {status:'saved',revision:expectedRevision+1}
+      const saved=open({uid:project}).resume
+      if(!saved?.current||saved.revision!==revision||saved.linkRevision!==linkRevision||
+          ['uid','topic','version','section','offset'].some(k=>ref[k]!==saved[k]))return conflict
+      const local=reader(project,false),r=local.read(ref)
+      if(!r.current||!r.quote||r.nextOffset==null&&!r.nextSection)return skipped
+      const next=r.nextOffset!=null?{...ref,offset:r.nextOffset}:{...ref,section:r.nextSection,offset:undefined}
+      const hit=local.read(next)
+      if(!hit.current||!hit.quote)return skipped
+      const result=savePosition({...next,project,linkRevision,expectedRevision:revision})
+      if(result.status!=='saved')return result
+      return {...result,passage:{title:hit.title,section:hit.section,page:hit.page,quote:hit.quote,note:saved.note,
+        cursor:{...next,offset:hit.offset,project,linkRevision,revision:result.revision},
+        more:!!(hit.nextOffset!=null||hit.nextSection)}}
     })
   }
 
@@ -284,6 +302,6 @@ export function projects({sql,transaction,view},policy,library){
     return {find,read:q=>scoped(q,'read'),figure:q=>scoped(q,'figure'),
       ...(external?{list:q=>materials({...q,project:id},true)}:{original:q=>scoped(q,'original')})}
   }
-  return {create:q=>change(q,false),edit:q=>change(q,true),open,list,link,items,attach,detach,checkpoint,materials,unassigned,
+  return {create:q=>change(q,false),edit:q=>change(q,true),open,list,link,items,attach,detach,checkpoint,advance,materials,unassigned,
     local:id=>reader(id,false),forAssistant:id=>reader(id,true)}
 }
