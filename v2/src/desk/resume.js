@@ -8,6 +8,7 @@ function savedLabel(label,action){
   if(action)checkpoint.append(action)
 }
 function changePrivacy(){
+  projectDrafts.clear()
   omitRecall=false;previewed=undefined
   ++privacyGeneration
   clearTimeout(saveTimer)

@@ -486,7 +486,9 @@ async function ask(value,fromInput=false,book,pick){
   if(busy||loadingImages||restoring||(!value.trim()&&!attached))return
   if(fromInput&&!paused&&projectCommand(value)){
     if(attached){notice('请先移除附件，或按 Alt P 打开项目。');return}
-    return showProjects(projectCommand(value).name,true)
+    const intent=projectCommand(value)
+    if(intent.note!==undefined)return sendIdea(intent,text,$('notice'))
+    return showProjects(intent,true)
   }
   if(paused&&value==='/resume'&&!fromInput&&(text.value.trim()||hasAttachments())&&
     !await confirmAction('恢复记录','恢复后将清空停记中的未发送输入和图片，并接回先前的本机草稿。','清空并恢复'))return

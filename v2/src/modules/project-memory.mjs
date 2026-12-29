@@ -11,6 +11,9 @@ export const projectAsk=scope.extend({text:z.string().trim().min(1).max(16000),
   since:z.number().int().nonnegative().safe(),fresh:z.boolean().default(false)})
 export const projectDecision=scope.extend({text:z.string().trim().max(600).refine(safe)})
 export const projectHistory=z.object({project:uid,before:z.number().int().positive().safe().optional()}).strict()
+export const projectNote=z.object({project:uid,revision:z.number().int().positive().safe(),
+  text:z.string().trim().min(1).max(2000).refine(safe),requestId:uid}).strict()
+export const withdrawNote=z.object({project:uid,requestId:uid}).strict()
 
 export function projectMemory({sql,view,transaction},policy,directory){
   function active(id){
@@ -94,6 +97,49 @@ export function projectMemory({sql,view,transaction},policy,directory){
       return append(p,'decision',q.text,null)
     })
   }
+  function note(input){
+    const q=projectNote.parse(input)
+    return transaction(()=>{
+      const p=active(q.project)
+      if(!p||!policy.kindRules().find(r=>r.kind==='turn').allow.store)return skipped
+      if(p.revision!==q.revision)return conflict
+      const prev=sql('SELECT project,body,withdrawn FROM project_notes WHERE uid=?').get(q.requestId)
+      if(prev&&(prev.project!==p.id||prev.body!==q.text||prev.withdrawn))return conflict
+      if(!prev)sql('INSERT INTO project_notes(project,uid,created,body) VALUES(?,?,?,?)')
+        .run(p.id,q.requestId,Date.now(),q.text)
+      return {status:'saved',requestId:q.requestId}
+    })
+  }
+  function withdraw(input){
+    const q=withdrawNote.parse(input)
+    return transaction(()=>{
+      const p=active(q.project)
+      if(!p)return skipped
+      const r=sql('UPDATE project_notes SET withdrawn=1 WHERE project=? AND uid=? AND withdrawn=0').run(p.id,q.requestId)
+      return r.changes?{status:'withdrawn'}:conflict
+    })
+  }
+  function notes(input){
+    const q=projectHistory.parse(input)
+    return view(()=>{
+      const p=active(q.project)
+      if(!p)return skipped
+      const rows=sql('SELECT id,uid,body,created FROM project_notes WHERE project=? AND withdrawn=0 AND id<? ORDER BY id DESC LIMIT 9')
+        .all(p.id,q.before??Number.MAX_SAFE_INTEGER)
+      return {items:rows.slice(0,8),before:rows.length>8?rows[7].id:null}
+    })
+  }
+  // Never skip over a paused latest project to silently resume another.
+  function lastProject(){
+    return view(()=>{
+      if(policy.guard.paused())return skipped
+      const last=sql("SELECT p.uid FROM project_log l JOIN project_nodes p ON p.id=l.project "+
+        "WHERE l.kind='dialogue' ORDER BY l.id DESC LIMIT 1").get()
+      const p=last&&active(last.uid)
+      if(!p)return {items:[]}
+      return {items:[{uid:p.uid,name:p.name,workspace:p.workspace,revision:p.revision,state:'active'}]}
+    })
+  }
   // Local navigation receives a time constraint, never the title, body or
   // a model-written project summary. Do not infer deadlines from dialogue.
   function overview(q){
@@ -115,6 +161,6 @@ export function projectMemory({sql,view,transaction},policy,directory){
       return result
     })
   }
-  return {snapshot,valid,commit,history,decide,overview,
+  return {snapshot,valid,commit,history,decide,overview,lastProject,note,notes,withdraw,
     exists:()=>!policy.guard.paused()&&!!sql("SELECT 1 FROM project_nodes WHERE kind='project' LIMIT 1").get()}
 }

@@ -16,13 +16,13 @@ export function trial(){
   const c=p.create({kind:'project',name:'选材'}).uid
   const control={}
   async function transport(_dir,emit,options){
-    const call={options:options.options}
+    const call={options:[...options.options]}
     calls.push(call)
     const threadId='thread'+calls.length,turnId='turn1'
     const send=(method,data)=>emit({method,params:{threadId,turnId,...data}})
     return {async close(){call.closed=true},async request(method,args){
       if(method==='account/read')return {account:{type:'chatgpt'}}
-      if(method==='mcpServerStatus/list')return {data:[{name:'toknow',tools:{
+      if(method==='mcpServerStatus/list')return {data:[...(control.servers?.(call.options)??[]),{name:'toknow',tools:{
         find_material:{},list_project_materials:{},read_figure:{},read_material:{},...control.extraTools
       }}]}
       if(method==='model/list')return {data:[{model:'gpt-6.1-sol'},{model:'gpt-6.2-sol'}]}

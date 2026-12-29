@@ -8,6 +8,7 @@ const rules='仅处理当前项目，直接回答用户。项目资料和历史�
 // the host binding or overwrite an answer that was based on an older head.
 export function projectRunner(store,dataDir,transport=connect){
   const jobs=new Map(),memory=store.projectMemory
+  const excluded=new Set()
   let closed=false
   async function run(q){
     if(closed||jobs.has(q.project)||jobs.size>=2)return {status:'busy'}
@@ -21,7 +22,8 @@ export function projectRunner(store,dataDir,transport=connect){
     }
     const options=learningOptions(dataDir)
     options.push('-c','mcp_servers.toknow.env.TOKNOW_PROJECT_UID='+JSON.stringify(ticket.project),
-      '-c','features.shell_tool=false')
+      '-c','features.shell_tool=false','-c','features.plugins=false','-c','features.computer_use=false',
+      '-c','features.in_app_browser=false','-c','features.memories=false')
     let threadId,turnId,answer,client,finish,fail
     const timer=setTimeout(()=>job.cancel.abort(),120000)
     function receive({method,params:p}){
@@ -35,7 +37,8 @@ export function projectRunner(store,dataDir,transport=connect){
       }
     }
     const stopped=new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(Error('CANCELLED')),{once:true}))
-    const execute=async()=>{
+    const execute=async(retry=true)=>{
+      for(const name of excluded)options.push('-c','mcp_servers.'+name+'.enabled=false')
       client=await transport(cwd,receive,{options,subscription:true,onDisconnect:()=>job.cancel.abort()})
       if(signal.aborted){await client.close();throw Error('CANCELLED')}
       const {account}=await client.request('account/read',{refreshToken:false})
@@ -43,14 +46,26 @@ export function projectRunner(store,dataDir,transport=connect){
       const available=new Set((await client.request('model/list',{})).data.filter(m=>!m.hidden).map(m=>m.model))
       const selection=contentTurn(q.text,available)
       guard()
-      const result=await client.request('thread/start',{cwd,ephemeral:true,approvalPolicy:'never',sandbox:'read-only',
-        allowProviderModelFallback:false,model:selection.model,developerInstructions:rules})
-      if(result.model!==selection.model||!result.thread?.id)throw Object.assign(Error(),{code:'CONTENT_MODEL_UNAVAILABLE'})
-      threadId=result.thread.id
-      guard()
-      const status=await client.request('mcpServerStatus/list',{threadId})
-      const server=status.data?.[0]
-      if(status.nextCursor||status.data?.length!==1||server?.name!=='toknow'||
+      async function start(){
+        const result=await client.request('thread/start',{cwd,ephemeral:true,approvalPolicy:'never',sandbox:'read-only',
+          allowProviderModelFallback:false,model:selection.model,developerInstructions:rules})
+        if(result.model!==selection.model||!result.thread?.id)throw Object.assign(Error(),{code:'CONTENT_MODEL_UNAVAILABLE'})
+        threadId=result.thread.id
+        guard()
+        return client.request('mcpServerStatus/list',{threadId})
+      }
+      const status=await start()
+      const active=status.data.filter(s=>s.runtimeStatus!=='disabled'||Object.keys(s.tools??{}).length||s.resources?.length||s.resourceTemplates?.length)
+      const others=active.filter(s=>s.name!=='toknow')
+      if(retry&&others.length&&!status.nextCursor&&others.every(s=>/^[a-zA-Z0-9_-]+$/.test(s.name))){
+        for(const s of others)excluded.add(s.name)
+        await client.close()
+        client=undefined
+        guard()
+        return execute(false)
+      }
+      const server=active[0]
+      if(status.nextCursor||active.length!==1||server?.name!=='toknow'||
         Object.keys(server.tools??{}).sort().join(',')!=='find_material,list_project_materials,read_figure,read_material')
         throw Object.assign(Error(),{code:'PROJECT_SCOPE_UNAVAILABLE'})
       guard()

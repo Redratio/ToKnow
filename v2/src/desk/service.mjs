@@ -10,7 +10,7 @@ import {readDatabase} from '../maintenance/check.mjs'
 import {workspace} from '../paths.mjs'
 import {chat} from '../chat.mjs'
 import {projectRunner} from './project-runner.mjs'
-import {projectAsk,projectDecision,projectHistory} from '../modules/project-memory.mjs'
+import {projectAsk,projectDecision,projectHistory,projectNote,withdrawNote} from '../modules/project-memory.mjs'
 import {dailyTurn} from '../core/continuity.mjs'
 import {materialQuery,materialRef} from '../modules/library.mjs'
 import {recall,recallDaily,preview,wantsFresh,keys,noteRecall} from './recall.mjs'
@@ -48,7 +48,8 @@ const checkpoint=z.object({
 })
 const schema={
   projectList:z.object({name:line.max(120).refine(allowed).optional(),before:version.optional()}).strict(),
-  projectHistory,projectDecision,projectAsk,
+  projectHistory,projectDecision,projectAsk,projectNote,withdrawNote,projectNotes:projectHistory,
+  lastProject:z.object({}).strict(),
   profileReview:z.object({refs:z.array(profileRef).max(8).optional()}).strict(),
   profileHistory:profileRef,
   profileEdit:profileRef.extend({action:z.enum(['end','reject','replace']),text:line.max(360).optional()}),
@@ -215,6 +216,10 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
     const paused=store.access.paused()
     if(paused && action!=='ask') return {paused,demo,...(review?{review:true}:{})}
     if(action==='projectList')return store.projectMemory.overview(q)
+    if(action==='lastProject')return store.projectMemory.lastProject()
+    if(action==='projectNotes')return store.projectMemory.notes(q)
+    if(action==='projectNote')return store.projectMemory.note(q)
+    if(action==='withdrawNote')return store.projectMemory.withdraw(q)
     if(action==='projectHistory')return store.projectMemory.history(q)
     if(action==='projectDecision')return store.projectMemory.decide(q)
     if(action==='projectAsk'){

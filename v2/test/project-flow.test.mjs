@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {trial} from './project-flow.mjs'
+import {randomUUID} from 'node:crypto'
+import {readFileSync} from 'node:fs'
+import {runInNewContext} from 'node:vm'
 
 function setup(t){
   const x=trial()
@@ -8,6 +11,69 @@ function setup(t){
   x.ask=(project,text,head=0,since=0)=>x.call('projectAsk',{project,text,head,since})
   return x
 }
+test('project intent requires an explicit destination and preserves note content',()=>{
+  const source=readFileSync(new URL('../src/desk/project.js',import.meta.url),'utf8')
+  const parse=runInNewContext(source+'\nprojectCommand',{$:()=>({}),window:{addEventListener(){}}})
+  assert.equal(parse('继续上次的项目').last,true)
+  assert.equal(parse('打开选材项目').name,'选材')
+  assert.equal(parse('继续项目「电路」').resume,true)
+  assert.equal(parse('记到选材，波形，比较两种材料').note,'波形，比较两种材料')
+  assert.equal(parse('如果我说“记到选材，比较线材”呢？'),undefined)
+  assert.equal(parse('继续'),undefined)
+  assert.equal(parse('我以后可能要备考'),undefined)
+})
+test('a side note never takes over the last conversation and is reversible',async t=>{
+  const {db,a,c,call,calls,ask}=setup(t)
+  assert.deepEqual((await call('lastProject',{})).items,[])
+  await ask(a,'第一轮')
+  const requestId=randomUUID()
+  const q={project:c,revision:1,text:'比较波形标色',requestId}
+  for(let i=0;i<2;i++)assert.equal((await call('projectNote',q)).status,'saved')
+  assert.equal((await call('projectNote',{...q,project:a})).status,'conflict')
+  assert.equal((await call('lastProject',{})).items[0].uid,a)
+  assert.equal((await call('projectNotes',{project:a})).items.length,0)
+  assert.equal((await call('projectNotes',{project:c})).items.length,1)
+  assert.equal((await call('projectHistory',{project:c})).head,0)
+  assert.equal(calls.length,1)
+  assert.equal(db.recent({kind:'daily'}).items.length,0)
+  await ask(c,'请继续')
+  assert.doesNotMatch(calls.at(-1).context,/波形标色|第一轮/)
+  assert.equal((await call('withdrawNote',{project:a,requestId})).status,'conflict')
+  assert.equal((await call('withdrawNote',{project:c,requestId})).status,'withdrawn')
+  assert.equal((await call('projectNote',q)).status,'conflict')
+  assert.equal((await call('projectNotes',{project:c})).items.length,0)
+  db.projects.edit({uid:c,state:'paused',expectedRevision:1})
+  assert.deepEqual((await call('lastProject',{})).items,[])
+  assert.equal((await call('projectNote',{...q,requestId:randomUUID()})).status,'skipped')
+})
+test('local notes paginate without disclosure on pause or stale write',async t=>{
+  const {db,a,call}=setup(t)
+  const q={project:a,revision:1,text:'想法',requestId:randomUUID()}
+  await assert.rejects(call('projectNote',{...q,text:'/once 不记录'}))
+  for(let i=0;i<10;i++)await call('projectNote',{...q,text:'想法'+i,requestId:randomUUID()})
+  const first=await call('projectNotes',{project:a})
+  assert.equal(first.items.length,8)
+  assert.equal((await call('projectNotes',{project:a,before:first.before})).items.length,2)
+  db.projects.edit({uid:a,name:'新名',expectedRevision:1})
+  assert.equal((await call('projectNote',q)).status,'conflict')
+  db.access.pause(true)
+  assert.equal((await call('projectNotes',{project:a})).paused,true)
+})
+test('extra services are disabled before injection and stay disabled on the next turn',async t=>{
+  const {a,ask,calls,control}=setup(t)
+  control.servers=opts=>[opts.includes('mcp_servers.other.enabled=false')?
+    {name:'other',runtimeStatus:'disabled',tools:{}}:{name:'other',runtimeStatus:'connected',tools:{read:{}}}]
+  const r=await ask(a,'隔离')
+  assert.equal(r.archive,'saved')
+  assert.equal(calls[0].context,undefined)
+  assert.equal(calls[0].closed,true)
+  const next=await ask(a,'继续',r.head)
+  assert.equal(calls.length,3)
+  control.servers=()=>[{name:'other',runtimeStatus:'disabled',tools:{read:{}}}]
+  const denied=await ask(a,'再次确认',next.head)
+  assert.match(denied.error,/未发送/)
+  assert.equal(calls.at(-1).context,undefined)
+})
 test('same name, separate tools, history and bounded context',async t=>{
   const {db,ask,call,a,b,calls}=setup(t)
   const list=await call('projectList',{name:'电路'})
