@@ -105,6 +105,33 @@ test('hosted chat reads native excerpts but cannot bypass verified archive captu
   assert.equal(limited.qualifier,'那只适用于 Rust')
 })
 
+test('ordinary Codex confirms only a current suggestion, never exposing local drafts or unshared pages',async t=>{
+  const {owner,connect}=fixture(t)
+  const a=await connect({mode:'assistant'})
+  const project=owner.projects.create({kind:'project',name:'模拟电路'}).uid
+  const topic='模拟实验'
+  const {uid}=owner.library.put({key:'demo',source:'模拟',title:'模拟图表',format:'text',body:'模拟图表正文',topics:[topic]})
+  const ref={project,uid,topic,version:1,expectedRevision:0}
+  owner.projects.attach(ref)
+  owner.projects.checkpoint({...ref,section:1,linkRevision:1,note:'本地备注'})
+  assert.deepEqual((await a.call('suggest_action')).tasks,[])
+  owner.projectMemory.saveDraft({project,value:'本机未发送',start:0,end:1,revision:0,epoch:owner.access.epoch()})
+  const task=owner.daily.create({category:'task',title:'整理清单',detail:'本地详情'})
+  owner.projects.link({project,uid:task.uid,version:1,enabled:true,expectedRevision:0})
+  const offer=await a.call('suggest_action',{minutes:15})
+  assert.equal(offer.tasks[0].title,'整理清单')
+  const {ticket,issued,constraints}=offer
+  const q={ticket,issued,constraints,project}
+  const resumed=await a.call('resume_action',q)
+  assert.equal(resumed.status,'ready')
+  assert.doesNotMatch(JSON.stringify([offer,resumed]),/本机未发送|本地备注|模拟图表|本地详情/)
+  assert.equal((await a.call('resume_action',{...q,issued:issued-1000000})).status,'changed')
+  owner.daily.edit({uid:task.uid,expectedVersion:1,done:true})
+  assert.equal((await a.call('resume_action',q)).status,'changed')
+  const b=await connect({mode:'assistant',host:'archive'})
+  assert.ok(!(await b.client.listTools()).tools.some(t=>['suggest_action','resume_action'].includes(t.name)))
+})
+
 test('two assistant clients share tasks without changing the learning context',async t=>{
   const {owner,connect}=fixture(t)
   owner.save(first)

@@ -134,6 +134,13 @@ test('Study config, direct JSON fallback and ToKnow share a temporary home and h
   const {uid}=direct('add_daily',task)
   const reply=await client.callTool({name:'find_daily',arguments:{category:'task'}})
   assert.equal(JSON.parse(reply.content[0].text).items[0].uid,uid)
+  const open=direct('add_daily',{category:'task',title:'核对未定清单'})
+  const query={skip:[uid],minutes:10}
+  const {ticket,issued,constraints,tasks}=JSON.parse((await client.callTool({name:'suggest_action',arguments:query})).content[0].text)
+  assert.equal(tasks[0].uid,open.uid)
+  assert.equal(direct('resume_action',{ticket,issued,constraints}).status,'ready')
+  assert.equal(direct('suggest_action',query).tasks[0].uid,open.uid)
+  assert.equal(direct('edit_daily',{uid:open.uid,expectedVersion:1,done:true}).status,'saved')
   await client.close()
   const other=openStore(join(root,'.toknow','v2'),'learning')
   try {

@@ -4,6 +4,53 @@ import {trial} from './project-flow.mjs'
 import {randomUUID} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {runInNewContext} from 'node:vm'
+import {openStore as reopenDraftStore} from '../src/store.mjs'
+import {spawnSync} from 'node:child_process'
+import {mkdtempSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+
+test('a fresh process resumes a draft after the writing store fully closes',t=>{
+  const root=mkdtempSync(join(tmpdir(),'toknow-restart-'))
+  t.after(()=>rmSync(root,{recursive:true,force:true,maxRetries:5}))
+  const db=reopenDraftStore(root,'learning')
+  try{
+    const project=db.projects.create({kind:'project',name:'复核'}).uid
+    db.projectMemory.saveDraft({project,value:'草稿 甲',revision:0,epoch:db.access.epoch(),start:0,end:2})
+  }finally{db.close()}
+  const script="import {openStore} from './src/store.mjs';const db=openStore(process.argv[1],'learning');"+
+    "const m=db.projectMemory;console.log(JSON.stringify(m.history({project:m.lastProject().items[0].uid}).draft));db.close()"
+  const result=spawnSync(process.execPath,['--input-type=module','-e',script,root],{encoding:'utf8',windowsHide:true})
+  assert.equal(result.status,0,result.stderr)
+  const d=JSON.parse(result.stdout)
+  assert.deepEqual([d.value,d.start,d.end],['草稿 甲',0,2])
+})
+
+test('project drafts survive a second connection with selection and clear on successful send only',async t=>{
+  const f=trial()
+  t.after(()=>f.close())
+  const {a,b,call,root,db,calls}=f
+  const first=await call('projectHistory',{project:a})
+  const q={project:a,...first.draft,value:'草稿 A17',start:3,end:6}
+  assert.equal((await call('projectDraft',q)).revision,1)
+  const second=reopenDraftStore(root,'learning')
+  try{
+    const read=project=>second.projectMemory.history({project}).draft
+    assert.deepEqual(read(a),{...first.draft,value:q.value,start:3,end:6,revision:1})
+    assert.ok(!read(b).value)
+    assert.equal(second.projectMemory.lastProject().items[0].uid,a)
+    assert.equal(second.projectMemory.saveDraft({...q,value:'另一份草稿 A17'}).status,'conflict')
+    const response=await call('projectAsk',{project:a,head:0,since:0,text:q.value,draftRevision:1})
+    assert.equal(response.draftRevision,2)
+    assert.equal(read(a).value,'')
+    assert.doesNotMatch(calls[0].context,/草稿 A17/)
+    assert.equal(second.projectMemory.saveDraft({...q,revision:2,value:'/once 私密'}).status,'blocked')
+    db.access.pause(true)
+    assert.equal(second.projectMemory.history({project:a}).status,'skipped')
+    db.access.pause(false)
+    assert.equal(second.projectMemory.saveDraft({...q,revision:2}).status,'conflict')
+  }finally{second.close()}
+})
 
 function setup(t){
   const x=trial()

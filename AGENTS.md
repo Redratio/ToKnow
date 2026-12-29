@@ -17,6 +17,7 @@
 - 日常个人对话中的明确低敏自述与纠正按同一使用约定调用 capture_profile、read_profile。旧会话缺少这两个工具时，可按下条的受限备用方式使用同名操作。不处理开发讨论、假设、引用或第三方信息。使用历史时区分本人自述、已过期、已更正和待核实的片段。
 - 若当前会话没有加载 MCP，可从项目根运行 node v2/src/direct.mjs 操作名，将单个 UTF-8 JSON 对象送入标准输入。支持上述日常操作及 offer_next、quiet_suggestions、resume_learning、review_learning、save_learning。参数见 v2/src/modules/daily.mjs、attention.mjs 和 approval.mjs。不得把私人内容写入项目文件或命令行参数。若输入会暴露敏感信息则停下。不直接访问 SQLite，不通过备用入口绕过拒绝、停记、受限主题或撤权。
 - 用户明确要求定时提醒才写 remindAt。确认工具结果和后台运行状态后再报告成功。普通建议仅在规划当天或有空想做点事时按使用约定调用 offer_next。不要为了测试写入用户的实际库。
+- 本人直接问“现在适合做什么”时按学习工作区约定调用 suggest_action，明确接受本对话上一项建议后用 resume_action。仅在普通 Codex 缺少这两个新工具时，可按上面的受限标准输入方式调用同名操作。禁止用于开发、停记或绕过受限会话。不要查未发送草稿。
 
 ## 把用户的注意力留给判断、创造和体验
 

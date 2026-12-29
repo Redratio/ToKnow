@@ -10,7 +10,7 @@ import {readDatabase} from '../maintenance/check.mjs'
 import {workspace} from '../paths.mjs'
 import {chat} from '../chat.mjs'
 import {projectRunner} from './project-runner.mjs'
-import {projectAsk,projectDecision,projectHistory,projectNote,withdrawNote} from '../modules/project-memory.mjs'
+import {projectAsk,projectDecision,projectHistory,projectNote,withdrawNote,projectDraft} from '../modules/project-memory.mjs'
 import {dailyTurn} from '../core/continuity.mjs'
 import {materialQuery,materialRef} from '../modules/library.mjs'
 import {recall,recallDaily,preview,wantsFresh,keys,noteRecall} from './recall.mjs'
@@ -60,7 +60,7 @@ const schema={
   pinSource:z.object({project:uid,source:uid,revision:version,ref:materialRef.required()}).strict(),
   projectPins:projectHistory,readPin:pinKey,pinFigure:pinKey,removePin:pinKey,
   projectList:z.object({name:line.max(120).refine(allowed).optional(),before:version.optional()}).strict(),
-  projectHistory,projectDecision,projectAsk,projectNote,withdrawNote,projectNotes:projectHistory,
+  projectHistory,projectDecision,projectAsk,projectNote,withdrawNote,projectDraft,projectNotes:projectHistory,
   lastProject:z.object({}).strict(),
   profileReview:z.object({refs:z.array(profileRef).max(8).optional()}).strict(),
   profileHistory:profileRef,
@@ -257,6 +257,7 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
     if(action==='projectNote')return store.projectMemory.note(q)
     if(action==='withdrawNote')return store.projectMemory.withdraw(q)
     if(action==='projectHistory')return store.projectMemory.history(q)
+    if(action==='projectDraft')return store.projectMemory.saveDraft(q)
     if(action==='projectDecision')return store.projectMemory.decide(q)
     if(action==='projectAsk'){
       if(recordingIntent(q.text)==='pause'){

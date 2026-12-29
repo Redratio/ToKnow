@@ -7,6 +7,8 @@ export const nextInput=z.object({
   skip:z.array(z.string().uuid()).max(8).default([]),
   fresh:z.boolean().default(false)
 }).strict()
+export const resumeInput=z.object({ticket:z.string().regex(/^[a-f0-9]{64}$/),constraints:nextInput,
+  project:z.string().uuid().optional(),issued:z.number().int().nonnegative().safe()}).strict()
 const dayOf=now=>new Date(now-new Date(now).getTimezoneOffset()*60000).toISOString().slice(0,10)
 const plus=(now,days)=>{const d=new Date(now);d.setDate(d.getDate()+days);return dayOf(d)}
 const effort=title=>{
@@ -38,7 +40,10 @@ function windowNow(profile,q,now){
 
 // Collect only verified, actionable signals. No dialogue excerpts or inferred
 // importance from usage frequency. Each call rechecks visibility and revisions.
-export function nextActions({sql,view},policy,{daily,profile,directory,progress,bridge}){
+export function nextActions({sql,view},policy,{daily,profile,directory,progress,bridge,external=false}){
+  const channel=external?'external':'local'
+  const readerFor=id=>external?directory.forAssistant(id):directory.local(id)
+  const refOf=({uid,topic,version,section,offset})=>({uid,topic,version,section,offset})
   function choose(input,now=Date.now(),request){
     const q=nextInput.parse(input)
     return view(()=>{
@@ -49,6 +54,7 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
       const compact=p=>({uid:p.uid,name:p.name,workspace:p.workspace})
       const add=(uid,title,projects,base,why,minutes,step,target)=>{
         if(ignored.has(uid)||!minutes)return
+        if(external&&projects.some(p=>!policy.receiptAllowed(p.uid,'external')))return
         const focus=projects.some(p=>p.priority)
         const score=base+(focus?26:0)
         if((options.get(uid)?.score??-Infinity)>=score)return
@@ -99,7 +105,7 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
           if(!policy.guard.permitted(link.id,undefined,'reference'))continue
           if(link.kind==='daily'){task(daily.lookup(link.uid));continue}
           if(link.kind!=='learning'||link.version!==link.linked||
-              !progress.accessible(link.origin,'local',undefined,link.version))continue
+          !progress.accessible(link.origin,channel,undefined,link.version))continue
           const study=sql(`SELECT coalesce(json_extract(r.payload,'$.inProgress'),json_extract(r.payload,'$.returnToDraft')) AS draft,
             (s.due<=? AND s.pending IS NULL AND s.source_version=r.version) AS review
             FROM revisions r LEFT JOIN study_plans s ON s.topic=? WHERE r.topic=? AND r.version=?`)
@@ -117,6 +123,7 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
         if(!last||!p.priority&&now-last.touched>14*86400000)continue
         const r=directory.open({uid:p.uid}).resume
         if(!r||!r.current)continue
+        if(external&&!readerFor(p.uid).read(refOf(r)).quote)continue
         const m=Math.min(budget,low?5:12)
         add(p.uid,'从第 '+r.section+' 节接着读',[p],low||budget<10?55:32,
           '有已保存的阅读位置',m,'用 '+m+' 分钟回看这一段，标出一个疑问。',
@@ -128,14 +135,15 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
       const ranked=[...options.values()].sort((a,b)=>b.score-a.score)
       if(!ranked.length)return {tasks:[],evidence,message:ignored.size?'没有其他合适的候选。':'暂时没有明确要推进的事，可以留白。'}
       const {score,target,step,...pick}=ranked[0]
-      const ticket=hash(JSON.stringify([pick.uid,pick.projects,target]))
+      const issued=external?(request?.issued??now):undefined
+      const ticket=hash(JSON.stringify([channel,issued,policy.guard.epoch(),q,pick.uid,pick.projects,target]))
       if(request){
         if(ticket!==request.ticket)return {status:'changed'}
         const project=pick.projects.find(p=>p.uid===request.project)
         if(pick.projects.length&&!project||!pick.projects.length&&request.project)return {status:'changed'}
-        return restore({...pick,step},target,project)
+        return restore({...pick,step,fresh:q.fresh},target,project)
       }
-      return {tasks:[pick],ticket,more:ranked.length>1&&ignored.size<8}
+      return {tasks:[pick],ticket,...(external?{issued,constraints:q}:{}),more:ranked.length>1&&ignored.size<8}
     })
   }
   function restore(pick,target,project){
@@ -144,13 +152,20 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
     if(target.kind==='task'){
       const item=daily.lookup(pick.uid)
       if(!item||item.done||item.version!==target.version)return changed
-      result.task=item
+      if(!external)result.task=item
       if(!project)return result
     }
-    const reader=directory.local(project.uid)
+    if(external&&!policy.receiptAllowed(project.uid,'external'))return changed
+    if(external&&!pick.fresh){
+      const row=sql("SELECT p.purpose,(SELECT prompt FROM project_log WHERE project=p.id AND kind='decision' ORDER BY id DESC LIMIT 1) AS decision FROM project_nodes p WHERE p.uid=?").get(project.uid)
+      if(row?.purpose)result.goal=row.purpose.slice(0,480)
+      if(row?.decision)result.decision=row.decision
+    }
+    const reader=readerFor(project.uid)
     function passage({uid,topic,version,section,offset,note,revision,linkRevision}){
       const r=reader.read({uid,topic,version,section,offset})
       if(!r.current||!r.quote)return
+      if(external)return {ref:{uid,topic,version,section,offset:r.offset},title:r.title,heading:r.heading}
       return {title:r.title,section,quote:r.quote,note,page:r.page,
         cursor:revision?{project:project.uid,uid,topic,version,section,offset:r.offset,revision,linkRevision}:undefined,
         more:!!(revision&&(r.nextOffset!=null||r.nextSection))}
@@ -160,7 +175,7 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
       if(r?.current)result.passage=passage(r)
       if(target.kind==='reading'&&!result.passage)return changed
     }else{
-      const study=progress.public.forAssistant('local',{topicUid:pick.uid}).resume({})
+      const study=progress.public.forAssistant(channel,{topicUid:pick.uid}).resume({})
       if(study.version!==target.version||target.kind==='draft'&&!study.inProgress)return changed
       const draft=target.kind==='draft'
       result.study={topic:study.topic,question:draft?study.nextExercise:study.exercise,attempt:draft?study.attempt:undefined}
@@ -174,7 +189,12 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
     return result
   }
   function start(request){
-    const result=choose(request.constraints,Date.now(),request)
+    const now=Date.now()
+    if(external){
+      request=resumeInput.parse(request)
+      if(request.issued>now||now-request.issued>900000)return {status:'changed'}
+    }
+    const result=choose(request.constraints,now,request)
     return result.status==='ready'?result:{status:'changed'}
   }
   return {choose,start}

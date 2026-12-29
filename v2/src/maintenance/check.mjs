@@ -41,6 +41,8 @@ export function checkConnection(db) {
   const get=sql=>db.prepare(sql).get()
   if (get('PRAGMA integrity_check').integrity_check!=='ok') throw Error('SQLITE_INTEGRITY')
   if (get('PRAGMA foreign_key_check')) throw Error('BROKEN_REFERENCE')
+  if(get("SELECT 1 FROM project_drafts d JOIN project_nodes p ON p.id=d.project WHERE p.kind<>'project' OR d.tail>16000 LIMIT 1"))
+    throw Error('INVALID_PROJECT_DRAFT')
   if(get("SELECT 1 FROM project_citations c JOIN project_nodes p ON p.id=c.target WHERE p.kind<>'project' LIMIT 1")||
     get("SELECT 1 FROM project_notes l JOIN project_nodes p ON p.id=l.project WHERE p.kind<>'project' LIMIT 1")||
     get("SELECT 1 FROM project_log l JOIN project_nodes p ON p.id=l.project WHERE p.kind<>'project' LIMIT 1"))

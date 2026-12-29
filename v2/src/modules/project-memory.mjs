@@ -7,7 +7,11 @@ const uid=z.string().uuid()
 const safe=s=>typeof s==='string'&&s.isWellFormed()&&!likelySensitive(s)&&recordingIntent(s)==='normal'
 const clip=(s,n)=>s.length<=n?s:s.slice(0,n).replace(/[\uD800-\uDBFF]$/,'')+'…'
 const scope=z.object({project:uid,head:z.number().int().nonnegative().safe()}).strict()
+const counter=z.number().int().nonnegative().safe()
+export const projectDraft=z.object({project:uid,revision:counter,epoch:counter,value:z.string().max(16000),
+  start:counter,end:counter}).strict().refine(q=>q.start<=q.end&&q.end<=q.value.length)
 export const projectAsk=scope.extend({text:z.string().trim().min(1).max(16000),
+  draftRevision:counter.optional(),
   citation:uid.optional(),
   since:z.number().int().nonnegative().safe(),fresh:z.boolean().default(false)})
 export const projectDecision=scope.extend({text:z.string().trim().max(600).refine(safe)})
@@ -24,6 +28,30 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge){
       "AND p.state='active' AND (p.parent IS NULL OR (w.kind='workspace' AND w.state='active'))").get(id)
   }
   const latest=id=>sql('SELECT id FROM project_log WHERE project=? ORDER BY id DESC LIMIT 1').get(id)?.id??0
+  const canStore=()=>policy.kindRules().find(r=>r.kind==='turn').allow.store
+  const draftRow=id=>sql('SELECT revision,body AS value,caret AS start,tail AS end FROM project_drafts WHERE project=?').get(id)
+  function draft(id){
+    const row=draftRow(id)
+    const state={revision:row?.revision??0,epoch:policy.guard.epoch()}
+    return canStore()&&row&&safe(row.value)?{...state,...row}:state
+  }
+  function saveDraft(input){
+    const q=projectDraft.parse(input)
+    return transaction(()=>{
+      const p=active(q.project)
+      if(!p||!canStore())return skipped
+      const old=draftRow(p.id)
+      if(q.epoch!==policy.guard.epoch()||q.revision!==(old?.revision??0))return conflict
+      const blocked=!safe(q.value)
+      const {value,start,end}=blocked?{value:'',start:0,end:0}:q
+      if((old?.value??'')===value&&(old?.start??0)===start&&(old?.end??0)===end)
+        return {status:blocked?'blocked':'unchanged',revision:q.revision}
+      sql('INSERT INTO project_drafts VALUES(?,?,?,?,?,?) ON CONFLICT(project) DO UPDATE SET '+
+        'revision=excluded.revision,body=excluded.body,caret=excluded.caret,tail=excluded.tail,touched=excluded.touched')
+        .run(p.id,q.revision+1,value,start,end,Date.now())
+      return {status:blocked?'blocked':'saved',revision:q.revision+1}
+    })
+  }
   const decision=id=>sql("SELECT id,uid,prompt FROM project_log WHERE project=? AND kind='decision' ORDER BY id DESC LIMIT 1").get(id)
   function history(input){
     const q=projectHistory.parse(input)
@@ -32,7 +60,8 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge){
       if(!p)return skipped
       const rows=sql('SELECT id,uid,created,kind,prompt,answer FROM project_log WHERE project=? AND id<? ORDER BY id DESC LIMIT 9')
         .all(p.id,q.before??Number.MAX_SAFE_INTEGER)
-      return {head:latest(p.id),revision:p.revision,priority:!!p.priority,decision:decision(p.id)?.prompt??'',items:rows.slice(0,8),before:rows.length>8?rows[7].id:null}
+      return {head:latest(p.id),revision:p.revision,priority:!!p.priority,...(!q.before?{draft:draft(p.id)}:{}),
+        decision:decision(p.id)?.prompt??'',items:rows.slice(0,8),before:rows.length>8?rows[7].id:null}
     })
   }
   function prioritize({project,revision,priority}){
@@ -79,7 +108,7 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge){
           if(directory.forAssistant(p.uid).read(ref).quote)data.reading=ref
         }
       }
-      return {project:p.uid,head:q.head,epoch,revision:p.revision,parentRevision:p.parentRevision,data,citation:q.citation}
+      return {project:p.uid,head:q.head,epoch,revision:p.revision,parentRevision:p.parentRevision,data,citation:q.citation,draftRevision:q.draftRevision}
     })
   }
   function valid(ticket){
@@ -100,7 +129,15 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge){
     return transaction(()=>{
       if(!valid(ticket))return conflict
       if(!safe(prompt)||!safe(answer)||!answer.trim())return skipped
-      return append(active(ticket.project),'dialogue',prompt,answer)
+      const p=active(ticket.project),result=append(p,'dialogue',prompt,answer)
+      if(result.status==='saved'&&ticket.draftRevision){
+        const row=draftRow(p.id)
+        if(row?.revision===ticket.draftRevision&&row.value.trim()===prompt){
+          sql("UPDATE project_drafts SET body='',caret=0,tail=0,revision=revision+1 WHERE project=?").run(p.id)
+          result.draftRevision=row.revision+1
+        }
+      }
+      return result
     })
   }
   function decide(input){
@@ -149,9 +186,11 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge){
   function lastProject(){
     return view(()=>{
       if(policy.guard.paused())return skipped
-      const last=sql("SELECT p.uid FROM project_log l JOIN project_nodes p ON p.id=l.project "+
+      const last=sql("SELECT p.uid,l.created FROM project_log l JOIN project_nodes p ON p.id=l.project "+
         "WHERE l.kind='dialogue' ORDER BY l.id DESC LIMIT 1").get()
-      const p=last&&active(last.uid)
+      const recent=canStore()&&sql("SELECT p.uid,d.touched FROM project_drafts d JOIN project_nodes p ON p.id=d.project "+
+        "WHERE d.body<>'' ORDER BY d.touched DESC LIMIT 1").get()
+      const p=recent&&recent.touched>=(last?.created??0)?active(recent.uid):last&&active(last.uid)
       if(!p)return {items:[]}
       return {items:[{uid:p.uid,name:p.name,workspace:p.workspace,revision:p.revision,state:'active'}]}
     })
@@ -177,6 +216,6 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge){
       return result
     })
   }
-  return {snapshot,valid,commit,history,decide,overview,lastProject,note,notes,withdraw,prioritize,
+  return {snapshot,valid,commit,history,saveDraft,decide,overview,lastProject,note,notes,withdraw,prioritize,
     exists:()=>!policy.guard.paused()&&!!sql("SELECT 1 FROM project_nodes WHERE kind='project' LIMIT 1").get()}
 }

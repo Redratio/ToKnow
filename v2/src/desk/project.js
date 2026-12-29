@@ -19,6 +19,60 @@ const projectLabel=item=>(item.workspace??'独立项目')+' / '+item.name
 const isActiveProject=item=>item.state==='active'&&(!item.workspaceState||item.workspaceState==='active')
 const pendingIdeas=new WeakSet()
 const projectDrafts=new Map()
+// Serialize writes per project. The database revision also protects against
+// a different window editing while this one is waiting for a response.
+function draftWriter(project,initial,warn){
+  let {revision,epoch}=initial
+  let saved={value:initial.value??'',start:initial.start??0,end:initial.end??0}
+  let local=saved,timer,pending,blocked=false,conflict=false
+  const writer={
+    get data(){return local},
+    get revision(){return conflict||blocked||saved!==local?undefined:revision},
+    change(next,immediate){
+      if(local.value!==next.value||local.start!==next.start||local.end!==next.end){
+        local=next
+        clearTimeout(timer)
+        timer=setTimeout(flush,350)
+      }
+      if(immediate)return flush()
+    },
+    sent(version){
+      if(version!==undefined){
+        revision=version
+        saved=local={value:'',start:0,end:0}
+      }else writer.change({value:'',start:0,end:0},true)
+    },
+    flush,
+    get unsaved(){return conflict||blocked||saved!==local}
+  }
+  function flush(){
+    clearTimeout(timer)
+    if(pending)return pending
+    if(conflict||saved===local||paused||projectDrafts.get(project)!==writer)return
+    pending=(async()=>{
+      while(local!==saved&&!paused&&projectDrafts.get(project)===writer){
+        const data=local
+        const r=await api('projectDraft',{project,revision,epoch,...data})
+        if(r.status==='conflict'){
+          conflict=true
+          warn('草稿或权限已变化，已暂停保存。',true)
+          break
+        }
+        if(r.revision==null)throw Error()
+        revision=r.revision
+        saved=data
+        blocked=r.status==='blocked'
+        if(blocked)warn('这段输入仅保留在当前窗口。')
+      }
+    })().catch(()=>warn('草稿尚未保存到本机，请在关闭前保留文字。')).finally(()=>{pending=null})
+    return pending
+  }
+  return writer
+}
+window.addEventListener('pagehide',()=>{for(const writer of projectDrafts.values())writer.flush()})
+window.addEventListener('visibilitychange',()=>{
+  if(document.hidden)for(const writer of projectDrafts.values())writer.flush()
+})
 async function sendIdea(intent,field,out,restoreDraft){
   if(pendingIdeas.has(field)||paused||review)return
   const original=field.value,main=field===text
@@ -148,20 +202,21 @@ async function showProject(item,resume=false,action){
   actions.append(jump,carry,decision,send)
   input.placeholder='在本项目中交流，Enter 发送'
   input.setAttribute('aria-label','项目对话')
+  input.maxLength=16000
   status.setAttribute('role','status')
   input.rows=3
   let head,since,initial,before,revision,editing=false,working=false
   function showPriority(value){
     $('heading').textContent=projectLabel(item)+(value?' · 重点':'')
   }
-  let jumping=false
-  function remember(){
-    if(editing||jumping||paused||!live())return
-    if(!input.value)projectDrafts.delete(project)
-    else projectDrafts.set(project,{value:input.value,start:input.selectionStart,end:input.selectionEnd})
+  let jumping=false,writer
+  function remember(event){
+    if(!writer||editing||jumping||paused||!live())return
+    return writer.change({value:input.value,start:input.selectionStart,end:input.selectionEnd},
+      !event||event.type==='blur'||!input.value)
   }
   function restore(){
-    const draft=projectDrafts.get(project)
+    const draft=writer?.data
     input.value=draft?.value??''
     if(draft)input.setSelectionRange(draft.start,draft.end)
   }
@@ -205,6 +260,32 @@ async function showProject(item,resume=false,action){
   }
   open(projectLabel(item),rule,ideas,pins.el,earlier,box,focus,input,status,actions)
   const live=()=>box.isConnected&&modal.open
+  function warnDraft(message,compare=false){
+    if(!live())return
+    status.textContent=message
+    if(!compare)return
+    status.append(button('比较草稿',async()=>{
+      if(editing||jumping||working||paused)return
+      const other=await api('projectHistory',{project})
+      if(!live()||paused||!other.draft||editing||jumping||working)return
+      const choose=async keepLocal=>{
+        if(!live()||paused||working||editing||jumping)return
+        writer=draftWriter(project,other.draft,warnDraft)
+        projectDrafts.set(project,writer)
+        status.textContent=''
+        if(keepLocal)await remember()
+        else restore()
+        if(live())input.focus()
+      }
+      status.replaceChildren(node('small','本机已保存的版本'),node('pre',other.draft.value||'（空）'),
+        button('用已存版替换输入',()=>choose(false)),button('用当前输入覆盖已存版',()=>choose(true)))
+    }))
+  }
+  modal.addEventListener('close',async()=>{
+    if(!writer)return
+    await writer.flush()
+    if(!writer.unsaved&&projectDrafts.get(project)===writer)projectDrafts.delete(project)
+  },{once:true})
   function render(r){
     const line=node('article')
     if(r.kind==='decision')line.append(node('small',r.prompt?'已确认约定 · '+r.prompt:'已清除约定'))
@@ -213,6 +294,8 @@ async function showProject(item,resume=false,action){
   }
   async function load(cursor){
     lock(true)
+    const prior=projectDrafts.get(project)
+    if(!cursor)await prior?.flush()
     const r=await api('projectHistory',{project,before:cursor})
     if(!live())return
     if(!r.items){box.replaceChildren();status.textContent='当前项目不可用，请重新打开。';return}
@@ -224,6 +307,9 @@ async function showProject(item,resume=false,action){
       carry.hidden=!r.items.length
       status.textContent='原文保存在项目内。旧对话默认仅供你查看。'
       if(resume&&r.items.length)setCarry()
+      writer=prior?.unsaved?prior:draftWriter(project,r.draft,warnDraft)
+      projectDrafts.set(project,writer)
+      if(writer.unsaved)warnDraft('当前窗口有未同步草稿。',true)
       restore()
     }
     const height=box.scrollHeight
@@ -279,14 +365,16 @@ async function showProject(item,resume=false,action){
       return ()=>{if(!jumping&&!editing&&!working)toggleJump()}
     })
     if(intent){
-      if(!jumping)projectDrafts.delete(project)
+      if(!jumping){input.value='';await remember()}
       return showProjects(intent,false,true)
     }
     if(jumping){status.textContent='例如“记到选材，比较线材”或“继续选材项目”。未发送。';return}
     lock(true)
     status.textContent=editing?'正在保存…':'正在处理本项目的问题…'
     try{
-      const r=await api(editing?'projectDecision':'projectAsk',{project,head,text:prompt,...(editing?{}:{since,citation:pins.selected()})})
+      if(!editing)await writer.flush()
+      if(!live()||paused)return
+      const r=await api(editing?'projectDecision':'projectAsk',{project,head,text:prompt,...(editing?{}:{since,citation:pins.selected(),draftRevision:writer.revision})})
       if(!live())return
       if(r.paused){modal.close();await refresh();return}
       if(r.status==='conflict'){status.textContent=editing?'项目已变更，请重新打开并核对约定。':'项目已变更，重新打开后可继续编辑草稿。';return}
@@ -301,7 +389,7 @@ async function showProject(item,resume=false,action){
         pins.clear()
         box.append(render({prompt,answer:r.text}))
         input.value=''
-        projectDrafts.delete(project)
+        writer.sent(r.draftRevision)
         status.textContent=r.archive==='saved'?'已保存到本项目':'本轮未保存'
       }
       box.scrollTop=box.scrollHeight
@@ -309,6 +397,7 @@ async function showProject(item,resume=false,action){
     finally{if(live()){lock(false);input.focus()}}
   }
   input.oninput=input.onselect=input.onblur=remember
+  input.onselectionchange=remember
   input.onkeydown=e=>{if(!editing&&e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();submit()}}
   await Promise.all([load(),listIdeas(),pins.load()])
   if(action&&live()&&!working)jump.resumeAction(action)

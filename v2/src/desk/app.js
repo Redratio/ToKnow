@@ -10,7 +10,7 @@ history.replaceState(null,'','/')
 function iso(d=new Date()){return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
 let day=iso(),study,paused,busy=false,stamp=0,demo=false,review=false
 async function api(action,data={}){
-  const r=await fetch('/'+action,{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify(data)})
+  const r=await fetch('/'+action,{method:'POST',keepalive:action==='projectDraft',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify(data)})
   if(!r.ok) throw Error('本机连接不可用，请重新打开 ToKnow。')
   return r.json()
 }

@@ -75,6 +75,7 @@ export function services(db,{merging=false}={}) {
     ...(merging?{replay:progress.replay}:{}),
     daily:agenda,localDaily,
     nextActions:nextActions(db,policy,{daily:localDaily,profile:persona,directory,progress,bridge}),
+    codexActions:nextActions(db,policy,{daily:agenda,profile:persona,directory,progress,bridge,external:true}),
     attention:attention(db,policy,progress,{daily:agenda,profile:persona}),
     conversation:conversations,prep,deskState:deskState(db,policy),visual:visualIndex(db,policy),
     objects:registry.public,relations:relations(db,registry,policy),

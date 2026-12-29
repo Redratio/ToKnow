@@ -80,7 +80,7 @@ export function projectRunner(store,dataDir,transport=connect){
       guard()
       const saved=memory.commit(ticket,q.text,text)
       if(saved.status==='conflict')return saved
-      return {text,archive:saved.status,head:saved.head??q.head,contextChars:context.length}
+      return {text,archive:saved.status,head:saved.head??q.head,contextChars:context.length,draftRevision:saved.draftRevision}
     }
     try{return await Promise.race([execute(),stopped])}
     catch(e){
