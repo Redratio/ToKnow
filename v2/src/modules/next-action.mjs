@@ -1,0 +1,132 @@
+import {z} from 'zod'
+
+export const nextInput=z.object({
+  minutes:z.number().int().min(0).max(1440).optional(),
+  energy:z.enum(['rest','low','normal','high']).optional(),
+  skip:z.array(z.string().uuid()).max(8).default([]),
+  fresh:z.boolean().default(false)
+}).strict()
+const dayOf=now=>new Date(now-new Date(now).getTimezoneOffset()*60000).toISOString().slice(0,10)
+const plus=(now,days)=>{const d=new Date(now);d.setDate(d.getDate()+days);return dayOf(d)}
+const effort=title=>{
+  const m=/[（(【[]\s*(?:预计|约|需)?\s*(\d{1,3})\s*(分钟|小时|min)\s*[）)】\]]/i.exec(title)
+  return m?Number(m[1])*(m[2]==='小时'?60:1):undefined
+}
+function windowNow(profile,q,now){
+  const current=facet=>q.fresh?null:profile.recall({scope:'日程',facet,limit:4}).items?.find(r=>
+    r.current&&r.layer==='当前'&&!r.verify&&r.expires>now)
+  let {minutes,energy}=q
+  if(minutes===undefined){
+    const r=current('可用时间')
+    if(r&&/没空|没时间/.test(r.statement))minutes=0
+    else if(r&&/(现在|此刻|这会儿|目前)(只剩下?|只有|还有|有)\s*(半|\d{1,3})\s*(小时|分钟)/.test(r.statement))
+      minutes=Math.max(0,Math.ceil((r.expires-now)/60000))
+  }
+  if(!energy){
+    const s=current('精力')?.statement??''
+    if(/不累|状态不错|精力充沛/.test(s))energy='high'
+    else if(/累|疲惫|没什么精神|精力不足/.test(s))energy='low'
+  }
+  const low=energy==='low'
+  const budget=low?Math.min(minutes??8,8):(minutes??(energy==='high'?45:25))
+  const evidence=[]
+  if(minutes!==undefined)evidence.push((q.minutes===undefined?'按近期自述剩余约 ':'本次可用 ')+minutes+' 分钟')
+  if(energy)evidence.push((q.energy?'本次':'近期自述')+({rest:'想休息',low:'精力偏低',normal:'精力一般',high:'状态不错'})[energy])
+  return {budget,low,energy,evidence}
+}
+
+// Collect only verified, actionable signals. No dialogue excerpts or inferred
+// importance from usage frequency. Each call rechecks visibility and revisions.
+export function nextActions({sql,view},policy,{daily,profile,directory,progress,bridge}){
+  function choose(input,now=Date.now()){
+    const q=nextInput.parse(input)
+    return view(()=>{
+      if(policy.guard.paused())return {status:'skipped'}
+      const {budget,low,energy,evidence}=windowNow(profile,q,now)
+      if(energy==='rest'||budget<2)return {tasks:[],message:energy==='rest'?'先休息，不加新任务。':'现在先不安排任务。',evidence}
+      const today=dayOf(now),tomorrow=plus(now,1),options=new Map(),ignored=new Set(q.skip)
+      const compact=p=>({uid:p.uid,name:p.name,workspace:p.workspace})
+      const add=(uid,title,projects,base,why,minutes,step)=>{
+        if(ignored.has(uid)||!minutes)return
+        const focus=projects.some(p=>p.priority)
+        const score=base+(focus?26:0)
+        if((options.get(uid)?.score??-Infinity)>=score)return
+        const reason=[why,focus?'你设为重点的项目':'',...evidence].filter(Boolean).join(' · ')
+        options.set(uid,{uid,title,score,projects:projects.map(compact),minutes,
+          description:reason+'。'+step})
+      }
+      const seen=new Set()
+      function task(t){
+        if(!t||t.category==='note'||t.done||seen.has(t.uid))return
+        seen.add(t.uid)
+        const projects=bridge.labels(t.uid)
+        const day=t.due?.slice(0,10)
+        const at=t.due?.includes('T')?Date.parse(t.due):null
+        const imminent=at!==null&&at>=now&&at-now<=3600000
+        const urgency=imminent?155:day<today?86:day===today?80:day===tomorrow?56:day?29:21
+        const estimate=effort(t.title)
+        const fit=estimate&&estimate<=budget
+        const when=t.due?'截止 '+t.due.replace('T',' '):'尚未定日期'
+        const span=Math.min(budget,estimate||10)
+        const step=fit?'留出 '+estimate+' 分钟处理这件事。':
+          estimate?'预计需要 '+estimate+' 分钟，先用 '+Math.min(span,5)+' 分钟确认第一步和缺少的条件。':
+          '先用 '+span+' 分钟推进一步，不预设能做完。'
+        add(t.uid,t.title,projects,urgency+(fit?20:estimate?-17:0),
+          when,fit?estimate:estimate?Math.min(span,5):span,step)
+      }
+      // A large overdue backlog must not crowd the next hour out of the pool.
+      for(const row of sql(`SELECT o.uid FROM daily_entries d CROSS JOIN available o ON o.id=d.object_id
+        WHERE d.category='task' AND d.current=1 AND d.done=0 AND length(d.due)>10
+        AND julianday(d.due) BETWEEN julianday(?) AND julianday(?)
+        ORDER BY julianday(d.due),d.object_id LIMIT 12`).all(new Date(now).toISOString(),new Date(now+3600000).toISOString()))
+        task(daily.lookup(row.uid))
+      for(const t of daily.dueOptions(plus(now,7),24))task(t)
+      const candidates=sql(`WITH pool(id) AS (
+          SELECT id FROM (SELECT id FROM project_nodes WHERE priority=1 AND state='active' ORDER BY id DESC LIMIT 12)
+          UNION SELECT project FROM (SELECT project FROM project_reading ORDER BY touched DESC LIMIT 24)
+          UNION SELECT project FROM (SELECT project FROM project_items WHERE enabled=1 ORDER BY id DESC LIMIT 32)
+          UNION SELECT project FROM (SELECT i.project FROM (SELECT topic FROM study_plans WHERE due<=? AND pending IS NULL ORDER BY due LIMIT 12) s
+            CROSS JOIN project_items i ON i.object_id=s.topic AND i.enabled=1 LIMIT 12)
+          LIMIT 80)
+        SELECT p.id,p.uid,p.name,p.priority,w.name AS workspace FROM pool
+        CROSS JOIN project_nodes p ON p.id=pool.id LEFT JOIN project_nodes w ON w.id=p.parent
+        WHERE p.kind='project' AND p.state='active' AND (p.parent IS NULL OR w.state='active')`).all(now)
+      for(const p of candidates){
+        const links=sql(`SELECT o.id,o.uid,o.origin,o.kind,o.version,i.version AS linked FROM project_items i
+          CROSS JOIN available o ON o.id=i.object_id WHERE i.project=? AND i.enabled=1 ORDER BY i.id DESC LIMIT 16`).all(p.id)
+        for(const link of links){
+          if(!policy.guard.permitted(link.id,undefined,'reference'))continue
+          if(link.kind==='daily'){task(daily.lookup(link.uid));continue}
+          if(link.kind!=='learning'||link.version!==link.linked||
+              !progress.accessible(link.origin,'local',undefined,link.version))continue
+          const study=sql(`SELECT json_extract(r.payload,'$.inProgress') AS draft,
+            (s.due<=? AND s.pending IS NULL AND s.source_version=r.version) AS review
+            FROM revisions r LEFT JOIN study_plans s ON s.topic=? WHERE r.topic=? AND r.version=?`)
+            .get(now,link.id,link.origin,link.version)
+          if(study?.draft||study?.review){
+            const m=Math.min(budget,study.review?8:20)
+            add(link.uid,study.review?'复习一个到期知识点':'接着做未完成的练习',[p],
+              study.review?68:budget>=15?62:39,study.review?'复习已到期':'有未提交的解题进度',m,
+              study.review?'用 '+m+' 分钟独立回忆，再核对一处不确定的地方。':
+              '用 '+m+' 分钟'+(budget<15?'理清卡住的那一步。':'从已有思路继续推，先不看提示。'))
+          }
+        }
+        const last=sql('SELECT touched FROM project_reading WHERE project=? ORDER BY touched DESC LIMIT 1').get(p.id)
+        if(!last||!p.priority&&now-last.touched>14*86400000)continue
+        const r=directory.open({uid:p.uid}).resume
+        if(!r||!r.current)continue
+        const m=Math.min(budget,low?5:12)
+        add(p.uid,'从第 '+r.section+' 节接着读',[p],low||budget<10?55:32,
+          '有已保存的阅读位置',m,'用 '+m+' 分钟回看这一段，标出一个疑问。')
+      }
+      for(const row of sql(`SELECT o.uid FROM daily_entries d CROSS JOIN available o ON o.id=d.object_id
+        WHERE d.category='task' AND d.current=1 AND d.done=0 AND d.due IS NULL ORDER BY d.object_id DESC LIMIT 8`).all())
+        task(daily.lookup(row.uid))
+      const ranked=[...options.values()].sort((a,b)=>b.score-a.score)
+      if(!ranked.length)return {tasks:[],evidence,message:ignored.size?'没有其他合适的候选。':'暂时没有明确要推进的事，可以留白。'}
+      const {score,...pick}=ranked[0]
+      return {tasks:[pick],more:ranked.length>1&&ignored.size<8}
+    })
+  }
+  return {choose}
+}

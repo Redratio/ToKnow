@@ -124,7 +124,7 @@ export function* annotations(db) {
   for(const row of db.prepare(`SELECT p.uid AS project,o.uid AS object,l.version,l.revision,l.enabled
     FROM project_items l JOIN project_nodes p ON p.id=l.project JOIN objects o ON o.id=l.object_id ORDER BY l.id`).iterate())
     yield {type:'project_item',...row}
-  for(const row of db.prepare(`SELECT n.uid,n.kind,w.uid AS parent,n.name,n.purpose,n.state,n.revision
+  for(const row of db.prepare(`SELECT n.uid,n.kind,w.uid AS parent,n.name,n.purpose,n.state,n.revision,n.priority
     FROM project_nodes n LEFT JOIN project_nodes w ON w.id=n.parent ORDER BY n.id`).iterate())
     yield {type:'project_node',...row}
   for(const row of db.prepare(`SELECT p.uid AS project,o.uid AS book,l.edition,l.topic,l.revision,l.enabled,l.excerpts,l.figures

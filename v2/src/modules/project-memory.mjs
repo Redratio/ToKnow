@@ -19,7 +19,7 @@ export const withdrawNote=z.object({project:uid,requestId:uid}).strict()
 export function projectMemory({sql,view,transaction},policy,directory,bridge){
   function active(id){
     if(policy.guard.paused())return
-    return sql("SELECT p.id,p.uid,p.name,p.purpose,p.revision,w.name AS workspace,w.revision AS parentRevision "+
+    return sql("SELECT p.id,p.uid,p.name,p.purpose,p.revision,p.priority,w.name AS workspace,w.revision AS parentRevision "+
       "FROM project_nodes p LEFT JOIN project_nodes w ON w.id=p.parent WHERE p.uid=? AND p.kind='project' "+
       "AND p.state='active' AND (p.parent IS NULL OR (w.kind='workspace' AND w.state='active'))").get(id)
   }
@@ -32,7 +32,17 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge){
       if(!p)return skipped
       const rows=sql('SELECT id,uid,created,kind,prompt,answer FROM project_log WHERE project=? AND id<? ORDER BY id DESC LIMIT 9')
         .all(p.id,q.before??Number.MAX_SAFE_INTEGER)
-      return {head:latest(p.id),decision:decision(p.id)?.prompt??'',items:rows.slice(0,8),before:rows.length>8?rows[7].id:null}
+      return {head:latest(p.id),revision:p.revision,priority:!!p.priority,decision:decision(p.id)?.prompt??'',items:rows.slice(0,8),before:rows.length>8?rows[7].id:null}
+    })
+  }
+  function prioritize({project,revision,priority}){
+    return transaction(()=>{
+      const p=active(uid.parse(project))
+      if(!p||typeof priority!=='boolean')return skipped
+      if(p.revision!==revision)return conflict
+      if(!!p.priority===priority)return {status:'unchanged',revision,priority}
+      sql('UPDATE project_nodes SET priority=?,revision=revision+1 WHERE id=?').run(+priority,p.id)
+      return {status:'saved',priority,revision:revision+1}
     })
   }
   function snapshot(input){
@@ -167,6 +177,6 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge){
       return result
     })
   }
-  return {snapshot,valid,commit,history,decide,overview,lastProject,note,notes,withdraw,
+  return {snapshot,valid,commit,history,decide,overview,lastProject,note,notes,withdraw,prioritize,
     exists:()=>!policy.guard.paused()&&!!sql("SELECT 1 FROM project_nodes WHERE kind='project' LIMIT 1").get()}
 }

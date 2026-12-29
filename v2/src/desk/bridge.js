@@ -1,3 +1,33 @@
+function nextRequest(value){
+  const s=value.trim().normalize('NFKC')
+  if(s.length>100||/不记录|暂停记录|\/|不要建议|不想问|如果|假设|比如|测试|「|」|“|”/.test(s))return
+  const match=/^(.*?)(?:我)?(?:现在|今天|这会儿)?(?:最)?(?:适合|应该|该|可以|能|建议我)?(?:先|接着|优先)?(?:做|干|推进)(?:点|些|哪件事)?(?:什么|啥)(?:比较)?(?:好|合适|呢)?[?。!]*$/u.exec(s)
+  if(!match)return
+  const prefix=match[1]
+  if(prefix&&!/分钟|小时|没空|没时间|有空|精力|休息|累|疲惫|精神|状态|不参考|忽略档案/.test(prefix))return
+  if(/学习|开发|代码|项目|练习|一道|题目|预算|定时|提醒|明天|昨天|[？?]/.test(prefix))return
+  const hints={}
+  if(/不参考|忽略档案/.test(prefix))hints.fresh=true
+  const span=/(\d{1,3}|半|[一二两三四五六七八九十]{1,3})\s*(分钟|个?小时)/.exec(prefix)
+  if(/没空|没时间/.test(prefix))hints.minutes=0
+  else if(span){
+    const digit=c=>'零一二三四五六七八九'.indexOf(c?.replace('两','二'))
+    const [left,right]=span[1].split('十')
+    const n=span[1]==='半'?0.5:/^\d+$/.test(span[1])?Number(span[1]):
+      right===undefined?digit(left):(left?digit(left):1)*10+(right?digit(right):0)
+    const tail=prefix.slice(span.index+span[0].length)
+    const extra=span[2].endsWith('小时')&&/^\s*(?:零)?(\d{1,2})\s*分钟/.exec(tail)
+    const minutes=n*(span[2].endsWith('小时')?60:1)+(extra?Number(extra[1]):0)
+    if(!Number.isInteger(minutes)||minutes<0||minutes>1440)return
+    hints.minutes=minutes
+  }
+  if(/想休息|需要休息|不想做事/.test(prefix)&&!/不想休息/.test(prefix))hints.energy='rest'
+  else if(/不累|状态不错|精力充沛|精神很好|精力很好/.test(prefix))hints.energy='high'
+  else if(/不太累|不怎么累/.test(prefix))hints.energy='normal'
+  else if(/累|疲惫|没什么精神|精力不足|状态差|精力差/.test(prefix))hints.energy='low'
+  else if(/一般|正常/.test(prefix))hints.energy='normal'
+  return hints
+}
 function globalDay(value){
   const m=/^(?:帮我)?(?:看下|看看|查一下)?我?(今天|明天|后天|\d{4}-\d\d-\d\d)我?(?:的|有|还有|有什么|有哪些|还有哪些|有啥|有多少|还有多少)?(?:安排|日程|待办|空闲|空|时间)(?:吗|多吗|有哪些|有什么)?[？?。!！]?$/.exec(value)
   if(!m)return
@@ -13,7 +43,7 @@ function globalHelper(query=''){
   dialog.id='globalHelper'
   row.append(node('h2','全局助手'),button('返回',()=>dialog.close()))
   input.rows=2
-  input.placeholder='现在先做什么？明天有什么安排？或“记到选材，比较线材”'
+  input.placeholder='我有十分钟，有点累，现在适合做什么？'
   input.setAttribute('aria-label','全局助手输入')
   dialog.append(row,input,submit,out)
   document.body.append(dialog)
@@ -24,12 +54,12 @@ function globalHelper(query=''){
     if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();run()}
   }
   let turn=0
-  async function run(){
-    const s=input.value.trim(),id=++turn
+  async function run(event,again){
+    const s=again?.query??input.value.trim(),id=++turn
     const intent=projectCommand(s)
     const current=()=>dialog.open&&!paused&&turn===id
     if(intent?.note!==undefined)return sendIdea(intent,input,out)
-    const next=/^(?:我)?(?:现在|今天)?(?:应该|该)?先做(?:什么|啥)[？?。!]?$/.test(s)
+    const next=nextRequest(s)
     const date=next?iso():globalDay(s)
     if(!date){
       out.textContent='可以问“明天有什么安排”“先做什么”，或把想法记到指定项目。没有发送到模型。'
@@ -37,11 +67,12 @@ function globalHelper(query=''){
     }
     out.textContent='正在查日程…'
     try{
-      const result=await api('globalAgenda',{day:date,next})
+      const result=next?await api('nextAction',{...next,skip:again?.skip}):await api('globalAgenda',{day:date})
       if(!current())return
       if(!result.tasks){dialog.close();return}
       const tasks=result.tasks
-      out.replaceChildren(node('strong',next?(tasks.length?'按截止时间，建议先看':'暂时没有明确的截止事项'):date+' · '+(tasks.length?tasks.length+' 项':'暂无记录')))
+      out.replaceChildren(node('strong',next?(tasks.length?'现在建议做这一件':result.message):date+' · '+(tasks.length?tasks.length+' 项':'暂无记录')))
+      if(result.evidence?.length)out.append(node('small',result.evidence.join(' · ')))
       for(const t of tasks){
         const line=node('div',t.title)
         line.append(node('small',t.description))
@@ -61,7 +92,8 @@ function globalHelper(query=''){
         }
         out.append(line)
       }
-      if(/空|时间/.test(s))out.append(node('small','截止和提醒时间不代表占用时长，无法据此算出空闲小时数。'))
+      if(next&&result.more)out.append(button('换一个',()=>run(null,{query:s,skip:[...(again?.skip??[]),tasks[0].uid]})))
+      if(!next&&/空|时间/.test(s))out.append(node('small','截止和提醒时间不代表占用时长，无法据此算出空闲小时数。'))
       if(input.value.trim()===s)input.value=''
       input.focus()
     }catch{if(current())out.textContent='无法读取日程，请核对日期。'}

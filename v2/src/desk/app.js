@@ -484,6 +484,9 @@ async function ask(value,fromInput=false,book,pick){
   if(review)return
   const attached=fromInput&&hasAttachments()
   if(busy||loadingImages||restoring||(!value.trim()&&!attached))return
+  if(fromInput&&!paused&&!attached&&nextRequest(value)){
+    put('');flushDesk();return globalHelper(value)
+  }
   if(fromInput&&!paused&&projectCommand(value)){
     if(attached){notice('请先移除附件，或按 Alt P 打开项目。');return}
     const intent=projectCommand(value)

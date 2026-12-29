@@ -19,6 +19,7 @@ import {classifyImage} from './classify-image.mjs'
 import {inferRecall,resolveRecall} from './semantic-recall.mjs'
 import {semanticBudget} from '../semantic-budget.mjs'
 import {expandProject,projectHints} from './project-hints.mjs'
+import {nextInput} from '../modules/next-action.mjs'
 import {investigate,openingSubject} from './research.mjs'
 import {captureImage,imageInput} from '../images.mjs'
 import {describeUpdate} from '../confirmation.mjs'
@@ -51,6 +52,8 @@ const pinKey=z.object({project:uid,uid}).strict()
 const schema={
   projectHints:z.object({text:line.max(120).refine(allowed)}).strict(),
   globalAgenda:z.object({day,next:z.boolean().default(false)}).strict(),
+  nextAction:nextInput,
+  projectPriority:z.object({project:uid,revision:version,priority:z.boolean()}).strict(),
   projectSources:z.object({project:uid,source:uid,before:version.optional(),text:line.max(120).refine(allowed).optional()}).strict(),
   pinSource:z.object({project:uid,source:uid,revision:version,ref:materialRef.required()}).strict(),
   projectPins:projectHistory,readPin:pinKey,pinFigure:pinKey,removePin:pinKey,
@@ -224,6 +227,8 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
     if(paused && action!=='ask') return {paused,demo,...(review?{review:true}:{})}
     if(action==='projectList')return store.projectMemory.overview(q)
     const bridge=store.projectBridge
+    if(action==='nextAction')return store.nextActions.choose(q)
+    if(action==='projectPriority')return store.projectMemory.prioritize(q)
     if(action==='projectHints')return projectHints(store,q.text,busy||runner.active()?null:expand,budget,()=>closed)
     if(action==='globalAgenda'){
       let tasks

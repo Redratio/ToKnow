@@ -30,6 +30,7 @@ import { preparation } from './modules/prep.mjs'
 import { projects } from './modules/projects.mjs'
 import { projectMemory } from './modules/project-memory.mjs'
 import { projectBridge } from './modules/project-bridge.mjs'
+import { nextActions } from './modules/next-action.mjs'
 export { change,query } from './modules/contracts.mjs'
 
 // Version 3 held the canonical data but no object IDs. Stream it without loading images.
@@ -68,10 +69,12 @@ export function services(db,{merging=false}={}) {
   const books=library(db,registry,policy,progress,digest=>coldBytes(dirname(db.location()),digest))
   const directory=projects(db,policy,books)
   const bridge=projectBridge(db,policy,directory)
+  const localDaily=daily(db,registry,policy,'local')
   return {
     ...progress.public,...messages.public,access:policy.public,
     ...(merging?{replay:progress.replay}:{}),
-    daily:agenda,localDaily:daily(db,registry,policy,'local'),
+    daily:agenda,localDaily,
+    nextActions:nextActions(db,policy,{daily:localDaily,profile:persona,directory,progress,bridge}),
     attention:attention(db,policy,progress,{daily:agenda,profile:persona}),
     conversation:conversations,prep,deskState:deskState(db,policy),visual:visualIndex(db,policy),
     objects:registry.public,relations:relations(db,registry,policy),

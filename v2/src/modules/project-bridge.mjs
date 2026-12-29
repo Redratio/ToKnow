@@ -5,7 +5,7 @@ import {materialRef} from './library.mjs'
 const skipped={status:'skipped'}
 const active="p.kind='project' AND p.state='active' AND (p.parent IS NULL OR w.state='active')"
 const joins='project_nodes p LEFT JOIN project_nodes w ON w.id=p.parent'
-const label='p.uid,p.name,p.revision,p.state,w.name AS workspace'
+const label='p.uid,p.name,p.revision,p.state,p.priority,w.name AS workspace'
 const pairs=text=>{
   const letters=Array.from(nameKey(text)),out=new Set()
   for(let i=1;i<letters.length;i++){

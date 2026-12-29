@@ -45,6 +45,14 @@ export function trial(){
 }
 if(process.argv[2]==='--preview'){
   const fixture=trial()
+  if(process.argv.includes('--advice')){
+    const {db,a,c}=fixture
+    db.projectMemory.prioritize({project:a,revision:1,priority:true})
+    for(const [project,title] of [[a,'整理实验报告（30分钟）'],[c,'核对材料清单（5分钟）']]){
+      const {uid}=db.daily.create({category:'task',title})
+      db.projects.link({project,uid,version:1,enabled:true,expectedRevision:0})
+    }
+  }
   if(process.argv.includes('--bridge')){
     const {db,a,c}=fixture
     const topic='国家电网二批电工类考试'

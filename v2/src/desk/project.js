@@ -97,7 +97,11 @@ async function showProjects({name,last,resume}={},command=false,switching=false)
     let r
     try{
       r=last?await api('lastProject'):await api('projectList',{name,before})
-      if(name&&!before&&!r.items?.length&&modal.open&&list.isConnected)r=await api('projectHints',{text:name})
+      if(name&&!before&&!r.items?.length&&modal.open&&list.isConnected){
+        const pending=node('small','正在查找相近的项目…')
+        list.append(pending)
+        try{r=await api('projectHints',{text:name})}finally{pending.remove()}
+      }
     }
     catch{list.append(node('small','无法打开项目，未发送。'));return}
     if(!list.isConnected||!modal.open)return
@@ -113,7 +117,7 @@ async function showProjects({name,last,resume}={},command=false,switching=false)
     if(!r.suggested&&(name||last)&&r.items.length===1&&!before&&!r.before)return choose(r.items[0])
     for(const item of r.items){
       const active=isActiveProject(item)
-      const title=projectLabel(item)
+      const title=projectLabel(item)+(item.priority?' · 重点':'')
       const date=item.linkedDue
       const label=!active?'已暂停或归档':date?'关联事项截止 '+(date.length===10?date:iso(new Date(date))):''
       const b=button(title+(item.clue?' · 匹配 '+item.clue:'')+(label?'\n'+label:''),()=>choose(item))
@@ -146,7 +150,10 @@ async function showProject(item,resume=false){
   input.setAttribute('aria-label','项目对话')
   status.setAttribute('role','status')
   input.rows=3
-  let head,since,initial,before,editing=false,working=false
+  let head,since,initial,before,revision,editing=false,working=false
+  function showPriority(value){
+    $('heading').textContent=projectLabel(item)+(value?' · 重点':'')
+  }
   let jumping=false
   function remember(){
     if(editing||jumping||paused||!live())return
@@ -168,7 +175,7 @@ async function showProject(item,resume=false){
     input.placeholder=jumping?'记到选材，比较线材 · 引用「选材」的波形 · 明天有什么安排？':'在本项目中交流，Enter 发送'
     if(jumping)input.value=''
     else{restore();listIdeas()}
-    status.textContent=jumping?'原稿已保留。可说“打开项目”，或按 Alt G 问全局助手。':''
+    status.textContent=jumping?'原稿已保留。可说“设为重点项目”，或按 Alt G 问全局助手。':''
     input.focus()
   }
   function lock(v){working=v;for(const b of [earlier,decision,send,carry,input,jump])b.disabled=v}
@@ -203,6 +210,8 @@ async function showProject(item,resume=false){
     if(!r.items){box.replaceChildren();status.textContent='当前项目不可用，请重新打开。';return}
     if(!cursor){
       head=since=initial=r.head
+      revision=r.revision
+      showPriority(r.priority)
       rule.textContent=r.decision?'当前约定 · '+r.decision:'仅使用本项目资料'
       carry.hidden=!r.items.length
       status.textContent='原文保存在项目内。旧对话默认仅供你查看。'
@@ -228,8 +237,24 @@ async function showProject(item,resume=false){
   async function submit(){
     const prompt=input.value.trim()
     if(working||(!editing&&!prompt))return
+    if(!editing&&/^(?:把这个项目|将这个项目)?(?:设为重点项目|设为重点|取消重点|恢复普通优先级)[。！!]?$/.test(prompt)){
+      const priority=prompt.includes('设为')
+      lock(true)
+      try{
+        const r=await api('projectPriority',{project,revision,priority})
+        if(!live())return
+        if(!r.revision){status.textContent='项目已变更，请重新打开核对。';return}
+        revision=r.revision
+        showPriority(r.priority)
+        if(jumping)toggleJump()
+        else{input.value='';remember()}
+        status.textContent=priority?'已设为重点。说“取消重点”可恢复。':'已恢复普通优先级。'
+      }catch{status.textContent='未确认更新，请重开项目核对。'}
+      finally{if(live()){lock(false);input.focus()}}
+      return
+    }
     const intent=!editing&&projectCommand(prompt,jumping)
-    if(intent?.global!==undefined||!editing&&globalDay(prompt)){
+    if(intent?.global!==undefined||!editing&&(globalDay(prompt)||nextRequest(prompt))){
       const query=intent?.global??prompt
       if(jumping)toggleJump()
       else{input.value='';remember()}
