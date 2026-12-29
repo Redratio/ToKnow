@@ -9,6 +9,8 @@ import {databaseName,wrapDatabase} from '../db/database.mjs'
 import {readDatabase} from '../maintenance/check.mjs'
 import {workspace} from '../paths.mjs'
 import {chat} from '../chat.mjs'
+import {projectRunner} from './project-runner.mjs'
+import {projectAsk,projectDecision,projectHistory} from '../modules/project-memory.mjs'
 import {dailyTurn} from '../core/continuity.mjs'
 import {materialQuery,materialRef} from '../modules/library.mjs'
 import {recall,recallDaily,preview,wantsFresh,keys,noteRecall} from './recall.mjs'
@@ -45,6 +47,8 @@ const checkpoint=z.object({
   images:z.array(z.union([z.object({digest}),z.object({url:z.string()})])).max(4).default([])
 })
 const schema={
+  projectList:z.object({name:line.max(120).refine(allowed).optional(),before:version.optional()}).strict(),
+  projectHistory,projectDecision,projectAsk,
   profileReview:z.object({refs:z.array(profileRef).max(8).optional()}).strict(),
   profileHistory:profileRef,
   profileEdit:profileRef.extend({action:z.enum(['end','reject','replace']),text:line.max(360).optional()}),
@@ -113,6 +117,7 @@ const inspectionReads=new Set(['home','agenda','restore','recent','read','search
 function turnFailure(e){
   if(e?.message==='CODEX_NOT_FOUND')return '未找到 Codex。请安装 Codex 并登录 ChatGPT，再回这里手动发送。教材、随手记和日程仍可用。'
   switch(e?.code){
+    case 'PROJECT_SCOPE_UNAVAILABLE':return '未能确认只有本项目的四个资料工具可用，项目内容未发送。请检查 Codex 工具配置。'
     case 'CODEX_ACCOUNT_AUTHENTICATION':
     case 'CODEX_LOGIN_REQUIRED':return '请在本机 Codex 中登录 ChatGPT，再回来发送。教材、历史和日程仍可用。'
     case 'CODEX_ACCOUNT_LIMITED':return 'Codex 的账户请求暂时受限，请稍后再发。仍可查教材、看历史或改日程。'
@@ -126,6 +131,7 @@ function turnFailure(e){
 export function desk(dataDir,{demo=false,review=false,transport,backupNotice,classifier=demo||transport?null:inferRecall,researcher=demo||transport?null:investigate,budget=semanticBudget()}={}){
   const store=review?services(wrapDatabase(readDatabase(join(dataDir,databaseName)))):openStore(dataDir,workspace)
   const api=store.conversation()
+  const runner=projectRunner(store,dataDir,transport)
   let session,pending,deliver,importer,flight,busy=false,closed=false
   const life=q=>session?session.isDaily(q):!q.material&&!q.previous&&dailyTurn(q.text)
   function related(q,daily){
@@ -142,7 +148,7 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
     if(!refs)return store.profile.recall({scope:'近期变化',limit:8}).items??[]
     return refs.flatMap(ref=>history(ref).filter(r=>r.layer===ref.layer&&r.version===ref.version))
   }
-  const idle=review?{touch(){},close:async()=>{}}:idleIndex(store.visual,()=>busy,12000,undefined,demo||transport?undefined:{infer:classifyImage,budget})
+  const idle=review?{touch(){},close:async()=>{}}:idleIndex(store.visual,()=>busy||runner.active(),12000,undefined,demo||transport?undefined:{infer:classifyImage,budget})
   function confirm(message){
     if(closed || pending || !deliver) return false
     return new Promise(resolve=>{
@@ -208,6 +214,18 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
     }
     const paused=store.access.paused()
     if(paused && action!=='ask') return {paused,demo,...(review?{review:true}:{})}
+    if(action==='projectList')return store.projectMemory.overview(q)
+    if(action==='projectHistory')return store.projectMemory.history(q)
+    if(action==='projectDecision')return store.projectMemory.decide(q)
+    if(action==='projectAsk'){
+      if(recordingIntent(q.text)==='pause'){
+        store.access.pause(true)
+        return {paused:true}
+      }
+      if(demo)return {error:'演示仅开放本地操作。'}
+      if(busy)return {status:'busy'}
+      try{return await runner.run({...q,fresh:q.fresh||wantsFresh(q.text)})}catch(e){return {error:turnFailure(e)}}
+    }
     if(action==='reconnect'){
       if(!flight||flight.requestId!==q.requestId||flight.epoch!==store.access.epoch())return {status:'inactive'}
       const current=flight
@@ -390,7 +408,7 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
         node:active?.node??plan.next,question:active?.text??s.nextExercise,draft:s.inProgress?s.attempt:undefined,needsCheck:s.needsCheck,
         prepared:!active && !s.inProgress && store.prep.read(s.topic).status==='ready'}:undefined
       const warning=!demo&&!review&&backupNotice?.(dataDir)
-      return {study,...agenda(q.day),...(warning?{backupNotice:warning}:{})}
+      return {study,...agenda(q.day),...(!review&&store.projectMemory.exists()?{hasProjects:true}:{}),...(warning?{backupNotice:warning}:{})}
     }
     if(action==='search'){
       const page=store.search({kind:'turn',text:q.text,before:q.before,limit:10})
@@ -554,9 +572,10 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
     }catch{stop()} // Focus refresh remains available on unsupported volumes.
     return stop
   }
-  return {handle,watchAgenda:review?undefined:watchAgenda,active:()=>busy||!!importer||!!pending,async close(){
+  return {handle,watchAgenda:review?undefined:watchAgenda,active:()=>busy||runner.active()||!!importer||!!pending,async close(){
     if(closed)return
     closed=true
+    runner.close()
     await importer?.terminate()
     await idle.close()
     pending?.accept(false)

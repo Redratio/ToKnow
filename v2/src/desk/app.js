@@ -137,6 +137,7 @@ async function refresh(agendaOnly=false){
   if(turn!==stamp)return
   if(agendaOnly && paused===r.paused)return drawAgenda(r)
   if(agendaOnly)return refresh()
+  $('projects').hidden=!r.hasProjects||!!r.paused
   $('backupNotice').hidden=!r.backupNotice
   $('backupNotice').textContent=r.backupNotice??''
   if(paused!==undefined && paused!==r.paused){
@@ -483,6 +484,10 @@ async function ask(value,fromInput=false,book,pick){
   if(review)return
   const attached=fromInput&&hasAttachments()
   if(busy||loadingImages||restoring||(!value.trim()&&!attached))return
+  if(fromInput&&!paused&&projectCommand(value)){
+    if(attached){notice('请先移除附件，或按 Alt P 打开项目。');return}
+    return showProjects(projectCommand(value).name,true)
+  }
   if(paused&&value==='/resume'&&!fromInput&&(text.value.trim()||hasAttachments())&&
     !await confirmAction('恢复记录','恢复后将清空停记中的未发送输入和图片，并接回先前的本机草稿。','清空并恢复'))return
   if(fromInput&&previousTurn&&!value.trim()&&!pictures.length&&!citation){notice('写下想接着问的问题。');return}

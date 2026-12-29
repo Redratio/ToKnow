@@ -28,6 +28,7 @@ import { daily } from './modules/daily.mjs'
 import { attention } from './modules/attention.mjs'
 import { preparation } from './modules/prep.mjs'
 import { projects } from './modules/projects.mjs'
+import { projectMemory } from './modules/project-memory.mjs'
 export { change,query } from './modules/contracts.mjs'
 
 // Version 3 held the canonical data but no object IDs. Stream it without loading images.
@@ -64,6 +65,7 @@ export function services(db,{merging=false}={}) {
   const conversations=scope=>buildConversation(scope,false)
   const prep=preparation(db,registry,policy,buildConversation(undefined,true))
   const books=library(db,registry,policy,progress,digest=>coldBytes(dirname(db.location()),digest))
+  const directory=projects(db,policy,books)
   return {
     ...progress.public,...messages.public,access:policy.public,
     ...(merging?{replay:progress.replay}:{}),
@@ -72,7 +74,7 @@ export function services(db,{merging=false}={}) {
     conversation:conversations,prep,deskState:deskState(db,policy),visual:visualIndex(db,policy),
     objects:registry.public,relations:relations(db,registry,policy),
     resources:resources(db,registry,policy),documents:documents(db,registry),...queries(db),
-    library:books,projects:projects(db,policy,books),
+    library:books,projects:directory,projectMemory:projectMemory(db,policy,directory),
     memory:claims,context,
     profile:persona,
     retention:retention(db,registry,policy.guard),time,

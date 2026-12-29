@@ -1,0 +1,120 @@
+import {randomUUID} from 'node:crypto'
+import {z} from 'zod'
+import {likelySensitive,recordingIntent} from '../core/privacy.mjs'
+
+const skipped={status:'skipped'},conflict={status:'conflict'}
+const uid=z.string().uuid()
+const safe=s=>typeof s==='string'&&s.isWellFormed()&&!likelySensitive(s)&&recordingIntent(s)==='normal'
+const clip=(s,n)=>s.length<=n?s:s.slice(0,n).replace(/[\uD800-\uDBFF]$/,'')+'…'
+const scope=z.object({project:uid,head:z.number().int().nonnegative().safe()}).strict()
+export const projectAsk=scope.extend({text:z.string().trim().min(1).max(16000),
+  since:z.number().int().nonnegative().safe(),fresh:z.boolean().default(false)})
+export const projectDecision=scope.extend({text:z.string().trim().max(600).refine(safe)})
+export const projectHistory=z.object({project:uid,before:z.number().int().positive().safe().optional()}).strict()
+
+export function projectMemory({sql,view,transaction},policy,directory){
+  function active(id){
+    if(policy.guard.paused())return
+    return sql("SELECT p.id,p.uid,p.name,p.purpose,p.revision,w.name AS workspace,w.revision AS parentRevision "+
+      "FROM project_nodes p LEFT JOIN project_nodes w ON w.id=p.parent WHERE p.uid=? AND p.kind='project' "+
+      "AND p.state='active' AND (p.parent IS NULL OR (w.kind='workspace' AND w.state='active'))").get(id)
+  }
+  const latest=id=>sql('SELECT id FROM project_log WHERE project=? ORDER BY id DESC LIMIT 1').get(id)?.id??0
+  const decision=id=>sql("SELECT id,uid,prompt FROM project_log WHERE project=? AND kind='decision' ORDER BY id DESC LIMIT 1").get(id)
+  function history(input){
+    const q=projectHistory.parse(input)
+    return view(()=>{
+      const p=active(q.project)
+      if(!p)return skipped
+      const rows=sql('SELECT id,uid,created,kind,prompt,answer FROM project_log WHERE project=? AND id<? ORDER BY id DESC LIMIT 9')
+        .all(p.id,q.before??Number.MAX_SAFE_INTEGER)
+      return {head:latest(p.id),decision:decision(p.id)?.prompt??'',items:rows.slice(0,8),before:rows.length>8?rows[7].id:null}
+    })
+  }
+  function snapshot(input){
+    const q=projectAsk.parse(input)
+    return view(()=>{
+      const p=active(q.project)
+      if(!p||!safe(q.text)||q.since>q.head)return skipped
+      if(latest(p.id)!==q.head)return conflict
+      const epoch=policy.guard.epoch(),rule=decision(p.id)
+      const allowed=policy.receiptAllowed(p.uid,'external')
+      const data={project:p.name,workspace:p.workspace,goal:clip(p.purpose,480)}
+      if(!q.fresh&&allowed){
+        if(rule?.prompt&&safe(rule.prompt))data.decision=rule.prompt
+        // Previous exchanges are hints, never confirmed decisions. Never
+        // revive evidence from before a correction or a permission change.
+        const rows=sql("SELECT prompt,answer,epoch FROM project_log WHERE project=? AND id>? ORDER BY id DESC LIMIT 3")
+          .all(p.id,Math.max(q.since,rule?.id??0))
+        const recent=[]
+        for(const row of rows){
+          if(row.epoch!==epoch||!safe(row.prompt)||!safe(row.answer))break
+          recent.unshift({question:clip(row.prompt,240),reply:clip(row.answer,400)})
+        }
+        if(recent.length)data.recent=recent
+      }
+      if(!q.fresh){
+        const r=directory.open({uid:p.uid}).resume
+        if(r){
+          const {topic,uid,version,section,offset}=r
+          const ref={topic,uid,version,section,offset}
+          if(directory.forAssistant(p.uid).read(ref).quote)data.reading=ref
+        }
+      }
+      return {project:p.uid,head:q.head,epoch,revision:p.revision,parentRevision:p.parentRevision,data}
+    })
+  }
+  function valid(ticket){
+    return view(()=>{
+      const p=active(ticket.project)
+      return !!p&&ticket.epoch===policy.guard.epoch()&&p.revision===ticket.revision&&
+        p.parentRevision===ticket.parentRevision&&latest(p.id)===ticket.head
+    })
+  }
+  function append(p,kind,prompt,answer){
+    if(!policy.kindRules().find(r=>r.kind==='turn').allow.store)return skipped
+    const row=sql('INSERT INTO project_log(project,uid,created,epoch,kind,prompt,answer) VALUES(?,?,?,?,?,?,?)')
+      .run(p.id,randomUUID(),Date.now(),policy.guard.epoch(),kind,prompt,answer)
+    return {status:'saved',head:row.lastInsertRowid}
+  }
+  function commit(ticket,prompt,answer){
+    return transaction(()=>{
+      if(!valid(ticket))return conflict
+      if(!safe(prompt)||!safe(answer)||!answer.trim())return skipped
+      return append(active(ticket.project),'dialogue',prompt,answer)
+    })
+  }
+  function decide(input){
+    const q=projectDecision.parse(input)
+    return transaction(()=>{
+      const p=active(q.project)
+      if(!p)return skipped
+      if(latest(p.id)!==q.head)return conflict
+      if((decision(p.id)?.prompt??'')===q.text)return {status:'unchanged',head:q.head}
+      return append(p,'decision',q.text,null)
+    })
+  }
+  // Local navigation receives a time constraint, never the title, body or
+  // a model-written project summary. Do not infer deadlines from dialogue.
+  function overview(q){
+    return view(()=>{
+      const result=directory.list({...q,kind:'project',limit:12})
+      for(const item of result.items??[]){
+        const p=active(item.uid)
+        if(!p)continue
+        const dates=sql("SELECT o.id,o.origin,d.due FROM "+
+          "(SELECT object_id FROM project_items WHERE project=? AND enabled=1 ORDER BY id DESC LIMIT 24) i "+
+          "CROSS JOIN available o ON o.id=i.object_id "+
+          "CROSS JOIN daily_entries d ON d.object_id=o.id AND d.version=o.version "+
+          "WHERE o.kind='daily' AND d.category='task' AND d.done=0 AND d.due IS NOT NULL").all(p.id)
+        const time=s=>Date.parse(s.length===10?s+'T00:00:00':s)
+        const due=dates.filter(r=>policy.guard.permitted(r.id,undefined,'reference')&&policy.canUse('daily',r.origin,'local'))
+          .map(r=>r.due).sort((a,b)=>time(a)-time(b))[0]
+        if(due)item.linkedDue=due
+      }
+      return result
+    })
+  }
+  return {snapshot,valid,commit,history,decide,overview,
+    exists:()=>!policy.guard.paused()&&!!sql("SELECT 1 FROM project_nodes WHERE kind='project' LIMIT 1").get()}
+}

@@ -161,7 +161,7 @@ function suggest(edited=false){
   semanticPending=false
   if(edited&&!text.value.trim())omitRecall=false
   box.hidden=true
-  if(review||!ready||paused||restoring||busy||hasAttachments()||!text.value.trim())return
+  if(review||!ready||paused||restoring||busy||hasAttachments()||!text.value.trim()||projectCommand(text.value))return
   if(omitRecall){
     box.replaceChildren(node('span','本次不带历史'),button('恢复',()=>setOmission(false)))
     box.hidden=false

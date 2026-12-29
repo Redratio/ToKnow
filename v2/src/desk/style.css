@@ -112,3 +112,8 @@ body:not(.reading):not(.focus) #quickTask{display:none}
   body.focus:not(.reading) #quickTask{display:none}
 }
 #backupNotice{display:block;margin-top:18px;padding-top:12px;border-top:1px solid var(--line);line-height:1.65;color:#805000}
+#content .projectLog{max-height:37vh;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap}
+#content .projectLog article{margin:8px 0}
+#content .projectLog .mine{margin:0 0 5px auto}
+#content .projectLog+textarea{border:1px solid #acbcdc;padding:10px;border-radius:6px}
+#content .projectLog+textarea:focus{border-color:var(--blue)}

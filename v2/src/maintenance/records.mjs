@@ -111,6 +111,9 @@ export function* permissions(db,policy) {
 }
 
 export function* annotations(db) {
+  for(const row of db.prepare(`SELECT p.uid AS project,l.uid,l.created,l.epoch,l.kind,l.prompt,l.answer
+    FROM project_log l JOIN project_nodes p ON p.id=l.project ORDER BY l.id`).iterate())
+    yield {type:'project_log',...row}
   for(const row of db.prepare(`SELECT p.uid AS project,o.uid AS object,l.version,l.revision,l.enabled
     FROM project_items l JOIN project_nodes p ON p.id=l.project JOIN objects o ON o.id=l.object_id ORDER BY l.id`).iterate())
     yield {type:'project_item',...row}
