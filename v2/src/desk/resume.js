@@ -9,6 +9,7 @@ function savedLabel(label,action){
 }
 function changePrivacy(){
   projectDrafts.clear()
+  $('globalHelper')?.close()
   omitRecall=false;previewed=undefined
   ++privacyGeneration
   clearTimeout(saveTimer)

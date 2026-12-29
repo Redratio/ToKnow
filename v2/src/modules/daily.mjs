@@ -131,6 +131,19 @@ export function daily({sql,transaction,view,agendaChanged},catalog,policy,channe
       if(row?.category==='note'&&safe(row.title+'\n'+row.detail))return row
     })
   }
+  function firstDue(date){
+    day.parse(date)
+    return view(()=>{
+      if(policy.guard.paused())return
+      const rows=sql(`SELECT o.uid,o.origin,d.title,d.detail,d.due FROM daily_entries d
+        CROSS JOIN available o ON o.id=d.object_id AND o.version=d.version
+        WHERE d.category='task' AND d.current=1 AND d.done=0 AND d.due IS NOT NULL
+        AND substr(d.due,1,10)<=? AND o.kind='daily'
+        ORDER BY substr(d.due,1,10),length(d.due)=10,julianday(d.due),d.object_id`).iterate(date)
+      for(const r of rows)if(readable(r.origin)&&safe(r.title)&&safe(r.detail))
+        return {uid:r.uid,title:r.title,due:r.due}
+    })
+  }
   // Signal only after commit.
   function notify(write){
     return input=>{
@@ -140,6 +153,6 @@ export function daily({sql,transaction,view,agendaChanged},catalog,policy,channe
     }
   }
   return {find:input=>search(input),agenda:value=>search({category:'task',day:day.parse(value)},true),
-    create:notify(create),edit:notify(edit),lookup,reusableNote,
+    create:notify(create),edit:notify(edit),lookup,reusableNote,firstDue,
     backlog:(date,before)=>search({category:'task',before,limit:12},false,day.parse(date))}
 }

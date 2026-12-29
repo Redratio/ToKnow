@@ -95,6 +95,7 @@ export async function installCopy(root,workspace,populate,{repair=false,compact=
         repairSchemaCandidate(local)
         store.documents.rebuild()
         store.timeline.rebuildTopics()
+        store.projectBridge.rebuild()
         store.time.rebuild()
       }
     } finally {store.close()}

@@ -8,6 +8,7 @@ const safe=s=>typeof s==='string'&&s.isWellFormed()&&!likelySensitive(s)&&record
 const clip=(s,n)=>s.length<=n?s:s.slice(0,n).replace(/[\uD800-\uDBFF]$/,'')+'…'
 const scope=z.object({project:uid,head:z.number().int().nonnegative().safe()}).strict()
 export const projectAsk=scope.extend({text:z.string().trim().min(1).max(16000),
+  citation:uid.optional(),
   since:z.number().int().nonnegative().safe(),fresh:z.boolean().default(false)})
 export const projectDecision=scope.extend({text:z.string().trim().max(600).refine(safe)})
 export const projectHistory=z.object({project:uid,before:z.number().int().positive().safe().optional()}).strict()
@@ -15,7 +16,7 @@ export const projectNote=z.object({project:uid,revision:z.number().int().positiv
   text:z.string().trim().min(1).max(2000).refine(safe),requestId:uid}).strict()
 export const withdrawNote=z.object({project:uid,requestId:uid}).strict()
 
-export function projectMemory({sql,view,transaction},policy,directory){
+export function projectMemory({sql,view,transaction},policy,directory,bridge){
   function active(id){
     if(policy.guard.paused())return
     return sql("SELECT p.id,p.uid,p.name,p.purpose,p.revision,w.name AS workspace,w.revision AS parentRevision "+
@@ -56,7 +57,11 @@ export function projectMemory({sql,view,transaction},policy,directory){
         }
         if(recent.length)data.recent=recent
       }
-      if(!q.fresh){
+      if(q.citation){
+        const ref=bridge.read({project:p.uid,uid:q.citation},'assistant').ref
+        if(!ref||q.fresh)return skipped
+        data.reading=ref
+      }else if(!q.fresh){
         const r=directory.open({uid:p.uid}).resume
         if(r){
           const {topic,uid,version,section,offset}=r
@@ -64,13 +69,14 @@ export function projectMemory({sql,view,transaction},policy,directory){
           if(directory.forAssistant(p.uid).read(ref).quote)data.reading=ref
         }
       }
-      return {project:p.uid,head:q.head,epoch,revision:p.revision,parentRevision:p.parentRevision,data}
+      return {project:p.uid,head:q.head,epoch,revision:p.revision,parentRevision:p.parentRevision,data,citation:q.citation}
     })
   }
   function valid(ticket){
     return view(()=>{
       const p=active(ticket.project)
       return !!p&&ticket.epoch===policy.guard.epoch()&&p.revision===ticket.revision&&
+        (!ticket.citation||!!bridge.read({project:p.uid,uid:ticket.citation},'assistant').ref)&&
         p.parentRevision===ticket.parentRevision&&latest(p.id)===ticket.head
     })
   }

@@ -18,6 +18,7 @@ import {idleIndex} from './idle.mjs'
 import {classifyImage} from './classify-image.mjs'
 import {inferRecall,resolveRecall} from './semantic-recall.mjs'
 import {semanticBudget} from '../semantic-budget.mjs'
+import {expandProject,projectHints} from './project-hints.mjs'
 import {investigate,openingSubject} from './research.mjs'
 import {captureImage,imageInput} from '../images.mjs'
 import {describeUpdate} from '../confirmation.mjs'
@@ -46,7 +47,13 @@ const checkpoint=z.object({
   anchor:uid.optional(),picture:uid.optional(),reader:materialRef.optional(),folded:z.boolean().optional(),citation:materialRef.optional(),
   images:z.array(z.union([z.object({digest}),z.object({url:z.string()})])).max(4).default([])
 })
+const pinKey=z.object({project:uid,uid}).strict()
 const schema={
+  projectHints:z.object({text:line.max(120).refine(allowed)}).strict(),
+  globalAgenda:z.object({day,next:z.boolean().default(false)}).strict(),
+  projectSources:z.object({project:uid,source:uid,before:version.optional(),text:line.max(120).refine(allowed).optional()}).strict(),
+  pinSource:z.object({project:uid,source:uid,revision:version,ref:materialRef.required()}).strict(),
+  projectPins:projectHistory,readPin:pinKey,pinFigure:pinKey,removePin:pinKey,
   projectList:z.object({name:line.max(120).refine(allowed).optional(),before:version.optional()}).strict(),
   projectHistory,projectDecision,projectAsk,projectNote,withdrawNote,projectNotes:projectHistory,
   lastProject:z.object({}).strict(),
@@ -129,7 +136,7 @@ function turnFailure(e){
     default:return '对话未完成。教材、历史和日程仍可用。若已确认保存，请先核对进度再重试。'
   }
 }
-export function desk(dataDir,{demo=false,review=false,transport,backupNotice,classifier=demo||transport?null:inferRecall,researcher=demo||transport?null:investigate,budget=semanticBudget()}={}){
+export function desk(dataDir,{demo=false,review=false,transport,backupNotice,classifier=demo||transport?null:inferRecall,researcher=demo||transport?null:investigate,budget=semanticBudget(),expand=demo||transport?null:expandProject}={}){
   const store=review?services(wrapDatabase(readDatabase(join(dataDir,databaseName)))):openStore(dataDir,workspace)
   const api=store.conversation()
   const runner=projectRunner(store,dataDir,transport)
@@ -216,6 +223,26 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
     const paused=store.access.paused()
     if(paused && action!=='ask') return {paused,demo,...(review?{review:true}:{})}
     if(action==='projectList')return store.projectMemory.overview(q)
+    const bridge=store.projectBridge
+    if(action==='projectHints')return projectHints(store,q.text,busy||runner.active()?null:expand,budget,()=>closed)
+    if(action==='globalAgenda'){
+      let tasks
+      if(q.next){
+        const first=store.localDaily.firstDue(q.day)
+        tasks=first?[{...first,description:'截止 '+first.due.replace('T',' ')}]:[]
+      }else tasks=agenda(q.day).tasks
+      return {day:q.day,tasks:tasks.map(t=>({title:t.title,description:t.description,
+        projects:bridge.labels(t.uid).map(({uid,name,workspace})=>({uid,name,workspace}))}))}
+    }
+    if(action==='projectSources')return bridge.search(q)
+    if(action==='pinSource')return bridge.pin(q)
+    if(action==='projectPins')return bridge.list(q)
+    if(action==='readPin')return bridge.read(q)
+    if(action==='removePin')return bridge.remove(q)
+    if(action==='pinFigure'){
+      const r=bridge.read(q,'figure')
+      return r.bytes?{url:imageInput(Buffer.from(r.bytes)).url}:{status:'skipped'}
+    }
     if(action==='lastProject')return store.projectMemory.lastProject()
     if(action==='projectNotes')return store.projectMemory.notes(q)
     if(action==='projectNote')return store.projectMemory.note(q)

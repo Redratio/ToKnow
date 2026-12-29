@@ -111,6 +111,10 @@ export function* permissions(db,policy) {
 }
 
 export function* annotations(db) {
+  for(const row of db.prepare(`SELECT c.uid,t.uid AS target,s.uid AS source,o.uid AS book,c.topic,c.edition,c.section,
+    c.position,c.link_revision,c.created FROM project_citations c JOIN project_nodes t ON t.id=c.target
+    JOIN project_nodes s ON s.id=c.source JOIN objects o ON o.id=c.book ORDER BY c.id`).iterate())
+    yield {type:'project_citation',...row}
   for(const row of db.prepare(`SELECT p.uid AS project,l.uid,l.created,l.body,l.withdrawn
     FROM project_notes l JOIN project_nodes p ON p.id=l.project ORDER BY l.id`).iterate())
     yield {type:'project_note',...row}

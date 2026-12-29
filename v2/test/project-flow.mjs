@@ -45,6 +45,18 @@ export function trial(){
 }
 if(process.argv[2]==='--preview'){
   const fixture=trial()
+  if(process.argv.includes('--bridge')){
+    const {db,a,c}=fixture
+    const topic='国家电网二批电工类考试'
+    const book=db.library.put({key:'demo',title:'波形实验',source:'模拟',format:'text',topics:[topic],
+      body:'# 采样记录\n波形标记为 A17',share:true})
+    for(const project of [a,c])db.projects.attach({project,topic,uid:book.uid,version:1,excerpts:true,expectedRevision:0})
+    const tomorrow=new Date()
+    tomorrow.setDate(tomorrow.getDate()+1)
+    const due=new Date(tomorrow-tomorrow.getTimezoneOffset()*60000).toISOString().slice(0,10)
+    const {uid}=db.daily.create({category:'task',title:'核对实验记录',due})
+    for(const project of [a,c])db.projects.link({project,uid,version:1,enabled:true,expectedRevision:0})
+  }
   const server=await serve(fixture.app)
   console.log(server.url)
   process.once('SIGINT',async()=>{await server.close();await fixture.close()})

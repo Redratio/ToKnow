@@ -1,5 +1,13 @@
-function projectCommand(value){
+function projectCommand(value,projectAction=false){
   const s=value.trim()
+  const global=/^全局(?:助手)?(?:[，,：:\s]+(.+))?[。！!]?$/u.exec(s)
+  if(global)return {global:global[1]??''}
+  const source=/^(?:引用|借用|查看原文)[：:\s]*(?:「([^」]+)」|([^，,：:的\n]+?))(?:项目)?(?:[，,：:的]\s*(.+))?$/u.exec(s)
+  if(source&&(projectAction||source[1]||s.includes('项目')||/[，,：:]/.test(s)))return {source:(source[1]||source[2]).trim(),keyword:source[3]?.trim()}
+  const fuzzy=/^(?:帮我)?(?:找找|找一下|找|回到|接着做|继续)(?:上次|之前|那个|刚才)(.{2,90}?)(?:的)?(?:那个)?(?:项目|工作区)[。！!？?]?$/u.exec(s)
+  if(fuzzy)return {name:fuzzy[1],resume:true}
+  const recall=/^(?:上次|之前|刚才)(.{2,64}?)(?:的)?那个(?:项目)?[，, ]+(?:接着来|继续|接着做|继续做|打开看看)[。！!？?]?$/u.exec(s)
+  if(recall)return {name:recall[1],resume:true}
   const idea=/^(?:帮我)?(?:记到|记在|存到)(?:项目[：:\s]*)?(?:「([^」]+)」|【([^】]+)】|([^，,：:\n]+?))\s*[，,：:]\s*([\s\S]*)$/.exec(s)
   if(idea)return {name:(idea[1]||idea[2]||idea[3]).trim(),note:idea[4].trim()}
   if(/^(?:继续|接着做|回到)(?:上次|刚才|之前)的?项目[。！!]?$/.test(s))return {last:true,resume:true}
@@ -14,7 +22,7 @@ const projectDrafts=new Map()
 async function sendIdea(intent,field,out,restoreDraft){
   if(pendingIdeas.has(field)||paused||review)return
   const original=field.value,main=field===text
-  const valid=()=>!paused&&out.isConnected&&field.value===original&&(main||modal.open)
+  const valid=()=>!paused&&out.isConnected&&field.value===original&&(main||field.closest('dialog')?.open)
   const message=s=>{out.textContent=s}
   if(!intent.note||!intent.name){message('请写明项目和想法，例如“记到选材，比较两种线材”。');return}
   const requestId=crypto.randomUUID()
@@ -55,6 +63,15 @@ async function sendIdea(intent,field,out,restoreDraft){
     try{
       const r=await api('projectList',{name:intent.name,before})
       if(!valid())return
+      if(!r.items?.length&&!before){
+        const hints=await api('projectHints',{text:intent.name})
+        if(!valid())return
+        if(hints.items?.length){
+          message('没有完全同名的项目，确认记到哪里？')
+          for(const item of hints.items)out.append(button(projectLabel(item),()=>save(item)))
+          return
+        }
+      }
       if(!r.items?.length){message('找不到这个项目，未发送也未新建。');return}
       if(!before&&!r.before&&r.items.length===1&&isActiveProject(r.items[0]))return save(r.items[0])
       message('记到哪个项目？')
@@ -78,21 +95,28 @@ async function showProjects({name,last,resume}={},command=false,switching=false)
   async function load(before){
     more.disabled=true
     let r
-    try{r=last?await api('lastProject'):await api('projectList',{name,before})}
+    try{
+      r=last?await api('lastProject'):await api('projectList',{name,before})
+      if(name&&!before&&!r.items?.length&&modal.open&&list.isConnected)r=await api('projectHints',{text:name})
+    }
     catch{list.append(node('small','无法打开项目，未发送。'));return}
     if(!list.isConnected||!modal.open)return
     if(!r.items?.length){list.append(node('small',last?'上次的项目不可用，未切换到其他项目。':name?'未找到这个项目，本次未发送。':'暂无项目。'));return}
     if(name&&r.items.length===1&&(r.items[0].state!=='active'||r.items[0].workspaceState&&r.items[0].workspaceState!=='active')){
       list.append(node('small','项目或所属工作区已暂停或归档。'));return
     }
-    if(command&&input===text.value){put('');flushDesk()}
-    if((name||last)&&r.items.length===1&&!before&&!r.before)return showProject(r.items[0],resume)
+    if(r.suggested)list.append(node('small',r.expanded?'按近义词找到以下项目，请选择。':'可能是以下项目，请选择。'))
+    function choose(item){
+      if(command&&input===text.value){put('');flushDesk()}
+      return showProject(item,resume)
+    }
+    if(!r.suggested&&(name||last)&&r.items.length===1&&!before&&!r.before)return choose(r.items[0])
     for(const item of r.items){
       const active=isActiveProject(item)
       const title=projectLabel(item)
       const date=item.linkedDue
       const label=!active?'已暂停或归档':date?'关联事项截止 '+(date.length===10?date:iso(new Date(date))):''
-      const b=button(title+(label?'\n'+label:''),()=>showProject(item,resume))
+      const b=button(title+(item.clue?' · 匹配 '+item.clue:'')+(label?'\n'+label:''),()=>choose(item))
       b.disabled=!active
       list.append(b)
     }
@@ -115,7 +139,8 @@ async function showProject(item,resume=false){
   const actions=node('div'),rule=node('small')
   const jump=button('项目',toggleJump)
   jump.id='projectJump'
-  jump.title='切换项目或插记想法 · Alt P'
+  jump.dataset.project=project
+  jump.title='切换、插记、引用 · Alt P　全局助手 · Alt G'
   actions.append(jump,carry,decision,send)
   input.placeholder='在本项目中交流，Enter 发送'
   input.setAttribute('aria-label','项目对话')
@@ -140,10 +165,10 @@ async function showProject(item,resume=false){
     jump.textContent=jumping?'返回原稿':'项目'
     carry.disabled=decision.disabled=earlier.disabled=jumping
     send.textContent=jumping?'执行':'发送'
-    input.placeholder=jumping?'记到项目名，想法内容 · 或输入“打开项目”':'在本项目中交流，Enter 发送'
+    input.placeholder=jumping?'记到选材，比较线材 · 引用「选材」的波形 · 明天有什么安排？':'在本项目中交流，Enter 发送'
     if(jumping)input.value=''
     else{restore();listIdeas()}
-    status.textContent=jumping?'仅执行本机项目操作，原稿已保留。':''
+    status.textContent=jumping?'原稿已保留。可说“打开项目”，或按 Alt G 问全局助手。':''
     input.focus()
   }
   function lock(v){working=v;for(const b of [earlier,decision,send,carry,input,jump])b.disabled=v}
@@ -162,7 +187,8 @@ async function showProject(item,resume=false){
       ideaList.append(more)
     }
   }
-  open(projectLabel(item),rule,ideas,earlier,box,input,status,actions)
+  const pins=sourcePanel(project,input)
+  open(projectLabel(item),rule,ideas,pins.el,earlier,box,input,status,actions)
   const live=()=>box.isConnected&&modal.open
   function render(r){
     const line=node('article')
@@ -202,7 +228,18 @@ async function showProject(item,resume=false){
   async function submit(){
     const prompt=input.value.trim()
     if(working||(!editing&&!prompt))return
-    const intent=!editing&&projectCommand(prompt)
+    const intent=!editing&&projectCommand(prompt,jumping)
+    if(intent?.global!==undefined||!editing&&globalDay(prompt)){
+      const query=intent?.global??prompt
+      if(jumping)toggleJump()
+      else{input.value='';remember()}
+      return globalHelper(query)
+    }
+    if(intent?.source){
+      if(jumping)toggleJump()
+      else{input.value='';remember()}
+      return pins.search(intent)
+    }
     if(intent?.note!==undefined)return sendIdea(intent,input,status,()=>{
       if(!jumping)return
       toggleJump()
@@ -216,7 +253,7 @@ async function showProject(item,resume=false){
     lock(true)
     status.textContent=editing?'正在保存…':'正在处理本项目的问题…'
     try{
-      const r=await api(editing?'projectDecision':'projectAsk',{project,head,text:prompt,...(editing?{}:{since})})
+      const r=await api(editing?'projectDecision':'projectAsk',{project,head,text:prompt,...(editing?{}:{since,citation:pins.selected()})})
       if(!live())return
       if(r.paused){modal.close();await refresh();return}
       if(r.status==='conflict'){status.textContent=editing?'项目已变更，请重新打开并核对约定。':'项目已变更，重新打开后可继续编辑草稿。';return}
@@ -228,6 +265,7 @@ async function showProject(item,resume=false){
         rule.textContent=prompt?'当前约定 · '+prompt:'暂无约定'
         edit()
       }else{
+        pins.clear()
         box.append(render({prompt,answer:r.text}))
         input.value=''
         projectDrafts.delete(project)
@@ -239,11 +277,11 @@ async function showProject(item,resume=false){
   }
   input.oninput=input.onselect=input.onblur=remember
   input.onkeydown=e=>{if(!editing&&e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();submit()}}
-  await Promise.all([load(),listIdeas()])
+  await Promise.all([load(),listIdeas(),pins.load()])
 }
 $('projects').onclick=()=>showProjects()
 window.addEventListener('keydown',e=>{
-  if(e.altKey&&e.code==='KeyP'&&!e.isComposing&&!e.ctrlKey&&!e.metaKey&&!$('projects').hidden){
+  if(e.altKey&&e.code==='KeyP'&&!e.isComposing&&!e.ctrlKey&&!e.metaKey&&!$('projects').hidden&&!$('globalHelper')){
     e.preventDefault()
     if(modal.open)$('projectJump')?.click()
     else showProjects()

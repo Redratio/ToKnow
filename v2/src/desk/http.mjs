@@ -15,6 +15,7 @@ export async function serve(service,{onIdle,graceMs=15000,initialMs=90000}={}){
     '/media.js':'media.js',
     '/profile.js':'profile.js',
     '/project.js':'project.js',
+    '/bridge.js':'bridge.js',
     '/resume.js':'resume.js',
     '/md.js':'../../node_modules/markdown-it/dist/browser/markdown-it.umd.min.js'
   }).map(([route,file])=>[route,readFileSync(new URL(file,import.meta.url))]))

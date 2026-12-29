@@ -26,6 +26,7 @@ try{
   const reader=s.projects.forAssistant(project)
   const bench=()=>({
     exact:measure(()=>assert.equal(s.projects.list({kind:'project',name}).items[0].uid,project)),
+    fuzzy:measure(()=>assert.equal(s.projectBridge.suggest('之前目标项目的那个样本').items[0].uid,project)),
     shelf:measure(()=>assert.equal(s.projects.materials({project}).items.length,1)),
     commonText:measure(()=>{const hits=reader.find({topic,text});assert.equal(hits.items.length,1);assert.equal(hits.items[0].uid,uid)})
   })

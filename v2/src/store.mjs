@@ -29,6 +29,7 @@ import { attention } from './modules/attention.mjs'
 import { preparation } from './modules/prep.mjs'
 import { projects } from './modules/projects.mjs'
 import { projectMemory } from './modules/project-memory.mjs'
+import { projectBridge } from './modules/project-bridge.mjs'
 export { change,query } from './modules/contracts.mjs'
 
 // Version 3 held the canonical data but no object IDs. Stream it without loading images.
@@ -66,6 +67,7 @@ export function services(db,{merging=false}={}) {
   const prep=preparation(db,registry,policy,buildConversation(undefined,true))
   const books=library(db,registry,policy,progress,digest=>coldBytes(dirname(db.location()),digest))
   const directory=projects(db,policy,books)
+  const bridge=projectBridge(db,policy,directory)
   return {
     ...progress.public,...messages.public,access:policy.public,
     ...(merging?{replay:progress.replay}:{}),
@@ -74,7 +76,7 @@ export function services(db,{merging=false}={}) {
     conversation:conversations,prep,deskState:deskState(db,policy),visual:visualIndex(db,policy),
     objects:registry.public,relations:relations(db,registry,policy),
     resources:resources(db,registry,policy),documents:documents(db,registry),...queries(db),
-    library:books,projects:directory,projectMemory:projectMemory(db,policy,directory),
+    library:books,projects:directory,projectBridge:bridge,projectMemory:projectMemory(db,policy,directory,bridge),
     memory:claims,context,
     profile:persona,
     retention:retention(db,registry,policy.guard),time,

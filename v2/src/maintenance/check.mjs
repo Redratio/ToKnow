@@ -41,7 +41,8 @@ export function checkConnection(db) {
   const get=sql=>db.prepare(sql).get()
   if (get('PRAGMA integrity_check').integrity_check!=='ok') throw Error('SQLITE_INTEGRITY')
   if (get('PRAGMA foreign_key_check')) throw Error('BROKEN_REFERENCE')
-  if(get("SELECT 1 FROM project_notes l JOIN project_nodes p ON p.id=l.project WHERE p.kind<>'project' LIMIT 1")||
+  if(get("SELECT 1 FROM project_citations c JOIN project_nodes p ON p.id=c.target WHERE p.kind<>'project' LIMIT 1")||
+    get("SELECT 1 FROM project_notes l JOIN project_nodes p ON p.id=l.project WHERE p.kind<>'project' LIMIT 1")||
     get("SELECT 1 FROM project_log l JOIN project_nodes p ON p.id=l.project WHERE p.kind<>'project' LIMIT 1"))
     throw Error('INVALID_PROJECT_LOG')
   if(get("SELECT 1 FROM project_items i JOIN project_nodes p ON p.id=i.project JOIN objects o ON o.id=i.object_id WHERE p.kind<>'project' OR o.kind NOT IN ('turn','learning','daily') LIMIT 1")||
@@ -193,6 +194,9 @@ export function checkConnection(db) {
       if(!expected.delete(digest)) throw Error('UNEXPECTED_ATTACHMENT')
     if(expected.size) throw Error('MISSING_ATTACHMENT')
   }
+  if (get('SELECT * FROM project_words EXCEPT SELECT * FROM project_terms LIMIT 1') ||
+      get('SELECT * FROM project_terms EXCEPT SELECT * FROM project_words LIMIT 1'))
+    throw Error('PROJECT_INDEX_MISMATCH')
   if (get(`SELECT * FROM topic_projection EXCEPT SELECT * FROM topic_entries LIMIT 1`) ||
       get(`SELECT * FROM topic_entries EXCEPT SELECT * FROM topic_projection LIMIT 1`))
     throw Error('TOPIC_INDEX_MISMATCH')

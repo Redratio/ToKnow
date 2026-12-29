@@ -487,6 +487,8 @@ async function ask(value,fromInput=false,book,pick){
   if(fromInput&&!paused&&projectCommand(value)){
     if(attached){notice('请先移除附件，或按 Alt P 打开项目。');return}
     const intent=projectCommand(value)
+    if(intent.global!==undefined){put('');flushDesk();return globalHelper(intent.global)}
+    if(intent.source){notice('请在要放入引用的项目内操作。');return}
     if(intent.note!==undefined)return sendIdea(intent,text,$('notice'))
     return showProjects(intent,true)
   }
