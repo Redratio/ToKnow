@@ -67,6 +67,7 @@ export function retention({sql,transaction,view},catalog,guard,now=Date.now) {
       if(info?.mode!=='trash' || confirmation!==info.confirmation) return {status:'review_required'}
       const id=catalog.byId(key).id
       const ids='SELECT object_id FROM hidden WHERE root=?'
+      sql(`DELETE FROM project_items WHERE object_id IN (${ids})`).run(id)
       sql(`DELETE FROM book_fts WHERE rowid IN (SELECT id FROM book_sections WHERE object_id IN (${ids}))`).run(id)
       const refs='SELECT origin FROM objects WHERE kind=\'turn\' AND id IN ('+ids+')'
       const topics='SELECT origin FROM objects WHERE kind=\'learning\' AND id IN ('+ids+')'

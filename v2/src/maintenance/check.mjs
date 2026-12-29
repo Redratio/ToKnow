@@ -41,6 +41,11 @@ export function checkConnection(db) {
   const get=sql=>db.prepare(sql).get()
   if (get('PRAGMA integrity_check').integrity_check!=='ok') throw Error('SQLITE_INTEGRITY')
   if (get('PRAGMA foreign_key_check')) throw Error('BROKEN_REFERENCE')
+  if(get("SELECT 1 FROM project_items i JOIN project_nodes p ON p.id=i.project JOIN objects o ON o.id=i.object_id WHERE p.kind<>'project' OR o.kind NOT IN ('turn','learning','daily') LIMIT 1")||
+    get("SELECT 1 FROM project_nodes n JOIN project_nodes w ON w.id=n.parent WHERE w.kind<>'workspace' LIMIT 1")||
+    get("SELECT 1 FROM project_books l JOIN project_nodes p ON p.id=l.project WHERE p.kind<>'project' OR (l.enabled=0 AND l.excerpts=1) LIMIT 1")||
+    get('SELECT 1 FROM project_reading r JOIN book_sections s ON s.object_id=r.book AND s.version=r.edition AND s.ordinal=r.section WHERE r.position<s.start OR r.position>=s.stop LIMIT 1'))
+    throw Error('INVALID_PROJECT_REFERENCE')
   if(get("SELECT 1 FROM cold_refs a JOIN books b ON b.object_id=a.book AND b.version=a.edition WHERE json_extract(b.metadata,'$.fileHash') IS NOT a.digest OR EXISTS(SELECT 1 FROM book_originals h WHERE h.book=a.book AND h.edition=a.edition) LIMIT 1"))
     throw Error('INVALID_COLD_REFERENCE')
   if(get("SELECT 1 FROM book_originals a JOIN books b ON b.object_id=a.book AND b.version=a.edition WHERE json_extract(b.metadata,'$.fileHash') IS NOT a.digest LIMIT 1")||
@@ -77,13 +82,14 @@ export function checkConnection(db) {
             .get(e.topic,e.progress,p.position,e.role,p.book))) throw Error('INVALID_JOINT_EDIT')
       }
     }
-    let count=0,stop=0,bytes=0
+    let count=0,stop=0,bytes=0,priorId=0
     for(const s of db.prepare('SELECT * FROM book_sections WHERE object_id=? AND version=? ORDER BY ordinal').iterate(b.object_id,b.version)) {
       const gap=b.body.slice(stop,s.start)
       bytes+=Buffer.byteLength(gap)
-      if(s.ordinal!==++count || s.start<stop || s.stop>b.body.length || gap.trim() || s.byte_start!==bytes ||
+      if(s.id<=priorId || s.ordinal!==++count || s.start<stop || s.stop>b.body.length || gap.trim() || s.byte_start!==bytes ||
         Buffer.byteLength(b.body.slice(s.start,s.stop))!==s.bytes) throw Error('BOOK_SECTION_MISMATCH')
       bytes+=s.bytes
+      priorId=s.id
       stop=s.stop
     }
     if(!count || b.body.slice(stop).trim()) throw Error('BOOK_SECTION_MISMATCH')

@@ -132,16 +132,28 @@ export function library({sql,transaction,view},catalog,policy,progress,readCold)
         const obj=q.uid?catalog.byId(q.uid):undefined
         if(q.uid && obj?.kind!=='resource') return {items:[],before:null}
         let rows
-        const args=[t,...(obj?[obj.id]:[]),...(q.page?[q.page]:[]),outline?(q.after??0):before,41]
+        // Section IDs are allocated in ordinal order inside a single import.
+        // Bound the posting scan before intersecting very common words.
+        let floor,ceiling=before
+        if(obj&&q.text){
+          const ends=sql('SELECT (SELECT id FROM book_sections WHERE object_id=? AND version=? ORDER BY ordinal LIMIT 1) lo,'+
+            '(SELECT id FROM book_sections WHERE object_id=? AND version=? ORDER BY ordinal DESC LIMIT 1) hi')
+            .get(obj.id,obj.version,obj.id,obj.version)
+          if(!ends.lo||before<=ends.lo)return {items:[],before:null}
+          floor=ends.lo
+          ceiling=Math.min(before,ends.hi+1)
+        }
+        const args=[t,...(obj?[obj.id]:[]),...(q.page?[q.page]:[]),...(floor?[floor]:[]),outline?(q.after??0):ceiling,41]
         const where='bt.topic=? AND b.version=o.version'+(obj?' AND b.object_id=?':'')+
           (q.page?' AND s.page=?':outline?' AND s.outline=1':'')+(external?' AND b.shared=1':'')
         if(q.text || obj) {
-          const match=q.text?'scope:'+topicToken(t)+(obj?' AND scope:'+bookToken(obj.id):'')+
+          const match=q.text?'scope:'+(obj?bookToken(obj.id):topicToken(t))+
             ' AND words:"'+terms(q.text).replaceAll('"','""')+'"':null
           rows=sql('SELECT '+cols+','+(outline?'s.ordinal':'s.id')+' AS cursor,'+sectionCols+' FROM '+
-            (match?'book_fts CROSS JOIN book_sections s ON s.id=book_fts.rowid ':'book_sections s ')+
+            (match?'book_fts CROSS JOIN book_sections s NOT INDEXED ON s.id=book_fts.rowid ':'book_sections s ')+
             'JOIN books b ON b.object_id=s.object_id AND b.version=s.version JOIN book_topics bt ON bt.object_id=b.object_id AND bt.version=b.version '+
             joins+' WHERE '+(match?'book_fts MATCH ? AND ':'')+where+
+            (floor?' AND book_fts.rowid>=?':'')+
             (match?' AND book_fts.rowid<? ORDER BY book_fts.rowid DESC LIMIT ?':' AND s.ordinal>? ORDER BY s.ordinal LIMIT ?'))
             .all(...(match?[match]:[]),...args)
         } else {
