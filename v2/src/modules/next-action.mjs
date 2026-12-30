@@ -7,6 +7,9 @@ export const nextInput=z.object({
   skip:z.array(z.string().uuid()).max(8).default([]),
   fresh:z.boolean().default(false)
 }).strict()
+export const suggestion=nextInput.omit({fresh:true}).extend({
+  ignoreHistory:z.literal(true).optional().describe('仅本人明确要求不参考档案或历史时传 true。换建议、提供时间或精力都省略。')
+})
 export const resumeInput=z.object({ticket:z.string().regex(/^[a-f0-9]{64}$/),constraints:nextInput,
   project:z.string().uuid().optional(),issued:z.number().int().nonnegative().safe()}).strict()
 const dayOf=now=>new Date(now-new Date(now).getTimezoneOffset()*60000).toISOString().slice(0,10)
@@ -104,8 +107,8 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
         for(const link of links){
           if(!policy.guard.permitted(link.id,undefined,'reference'))continue
           if(link.kind==='daily'){task(daily.lookup(link.uid));continue}
-          if(link.kind!=='learning'||link.version!==link.linked||
-          !progress.accessible(link.origin,channel,undefined,link.version))continue
+          if((external&&q.fresh)||link.kind!=='learning'||link.version!==link.linked||
+              !progress.accessible(link.origin,channel,undefined,link.version))continue
           const study=sql(`SELECT coalesce(json_extract(r.payload,'$.inProgress'),json_extract(r.payload,'$.returnToDraft')) AS draft,
             (s.due<=? AND s.pending IS NULL AND s.source_version=r.version) AS review
             FROM revisions r LEFT JOIN study_plans s ON s.topic=? WHERE r.topic=? AND r.version=?`)
@@ -119,6 +122,7 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
               {kind:study.review?'review':'draft',version:link.version})
           }
         }
+        if(external&&q.fresh)continue
         const last=sql('SELECT touched FROM project_reading WHERE project=? ORDER BY touched DESC LIMIT 1').get(p.id)
         if(!last||!p.priority&&now-last.touched>14*86400000)continue
         const r=directory.open({uid:p.uid}).resume
@@ -156,7 +160,8 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
       if(!project)return result
     }
     if(external&&!policy.receiptAllowed(project.uid,'external'))return changed
-    if(external&&!pick.fresh){
+    if(external&&pick.fresh)return result
+    if(external){
       const row=sql("SELECT p.purpose,(SELECT prompt FROM project_log WHERE project=p.id AND kind='decision' ORDER BY id DESC LIMIT 1) AS decision FROM project_nodes p WHERE p.uid=?").get(project.uid)
       if(row?.purpose)result.goal=row.purpose.slice(0,480)
       if(row?.decision)result.decision=row.decision
@@ -197,5 +202,9 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
     const result=choose(request.constraints,now,request)
     return result.status==='ready'?result:{status:'changed'}
   }
-  return {choose,start}
+  function suggest(input){
+    const {ignoreHistory,...q}=suggestion.parse(input)
+    return choose({...q,fresh:ignoreHistory===true})
+  }
+  return external?{choose,start,suggest}:{choose,start}
 }

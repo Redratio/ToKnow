@@ -108,7 +108,7 @@ test('hosted chat reads native excerpts but cannot bypass verified archive captu
 test('ordinary Codex confirms only a current suggestion, never exposing local drafts or unshared pages',async t=>{
   const {owner,connect}=fixture(t)
   const a=await connect({mode:'assistant'})
-  const project=owner.projects.create({kind:'project',name:'模拟电路'}).uid
+  const project=owner.projects.create({kind:'project',name:'模拟电路',purpose:'从 K47 开始'}).uid
   const topic='模拟实验'
   const {uid}=owner.library.put({key:'demo',source:'模拟',title:'模拟图表',format:'text',body:'模拟图表正文',topics:[topic]})
   const ref={project,uid,topic,version:1,expectedRevision:0}
@@ -124,6 +124,13 @@ test('ordinary Codex confirms only a current suggestion, never exposing local dr
   const q={ticket,issued,constraints,project}
   const resumed=await a.call('resume_action',q)
   assert.equal(resumed.status,'ready')
+  assert.equal(resumed.goal,'从 K47 开始')
+  const clean=await a.call('suggest_action',{minutes:15,ignoreHistory:true})
+  assert.equal(clean.constraints.fresh,true)
+  const bare=await a.call('resume_action',{ticket:clean.ticket,issued:clean.issued,constraints:clean.constraints,project})
+  assert.equal(bare.status,'ready')
+  assert.equal(bare.goal,undefined)
+  assert.equal(bare.passage,undefined)
   assert.doesNotMatch(JSON.stringify([offer,resumed]),/本机未发送|本地备注|模拟图表|本地详情/)
   assert.equal((await a.call('resume_action',{...q,issued:issued-1000000})).status,'changed')
   owner.daily.edit({uid:task.uid,expectedVersion:1,done:true})
