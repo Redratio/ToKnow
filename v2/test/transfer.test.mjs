@@ -190,6 +190,25 @@ test('read-back checks the stored data blocks even when the point list is intact
   await assert.rejects(importMove(b,vault,key),/DAMAGED_VAULT/)
   assert.ok(!existsSync(file(b)))
 })
+test('an inconsistent learning payload cannot publish a replacement move package',async t=>{
+  const {a,b,base,vault,key}=setup(t)
+  const store=openStore(a,'learning')
+  try{
+    assert.equal(store.save(operation({topic,expectedVersion:0,basis:'observed',attempt:'合成作答',
+      assistance:'none',nextExercise:'下一题'})).status,'saved')
+  }finally{store.close()}
+  await exportMove(a,vault,key)
+  const raw=new DatabaseSync(file(a))
+  try{raw.exec("UPDATE revisions SET payload=json_set(payload,'$.topic','损坏的主题')")}finally{raw.close()}
+  const second=join(base,'second.vault'),other=join(a,'second.key')
+  await assert.rejects(exportMove(a,second,other),/INVALID_REVISION_PAYLOAD/)
+  assert.equal(existsSync(second),false)
+  assert.equal(existsSync(other),false)
+  assert.ok(!readdirSync(base).some(n=>n.startsWith('.toknow-move-')))
+  assert.equal((await importMove(b,vault,key)).status,'installed')
+  const restored=openStore(b,'learning')
+  try{assert.equal(restored.resume({topic}).nextExercise,'下一题')}finally{restored.close()}
+})
 test('a hinted answer keeps its assessment, both editions and pending citation checks after a move',async t=>{
   const {a,b,vault,key}=setup(t)
   const old=openStore(a,'learning')
@@ -292,6 +311,40 @@ test('login after transfer delivers only outstanding reminders and remains idle 
   assert.equal(await recover(b,'learning',{start:assert.fail}),'idle')
   // The old machine is independent; the UI must advise disabling it.
   assert.equal(pending(a,'learning'),true)
+})
+test('damaged local PDF bytes are distinguishable from revoked access and repairable by exact reimport',async t=>{
+  const {a}=setup(t)
+  const app=desk(a,{demo:true})
+  const server=await serve(app)
+  const {origin,hash}=new URL(server.url)
+  const headers={origin,authorization:'Bearer '+hash.slice(1)}
+  const upload=async body=>(await fetch(origin+'/importBook',{method:'POST',body,
+    headers:{...headers,'content-type':'application/octet-stream','x-book':encodeURIComponent(JSON.stringify({
+      topic,name:'测试教材.pdf',share:false}))}})).json()
+  const original=ref=>fetch(origin+'/original',{method:'POST',body:JSON.stringify(ref),
+    headers:{...headers,'content-type':'application/json'}})
+  try{
+    const item=await upload(data)
+    assert.equal(item.status,'saved')
+    const ref={topic,uid:item.uid,version:item.version,section:2}
+    const raw=new DatabaseSync(file(a))
+    try{raw.exec('UPDATE originals SET bytes=substr(bytes,1,50)')}finally{raw.close()}
+    assert.throws(()=>checkDatabase(file(a)),/INVALID_ORIGINAL_DIGEST/)
+    assert.equal((await original({...ref,topic:'其他课程'})).status,404)
+    assert.equal((await original(ref)).status,422)
+    assert.match((await app.handle('material',ref)).quote,/sample2/)
+    assert.equal((await upload(data.replaceAll('sample','edited'))).status,'conflict')
+    assert.equal((await original(ref)).status,422)
+    const restored=await upload(data)
+    assert.equal(restored.status,'duplicate')
+    assert.equal(restored.uid,item.uid)
+    assert.equal(restored.version,item.version)
+    const repaired=await original(ref)
+    assert.equal(repaired.status,200)
+    assert.deepEqual(Buffer.from(await repaired.arrayBuffer()),Buffer.from(data))
+    assert.equal((await app.handle('material',ref)).canQuote,false)
+    checkDatabase(file(a))
+  }finally{await server.close()}
 })
 test('PDF original streams only with the local session and permitted edition; pausing blocks the same link',async t=>{
   const {a}=setup(t)

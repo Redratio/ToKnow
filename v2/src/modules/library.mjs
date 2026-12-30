@@ -51,8 +51,11 @@ export function library({sql,transaction,view},catalog,policy,progress,readCold)
     function retain(id,version){
       if(!original)return
       sql('DELETE FROM cold_refs WHERE book=? AND edition=?').run(id,version)
-      if(!sql('SELECT 1 FROM originals WHERE digest=?').get(meta.fileHash))
-        sql('INSERT INTO originals VALUES(?,?)').run(meta.fileHash,original)
+      // Incoming bytes were verified above. Reimport can replace a corrupt
+      // local copy of this exact file without changing editions or grants.
+      sql(`INSERT INTO originals(digest,bytes) VALUES(?,?)
+        ON CONFLICT(digest) DO UPDATE SET bytes=excluded.bytes
+        WHERE originals.bytes<>excluded.bytes`).run(meta.fileHash,original)
       sql('INSERT OR IGNORE INTO book_originals VALUES(?,?,?)').run(id,version,meta.fileHash)
     }
     if(sharePages && (!share || !pages) || pages && (meta.format!=='pdf' ||
@@ -246,7 +249,7 @@ export function library({sql,transaction,view},catalog,policy,progress,readCold)
         try{bytes=readCold(item.fileHash)}
         catch(e){return {status:e.message==='TIER_OFFLINE'?'offline':'damaged'}}
       }
-      if(hash(bytes)!==item.fileHash)return skipped
+      if(hash(bytes)!==item.fileHash)return {status:'damaged'}
       if(!sql('PRAGMA query_only').get().query_only){
         const now=Date.now()
         try{sql('INSERT INTO original_usage VALUES(?,?) ON CONFLICT(digest) DO UPDATE SET seen=excluded.seen WHERE seen<?')

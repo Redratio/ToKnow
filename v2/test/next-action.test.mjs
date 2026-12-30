@@ -33,9 +33,21 @@ test('momentary requests carry only the declared constraints',()=>{
   assert.equal(parse('我有一个小时30分钟，现在先做什么？').minutes,90)
   assert.equal(parse('不太累，现在先做什么？').energy,'normal')
   assert.equal(parse('现在不累，先干啥').energy,'high')
-  assert.equal(parse('我没空，现在做什么').minutes,0)
+  for(const s of ['我没空','我没有空','我没有时间','我没时间'])assert.equal(parse(s+'，现在做什么')?.minutes,0,s)
+  for(const s of ['我不想做事','我想休息','我需要休息'])assert.equal(parse(s+'，现在做什么')?.energy,'rest',s)
+  for(const s of ['我不想休息','我不需要休息','我不是想休息'])assert.notEqual(parse(s+'，现在做什么')?.energy,'rest',s)
   assert.equal(parse('不参考档案，我该做什么？').fresh,true)
   for(const s of ['如果只有十分钟，现在做什么','/once 我只有10分钟，先做什么','下一个项目要做什么','测试一下，现在做什么？'])assert.equal(parse(s),undefined)
+})
+test('compound availability never uses just the last part of a number',()=>{
+  const src=readFileSync(new URL('../src/desk/bridge.js',import.meta.url),'utf8')
+  const parse=runInNewContext(src+'\nnextRequest',{window:{addEventListener(){}}})
+  for(const [span,minutes] of [
+    ['一个半小时',90],['两个半小时',150],['一个小时三十分钟',90],['一小时零五分钟',65],
+    ['1.5小时',90],['０．５小时',30],['半个小时',30],['1小时05分钟',65],['1440分钟',1440]
+  ])assert.equal(parse('我有'+span+'，现在先做什么？')?.minutes,minutes,span)
+  for(const span of ['1441分钟','10000分钟','一小时80分钟','10到20分钟','15分钟或半小时','-2小时','1.25分钟'])
+    assert.equal(parse('我有'+span+'，现在先做什么？')?.unclearTime,true,span)
 })
 test('importance is explicit and reversible; an imminent deadline wins over focus',async t=>{
   const {a,b,call,task,next,calls,db}=setup(t)

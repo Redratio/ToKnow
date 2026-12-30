@@ -9,6 +9,7 @@ import {fileURLToPath} from 'node:url'
 import {DatabaseSync} from 'node:sqlite'
 import {databaseName} from '../src/db/database.mjs'
 import {openStore} from '../src/store.mjs'
+import {checkDatabase} from '../src/maintenance/check.mjs'
 import {merge} from '../src/maintenance/merge.mjs'
 import {operation} from '../src/modules/approval.mjs'
 const topic='国家电网二批电工类考试'
@@ -137,6 +138,167 @@ test('shared row numbers and versions do not hide divergence or changed permissi
   const copy=fixture(t)
   copy.a.access.classify({uid:copy.uid,level:'sensitive',expectedEpoch:copy.a.access.epoch()})
   assert.equal(copy.preview().heldByKind.restricted,1)
+})
+for(const damage of ['missing head','gap','wrong current']){
+  test('broken daily history stays in the review copy: '+damage,t=>{
+    const {a,b,uid,side,preview,apply}=fixture(t)
+    b.daily.edit({uid,expectedVersion:1,detail:'已撤换的旧备注'})
+    b.daily.edit({uid,expectedVersion:2,detail:'替代内容'})
+    b.daily.create({category:'note',title:'完好的独立记录'})
+    const before=preview()
+    const raw=new DatabaseSync(join(side,databaseName))
+    try{
+      const sql=damage==='wrong current'?'UPDATE daily_entries SET current=0 WHERE version=3':
+        'DELETE FROM daily_entries WHERE version='+(damage==='gap'?2:3)
+      assert.equal(raw.prepare(sql).run().changes,1)
+    }finally{raw.close()}
+    assert.throws(()=>apply(before),/MERGE_STALE/)
+    assert.equal(a.daily.lookup(uid).version,1)
+    const plan=preview()
+    assert.equal(plan.heldByKind.daily,1)
+    assert.equal(plan.stats.daily,1)
+    assert.doesNotMatch(JSON.stringify(plan),/旧备注|替代内容/)
+    assert.equal(apply(plan).saved,1)
+    assert.equal(a.daily.lookup(uid).version,1)
+    assert.equal(a.daily.find({category:'note'}).items[0].title,'完好的独立记录')
+  })
+}
+for(const damage of ['topic','requestId','sourceId','expectedVersion','missing head','non-object']){
+  test('inconsistent learning revision cannot be replayed: '+damage,t=>{
+    const {a,b,root,side,preview,apply}=fixture(t)
+    b.save(lesson(1,'副本下一题'))
+    b.save(lesson(2,'副本末题'))
+    const before=preview()
+    const raw=new DatabaseSync(join(side,databaseName))
+    try{
+      if(damage==='missing head')raw.exec('DELETE FROM revisions WHERE version=3')
+      else if(damage==='non-object')raw.exec("UPDATE revisions SET payload='null' WHERE version=2")
+      else{
+        const row=raw.prepare('SELECT payload FROM revisions WHERE version=2').get()
+        const data=JSON.parse(row.payload)
+        if(damage==='topic')Object.assign(data,{topic:'无关课程',expectedVersion:0})
+        else data[damage]=damage==='expectedVersion'?0:'different-id'
+        raw.prepare('UPDATE revisions SET payload=? WHERE version=2').run(JSON.stringify(data))
+      }
+    }finally{raw.close()}
+    const plan=preview()
+    assert.equal(plan.heldByKind.learning,1)
+    assert.equal(plan.stats.learning,0)
+    assert.throws(()=>apply(before),/MERGE_STALE/)
+    assert.equal(apply(plan).saved,0)
+    assert.equal(a.resume({topic}).version,1)
+    assert.equal(a.resume({topic:'无关课程'}).version,0)
+    checkDatabase(join(root,'learning',databaseName))
+    assert.throws(()=>checkDatabase(join(side,databaseName)),/INVALID_REVISION_PAYLOAD|MISSING_CONTENT/)
+  })
+}
+for(const existing of [false,true]){
+  test('excluded conversation cannot reappear in a preference preview, existing='+existing,t=>{
+    const {a,b,preview,apply}=fixture(t)
+    if(existing){
+      const user='我喜欢简短回答'
+      a.archive({policy:'record',sourceId:'prior',conversationId:'keep',user,assistant:'收到'})
+      a.profile.fromTurn('prior',user)
+    }
+    const user='我喜欢详细回答'
+    b.archive({policy:'record',sourceId:'excluded-source',conversationId:'skip-thread',user,assistant:'收到'})
+    b.profile.fromTurn('excluded-source',user)
+    const initial=preview()
+    assert.equal(initial.questions.length,1)
+    a.exclude('skip-thread')
+    const plan=preview()
+    assert.ok(!JSON.stringify(plan).includes(user))
+    assert.equal(plan.questions.length,0)
+    assert.throws(()=>apply(initial,'1'),/MERGE_STALE/)
+    assert.equal(apply(plan).saved,0)
+    assert.equal(a.profile.recall({scope:'通用',facet:'回答详略'}).items[0]?.statement,existing?'我喜欢简短回答':undefined)
+  })
+}
+test('a malformed transcript stays held without blocking unrelated records',t=>{
+  const {a,b,side,preview,apply}=fixture(t)
+  b.archive({policy:'record',sourceId:'invalid',conversationId:'demo',user:'模拟内容',assistant:'好。'})
+  b.daily.create({category:'note',title:'未受影响的笔记'})
+  const raw=new DatabaseSync(join(side,databaseName))
+  try{raw.exec("UPDATE transcripts SET messages='[null]' WHERE source_id='invalid'")}finally{raw.close()}
+  const plan=preview()
+  assert.equal(plan.heldByKind.turn,1)
+  assert.equal(apply(plan).saved,1)
+  assert.ok(!a.objects.locate('turn','invalid'))
+  assert.equal(a.daily.find({category:'note'}).items[0].title,'未受影响的笔记')
+})
+test('a confirmed desk correction remains selectable without replaying the private excerpt as a turn',t=>{
+  const {a,b,preview,apply}=fixture(t)
+  const key={scope:'通用',facet:'回答详略'}
+  for(const db of [a,b]){
+    const user='我喜欢简短回答'
+    db.archive({policy:'record',sourceId:'old',conversationId:'chat',user,assistant:'收到'})
+    db.profile.fromTurn('old',user)
+  }
+  const correction='我喜欢详细回答'
+  assert.equal(b.profile.revise({...key,layer:'长期',action:'replace',version:1,text:correction}).status,'saved')
+  const plan=preview()
+  assert.equal(plan.questions.length,1)
+  assert.equal(plan.questions[0].incoming,correction)
+  assert.equal(plan.stats.turn,0)
+  assert.equal(apply(plan,'1').saved,1)
+  assert.equal(a.profile.recall(key).items[0].statement,correction)
+})
+test('excluding a receipt before approval holds the associated study change',t=>{
+  const {a,b,preview,apply}=fixture(t)
+  const change=lesson(1,'依赖对话的新题')
+  b.save(change)
+  b.archive({policy:'record',sourceId:'codex:excluded',conversationId:'excluded-lesson',
+    user:'记录题面',assistant:'确认'},new Map(),[change.requestId])
+  const initial=preview()
+  assert.equal(initial.stats.learning,1)
+  a.exclude('excluded-lesson')
+  const plan=preview()
+  assert.equal(plan.stats.learning,0)
+  assert.equal(plan.heldByKind.learning,1)
+  assert.throws(()=>apply(initial),/MERGE_STALE/)
+  assert.equal(apply(plan).saved,0)
+  assert.equal(a.resume({topic}).version,1)
+})
+test('a competing writer prevents approval without leaving receipts or partial edits',t=>{
+  const {a,b,uid,root,preview,apply}=fixture(t)
+  b.daily.edit({uid,expectedVersion:1,detail:'副本新增说明'})
+  const plan=preview()
+  const writer=new DatabaseSync(join(root,'learning',databaseName))
+  try{
+    writer.exec('BEGIN IMMEDIATE')
+    assert.throws(()=>apply(plan),error=>error.errcode===5)
+    assert.equal(a.daily.lookup(uid).version,1)
+    assert.equal(writer.prepare('SELECT count(*) n FROM merge_receipts').get().n,0)
+    writer.exec('ROLLBACK')
+  }finally{writer.close()}
+  a.daily.edit({uid,expectedVersion:1,detail:'本机继续编辑'})
+  assert.throws(()=>apply(plan),/MERGE_STALE/)
+  assert.equal(a.daily.lookup(uid).detail,'本机继续编辑')
+  assert.equal(preview().questions.length,1)
+})
+test('failed final validation rolls back all writes and receipts and permits a clean retry',t=>{
+  const {a,b,uid,root,preview,apply}=fixture(t)
+  const project=a.projects.create({kind:'project',name:'模拟项目'}).uid
+  const {draft}=a.projectMemory.history({project})
+  const value='原稿'
+  a.projectMemory.saveDraft({...draft,project,value,start:0,end:2})
+  b.daily.edit({uid,expectedVersion:1,detail:'另一端的说明'})
+  b.archive({policy:'record',sourceId:'pending',conversationId:'trial',user:'演示问句',assistant:'演示回答'})
+  const plan=preview()
+  const raw=new DatabaseSync(join(root,'learning',databaseName))
+  try{
+    raw.exec('UPDATE project_drafts SET tail=3')
+    assert.throws(()=>apply(plan),/INVALID_PROJECT_DRAFT/)
+    assert.equal(raw.prepare('SELECT count(*) n FROM merge_receipts').get().n,0)
+    assert.equal(raw.prepare('SELECT body FROM project_drafts').get().body,value)
+    assert.equal(a.daily.lookup(uid).version,1)
+    assert.ok(!a.objects.locate('turn','pending'))
+    raw.exec('UPDATE project_drafts SET tail=2')
+  }finally{raw.close()}
+  assert.equal(apply(preview()).saved,2)
+  assert.equal(a.daily.lookup(uid).detail,'另一端的说明')
+  assert.equal(apply(preview()).saved,0)
+  checkDatabase(join(root,'learning',databaseName))
 })
 test('restrictions and pause prevent disclosure or importing hidden records',t=>{
   const {a,b,uid,preview,apply}=fixture(t)

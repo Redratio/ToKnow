@@ -224,3 +224,46 @@ test('no send on recording opt-out or pause, no silent model downgrade',async t=
   assert.equal((await ask(a,'问题')).paused,true)
   assert.equal(calls.length,2)
 })
+
+test('a suspended most recent draft never falls back to an older same-name project',async t=>{
+  const {a,b,db,ask,call,calls}=setup(t)
+  assert.equal((await ask(b,'较早的同名项目')).archive,'saved')
+  const {draft}=await call('projectHistory',{project:a})
+  const value='最近未发送的草稿'
+  const q={project:a,...draft,value,start:1,end:2}
+  const saved=await call('projectDraft',q)
+  const last=()=>call('lastProject',{})
+  assert.equal((await last()).items[0].uid,a)
+  assert.equal(db.projects.edit({uid:a,state:'paused',expectedRevision:1}).status,'saved')
+  assert.deepEqual((await last()).items,[])
+  assert.equal((await call('projectHistory',{project:a})).draft,undefined)
+  assert.equal((await call('projectHistory',{project:b})).draft.value,undefined)
+  assert.equal(db.projects.edit({uid:a,state:'active',expectedRevision:2}).status,'saved')
+  assert.equal((await last()).items[0].uid,a)
+  assert.equal((await call('projectHistory',{project:a})).draft.value,value)
+  assert.equal((await call('projectDraft',{...q,revision:saved.revision,value:'先前窗口'})).status,'conflict')
+  assert.doesNotMatch(JSON.stringify(calls),/最近未发送的草稿/)
+})
+test('an in-flight answer cannot clear a later draft from a second writer',async t=>{
+  const {a,b,root,call,control,calls}=setup(t)
+  const second=reopenDraftStore(root,'learning')
+  try{
+    const {draft}=await call('projectHistory',{project:a})
+    const prompt='第一窗口的问题'
+    const q={project:a,...draft,value:prompt,start:0,end:0}
+    const saved=await call('projectDraft',q)
+    assert.equal(saved.status,'saved')
+    const latest={...q,value:'第二窗口的新输入',start:2,end:6,revision:saved.revision}
+    control.wait=()=>{
+      assert.equal(second.projectMemory.saveDraft(latest).status,'saved')
+    }
+    const reply=await call('projectAsk',{project:a,head:0,since:0,text:prompt,draftRevision:saved.revision})
+    assert.equal(reply.archive,'saved')
+    assert.equal(reply.draftRevision,undefined)
+    const {project,...expected}=latest
+    assert.deepEqual((await call('projectHistory',{project})).draft,{...expected,revision:saved.revision+1})
+    assert.equal((await call('projectHistory',{project:b})).draft.value,undefined)
+    assert.doesNotMatch(JSON.stringify(calls),/第二窗口的新输入/)
+    assert.equal((await call('projectDraft',{...latest,value:'',start:0,end:0})).status,'conflict')
+  }finally{second.close()}
+})

@@ -21,6 +21,25 @@ function setup(t) {
 }
 const rows=(path,name)=>readFileSync(join(path,name+'.jsonl'),'utf8').trim().split('\n').filter(Boolean).map(JSON.parse)
 
+test('logical exports include project identity without unsent local draft contents',async t=>{
+  const {s,save}=setup(t)
+  const project=s.projects.create({kind:'project',name:'隔离导出'}).uid
+  const {draft}=s.projectMemory.history({project})
+  const value='LOCAL_UNSENT_MARKER_703'
+  assert.equal(s.projectMemory.saveDraft({project,...draft,value,start:1,end:3}).status,'saved')
+  for(const gzip of [false,true]){
+    const {path}=await save({gzip})
+    let found=false
+    for(const name of readdirSync(path).filter(n=>n.includes('.jsonl'))){
+      const file=readFileSync(join(path,name))
+      const text=(name.endsWith('.gz')?gunzipSync(file):file).toString('utf8')
+      assert.ok(!text.includes(value),name)
+      if(name.startsWith('annotations'))found=text.includes(project)
+    }
+    assert.ok(found)
+  }
+  assert.equal(s.projectMemory.history({project}).draft.value,value)
+})
 test('portable history has stable references, evidence, receipts, restrictions and single-copy media',async t=>{
   const {s,save}=setup(t)
   const bytes=pattern(),digest=fingerprint(bytes)

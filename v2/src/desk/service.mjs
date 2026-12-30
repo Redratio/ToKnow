@@ -103,7 +103,9 @@ const schema={
 function dated(day,time){
   if(!time) return day
   const stamp=day+'T'+time+':00',d=new Date(stamp),offset=-d.getTimezoneOffset()
-  if(!Number.isFinite(offset)||d.getHours()!==Number(time.slice(0,2))||d.getDate()!==Number(day.slice(-2))) throw Error('Invalid clock time')
+  // A spring-forward gap can move the minutes without changing the hour.
+  if(!Number.isFinite(offset)||d.getHours()!==Number(time.slice(0,2))||
+    d.getMinutes()!==Number(time.slice(3,5))||d.getDate()!==Number(day.slice(-2)))throw Error('Invalid clock time')
   return stamp+(offset>=0?'+':'-')+[Math.floor(Math.abs(offset)/60),Math.abs(offset)%60].map(x=>String(x).padStart(2,'0')).join(':')
 }
 
@@ -319,11 +321,14 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
         !store.forAssistant('local').resume({topic:draft.topic}).version))return {revision,restricted:true}
       const last=draft.anchor&&summary(draft.anchor)
       const picture=draft.picture && draft.picture!==last?.uid?summary(draft.picture):undefined
-      const reader=draft.reader && store.library.read(draft.reader).quote?draft.reader:undefined
-      const ref=draft.citation,r=ref&&store.library.forAssistant().read(ref)
+      // A damaged locator must not prevent recovery of the rest of the draft.
+      const position=draft.reader&&materialRef.safeParse(draft.reader).data
+      const reader=position&&store.library.read(position).quote?position:undefined
+      const ref=draft.citation&&materialRef.safeParse(draft.citation).data
+      const r=ref&&store.library.forAssistant().read(ref)
       const citation=r?.quote?{...ref,title:r.title,heading:r.heading,page:r.page}:undefined
       return {revision,last,picture,draft:{text:draft.text,images:draft.images,reader,folded:draft.folded,citation,omitRecall:draft.omitRecall,
-        topic:draft.topic,version:draft.version},unavailable:!!((ref&&!citation)||(draft.reader&&!reader))}
+        topic:draft.topic,version:draft.version},unavailable:!!((draft.citation!=null&&!citation)||(draft.reader!=null&&!reader))}
     }
     if(action==='recent'){
       const items=[],rows=store.deskState.recent(q.before)

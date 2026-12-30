@@ -88,7 +88,7 @@ function drawTray(){
 function clearAttachments(){pictures=[];citation=null;previousTurn=null;drawTray()}
 async function attach(files){
   if(review)return notice('当前只读，未导入。')
-  if(busy||loadingImages||restoring||!ready&&!paused||modal.open||!files.length)return
+  if(busy||loadingImages||restoring||!ready&&!paused||modal.open||$('globalHelper')||!files.length)return
   if(files.some(f=>/\.(pdf|txt|md)$/i.test(f.name))){
     if(files.length!==1)return notice('每次导入一本教材，图片请单独发送。')
     return importBook(files[0])
@@ -116,7 +116,7 @@ async function attach(files){
 $('attach').onclick=()=>$('files').click()
 $('files').onchange=e=>{attach([...e.target.files]);e.target.value=''}
 document.addEventListener('paste',e=>{
-  if(!modal.open&&e.clipboardData.files.length){e.preventDefault();attach([...e.clipboardData.files])}
+  if(!modal.open&&!$('globalHelper')&&e.clipboardData.files.length){e.preventDefault();attach([...e.clipboardData.files])}
 })
 document.addEventListener('dragover',e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault()})
 document.addEventListener('drop',e=>{
@@ -222,7 +222,9 @@ async function importBook(file){
   open('导入教材',node('strong',file.name),current?node('p','用于「'+current+'」'):label,
     node('small','原件存入个人库，完整换机会携带。'+(current?'':'备课会允许模型按需读取书名、来源和文字摘录。联网查询只用上方主题，请去掉个人信息。')),permissions,submit)
 }
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!modal.open&&!panel.hidden)foldReader()})
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&!e.isComposing&&!e.defaultPrevented&&!panel.hidden&&!document.querySelector('dialog[open]'))foldReader()
+})
 function browse(uid,title){
   if(paused)return
   const topic=study?.topic??readingRef?.topic
@@ -345,7 +347,7 @@ async function readSection(target){
   else try{
     const saved=await fetch('/original',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify(ref)})
     if(saved.status===503)hint.textContent='原件在外接盘。可继续读正文，接回后重开本节。'
-    if(saved.status===422)hint.textContent='原件未通过校验，请核对备份。仍可阅读正文。'
+    if(saved.status===422)hint.textContent='原件未通过校验。可重新导入同版原件或核对备份，正文仍可阅读。'
     if(saved.ok&&id===generation){
       const blob=await saved.blob()
       if(id===generation)await render(blob)

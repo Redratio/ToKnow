@@ -39,7 +39,7 @@ function cursor(){
 }
 async function saveDesk(beforeSend){
   clearTimeout(saveTimer)
-  if(!ready||paused||!dirty||saving||restoring||conflict||(busy&&!beforeSend)||loadingImages)return
+  if(composing||!ready||paused||!dirty||saving||restoring||conflict||(busy&&!beforeSend)||loadingImages)return
   const seq=serial,epoch=privacyGeneration,snapshot=[...pictures]
   const body={...cursor(),text:text.value,omitRecall,topic:study?.topic,version:study?.version,anchor,
     citation:citation?locator(citation):undefined,
@@ -163,7 +163,7 @@ function suggest(edited=false){
   semanticPending=false
   if(edited&&!text.value.trim())omitRecall=false
   box.hidden=true
-  if(review||!ready||paused||restoring||busy||hasAttachments()||!text.value.trim()||projectCommand(text.value)||nextRequest(text.value))return
+  if(composing||review||!ready||paused||restoring||busy||hasAttachments()||!text.value.trim()||projectCommand(text.value)||nextRequest(text.value))return
   if(omitRecall){
     box.replaceChildren(node('span','本次不带历史'),button('恢复',()=>setOmission(false)))
     box.hidden=false

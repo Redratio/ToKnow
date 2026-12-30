@@ -27,6 +27,8 @@ function draftWriter(project,initial,warn){
   let local=saved,timer,pending,blocked=false,conflict=false
   const writer={
     get data(){return local},
+    matches(draft){return revision===draft.revision&&epoch===draft.epoch},
+    onWarning(handler){warn=handler},
     get revision(){return conflict||blocked||saved!==local?undefined:revision},
     change(next,immediate){
       if(local.value!==next.value||local.start!==next.start||local.end!==next.end){
@@ -68,6 +70,16 @@ function draftWriter(project,initial,warn){
     return pending
   }
   return writer
+}
+// The same dialog can host many project views before it closes. Register a
+// single listener and release each saved writer without retaining those views.
+function releaseProjectDrafts(){
+  for(const [project,writer] of projectDrafts){
+    writer.onWarning(()=>{})
+    Promise.resolve(writer.flush()).then(()=>{
+      if(!writer.unsaved&&projectDrafts.get(project)===writer)projectDrafts.delete(project)
+    })
+  }
 }
 window.addEventListener('pagehide',()=>{for(const writer of projectDrafts.values())writer.flush()})
 window.addEventListener('visibilitychange',()=>{
@@ -209,21 +221,31 @@ async function showProject(item,resume=false,action){
   function showPriority(value){
     $('heading').textContent=projectLabel(item)+(value?' · 重点':'')
   }
-  let jumping=false,writer
+  const comparison=node('div')
+  comparison.setAttribute('role','status')
+  comparison.hidden=true
+  let jumping=false,writer,composing=false
   function remember(event){
-    if(!writer||editing||jumping||paused||!live())return
+    if(composing||!writer||editing||jumping||paused||!live())return
+    writer.view={direction:input.selectionDirection,top:input.scrollTop,left:input.scrollLeft}
     return writer.change({value:input.value,start:input.selectionStart,end:input.selectionEnd},
       !event||event.type==='blur'||!input.value)
   }
   function restore(){
     const draft=writer?.data
     input.value=draft?.value??''
-    if(draft)input.setSelectionRange(draft.start,draft.end)
+    const view=writer?.view
+    if(draft)input.setSelectionRange(draft.start,draft.end,view?.direction)
+    if(view){
+      input.scrollTop=view.top
+      input.scrollLeft=view.left
+    }
   }
   function toggleJump(){
     if(working||editing)return
     remember()
     jumping=!jumping
+    comparison.hidden=jumping||!comparison.childNodes.length
     jump.dataset.switching=jumping?'yes':''
     jump.textContent=jumping?'返回原稿':'项目'
     carry.disabled=decision.disabled=earlier.disabled=jumping
@@ -258,34 +280,54 @@ async function showProject(item,resume=false,action){
     focus.hidden=false
     focus.scrollIntoView({block:'nearest'})
   }
-  open(projectLabel(item),rule,ideas,pins.el,earlier,box,focus,input,status,actions)
+  open(projectLabel(item),rule,ideas,pins.el,earlier,box,focus,input,comparison,status,actions)
   const live=()=>box.isConnected&&modal.open
   function warnDraft(message,compare=false){
     if(!live())return
-    status.textContent=message
-    if(!compare)return
-    status.append(button('比较草稿',async()=>{
-      if(editing||jumping||working||paused)return
-      const other=await api('projectHistory',{project})
-      if(!live()||paused||!other.draft||editing||jumping||working)return
-      const choose=async keepLocal=>{
-        if(!live()||paused||working||editing||jumping)return
-        writer=draftWriter(project,other.draft,warnDraft)
+    if(!compare){status.textContent=message;return}
+    comparison.hidden=jumping
+    const available=()=>live()&&!paused&&!working&&!editing&&!jumping&&!composing
+    const readVersion=async control=>{
+      if(!available()||!control.isConnected)return
+      const controls=comparison.querySelectorAll('button')
+      for(const b of controls)b.disabled=true
+      let result
+      try{result=await api('projectHistory',{project})}
+      catch{ /* Preserve local text on a failed or unreadable comparison. */ }
+      finally{for(const b of controls)b.disabled=false}
+      if(!available()||!control.isConnected)return
+      const draft=result?.draft
+      if(!draft||draft.revision&&draft.value===undefined){
+        warnDraft('无法核对已存草稿，当前输入已保留。',true)
+        return
+      }
+      return draft
+    }
+    comparison.replaceChildren(node('small',message),button('比较草稿',async event=>{
+      const other=await readVersion(event.currentTarget)
+      if(!other)return
+      const choose=async(keepLocal,control)=>{
+        const original=input.value
+        const latest=await readVersion(control)
+        if(!latest)return
+        if(original!==input.value||latest.revision!==other.revision||latest.epoch!==other.epoch){
+          warnDraft('草稿或权限已变化，输入已保留，请重新比较。',true)
+          return
+        }
+        writer=draftWriter(project,latest,warnDraft)
         projectDrafts.set(project,writer)
         status.textContent=''
+        comparison.replaceChildren()
+        comparison.hidden=true
         if(keepLocal)await remember()
         else restore()
         if(live())input.focus()
       }
-      status.replaceChildren(node('small','本机已保存的版本'),node('pre',other.draft.value||'（空）'),
-        button('用已存版替换输入',()=>choose(false)),button('用当前输入覆盖已存版',()=>choose(true)))
+      comparison.replaceChildren(node('small','本机已保存的版本'),node('pre',other.value||'（空）'),
+        button('用已存版替换输入',e=>choose(false,e.currentTarget)),button('用当前输入覆盖已存版',e=>choose(true,e.currentTarget)))
     }))
   }
-  modal.addEventListener('close',async()=>{
-    if(!writer)return
-    await writer.flush()
-    if(!writer.unsaved&&projectDrafts.get(project)===writer)projectDrafts.delete(project)
-  },{once:true})
+  modal.addEventListener('close',releaseProjectDrafts,{once:true})
   function render(r){
     const line=node('article')
     if(r.kind==='decision')line.append(node('small',r.prompt?'已确认约定 · '+r.prompt:'已清除约定'))
@@ -308,6 +350,9 @@ async function showProject(item,resume=false,action){
       status.textContent='原文保存在项目内。旧对话默认仅供你查看。'
       if(resume&&r.items.length)setCarry()
       writer=prior?.unsaved?prior:draftWriter(project,r.draft,warnDraft)
+      // Never apply an earlier viewport to another window's revised draft.
+      if(writer===prior)writer.onWarning(warnDraft)
+      else if(prior?.matches(r.draft))writer.view=prior.view
       projectDrafts.set(project,writer)
       if(writer.unsaved)warnDraft('当前窗口有未同步草稿。',true)
       restore()
@@ -396,8 +441,11 @@ async function showProject(item,resume=false,action){
     }catch{status.textContent='处理未完成，请重新打开核对，输入已保留。'}
     finally{if(live()){lock(false);input.focus()}}
   }
+  // Selection changes during composition also contain the unconfirmed candidate.
+  input.addEventListener('compositionstart',()=>{composing=true})
+  input.addEventListener('compositionend',()=>{composing=false;remember()})
   input.oninput=input.onselect=input.onblur=remember
-  input.onselectionchange=remember
+  input.onscroll=input.onselectionchange=remember
   input.onkeydown=e=>{if(!editing&&e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();submit()}}
   await Promise.all([load(),listIdeas(),pins.load()])
   if(action&&live()&&!working)jump.resumeAction(action)

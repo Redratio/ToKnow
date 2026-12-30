@@ -1,27 +1,54 @@
+// Parse the entire stated duration. A range or an invalid quantity must not
+// silently become a shorter duration or fall through to a model request.
+function availableMinutes(prefix){
+  const span=/([\d.]+|[零一二两三四五六七八九十百千万]+|半)\s*(个半小时|个?小时|分钟)/.exec(prefix)
+  if(!span)return
+  const before=prefix.slice(0,span.index)
+  if(/[\d.零一二两三四五六七八九十百千万半]\s*$|[-~至到负]\s*$|小时|分钟/.test(before))return
+  function amount(s){
+    if(/^\d+(?:\.\d+)?$/.test(s))return Number(s)
+    const digit=c=>'零一二三四五六七八九'.indexOf(c.replace('两','二'))
+    if(/^[零一二两三四五六七八九]$/.test(s))return digit(s)
+    const parts=/^([一二两三四五六七八九]?)十([一二三四五六七八九]?)$/.exec(s)
+    if(!parts)return NaN
+    return (parts[1]?digit(parts[1]):1)*10+(parts[2]?digit(parts[2]):0)
+  }
+  const hours=span[2].endsWith('小时')
+  const n=span[1]==='半'?0.5:amount(span[1])
+  let minutes=n*(hours?60:1)
+  let tail=prefix.slice(span.index+span[0].length)
+  if(span[2]==='个半小时'){
+    if(!Number.isInteger(n))return
+    minutes+=30
+  }else if(hours&&Number.isInteger(n)){
+    const extra=/^\s*零?(\d{1,2}|[一二两三四五六七八九十]{1,3})\s*分钟/.exec(tail)
+    if(extra){
+      const m=amount(extra[1])
+      if(m>=60)return
+      minutes+=m
+      tail=tail.slice(extra[0].length)
+    }
+  }
+  if(/分钟|小时|^\s*半/.test(tail))return
+  if(Number.isInteger(minutes)&&minutes>=0&&minutes<=1440)return minutes
+}
+
 function nextRequest(value){
   const s=value.trim().normalize('NFKC')
   if(s.length>100||/不记录|暂停记录|\/|不要建议|不想问|如果|假设|比如|测试|「|」|“|”/.test(s))return
   const match=/^(.*?)(?:我)?(?:现在|今天|这会儿)?(?:最)?(?:适合|应该|该|可以|能|建议我)?(?:先|接着|优先)?(?:做|干|推进)(?:点|些|哪件事)?(?:什么|啥)(?:比较)?(?:好|合适|呢)?[?。!]*$/u.exec(s)
   if(!match)return
   const prefix=match[1]
-  if(prefix&&!/分钟|小时|没空|没时间|有空|精力|休息|累|疲惫|精神|状态|不参考|忽略档案/.test(prefix))return
+  if(prefix&&!/分钟|小时|没有?(?:空|时间)|有空|精力|休息|不想做事|累|疲惫|精神|状态|不参考|忽略档案/.test(prefix))return
   if(/学习|开发|代码|项目|练习|一道|题目|预算|定时|提醒|明天|昨天|[？?]/.test(prefix))return
   const hints={}
   if(/不参考|忽略档案/.test(prefix))hints.fresh=true
-  const span=/(\d{1,3}|半|[一二两三四五六七八九十]{1,3})\s*(分钟|个?小时)/.exec(prefix)
-  if(/没空|没时间/.test(prefix))hints.minutes=0
-  else if(span){
-    const digit=c=>'零一二三四五六七八九'.indexOf(c?.replace('两','二'))
-    const [left,right]=span[1].split('十')
-    const n=span[1]==='半'?0.5:/^\d+$/.test(span[1])?Number(span[1]):
-      right===undefined?digit(left):(left?digit(left):1)*10+(right?digit(right):0)
-    const tail=prefix.slice(span.index+span[0].length)
-    const extra=span[2].endsWith('小时')&&/^\s*(?:零)?(\d{1,2})\s*分钟/.exec(tail)
-    const minutes=n*(span[2].endsWith('小时')?60:1)+(extra?Number(extra[1]):0)
-    if(!Number.isInteger(minutes)||minutes<0||minutes>1440)return
-    hints.minutes=minutes
+  if(/没有?(?:空|时间)/.test(prefix))hints.minutes=0
+  else if(/分钟|小时/.test(prefix)){
+    hints.minutes=availableMinutes(prefix)
+    if(hints.minutes===undefined)return {unclearTime:true}
   }
-  if(/想休息|需要休息|不想做事/.test(prefix)&&!/不想休息/.test(prefix))hints.energy='rest'
+  if(/想休息|需要休息|不想做事/.test(prefix.replace(/不(?:是)?(?:想|需要)休息/g,'')))hints.energy='rest'
   else if(/不累|状态不错|精力充沛|精神很好|精力很好/.test(prefix))hints.energy='high'
   else if(/不太累|不怎么累/.test(prefix))hints.energy='normal'
   else if(/累|疲惫|没什么精神|精力不足|状态差|精力差/.test(prefix))hints.energy='low'
@@ -50,7 +77,19 @@ function globalHelper(query=''){
   input.setAttribute('aria-label','全局助手输入')
   dialog.append(row,input,submit,out)
   document.body.append(dialog)
-  dialog.onclose=()=>dialog.remove()
+  // Chromium can collapse the selection while restoring focus to a parent dialog.
+  const origin=document.activeElement
+  const selection=origin instanceof HTMLTextAreaElement?{
+    value:origin.value,start:origin.selectionStart,end:origin.selectionEnd,
+    direction:origin.selectionDirection,top:origin.scrollTop,left:origin.scrollLeft
+  }:null
+  dialog.onclose=()=>{
+    dialog.remove()
+    if(!selection||paused||document.activeElement!==origin||origin.value!==selection.value)return
+    origin.setSelectionRange(selection.start,selection.end,selection.direction)
+    origin.scrollTop=selection.top
+    origin.scrollLeft=selection.left
+  }
   dialog.showModal()
   input.focus()
   input.onkeydown=e=>{
@@ -66,6 +105,10 @@ function globalHelper(query=''){
     const current=()=>dialog.open&&!paused&&turn===id
     if(intent?.note!==undefined)return sendIdea(intent,input,out)
     const next=nextRequest(s)
+    if(next?.unclearTime){
+      out.textContent='请给出一个明确的可用时长，例如“我有十五分钟，现在先做什么？”。没有发送到模型。'
+      return
+    }
     const date=next?iso():globalDay(s)
     if(!date){
       out.textContent='可以问“明天有什么安排”“先做什么”，或把想法记到指定项目。没有发送到模型。'

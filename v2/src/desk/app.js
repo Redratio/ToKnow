@@ -426,10 +426,16 @@ $('backlog').onclick=()=>{
   open('逾期与未定',list,more);load()
 }
 window.addEventListener('keydown',e=>{
-  if(e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.isComposing&&e.code==='KeyM'){
+  if(e.isComposing||e.defaultPrevented||$('globalHelper'))return
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){
+    e.preventDefault()
+    search()
+    return
+  }
+  if(e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&e.code==='KeyM'){
     e.preventDefault();$('jot').click()
   }
-  if(e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.isComposing&&e.code==='KeyN'){
+  if(e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&e.code==='KeyN'){
     e.preventDefault()
     quickTask()
   }
@@ -469,7 +475,24 @@ $('completed').onclick=()=>{
 }
 function put(value){text.value=value;text.dispatchEvent(new Event('input'));text.focus()}
 $('reuse').onclick=()=>{if(text.value.trim()){notice('输入框里还有内容，请先保存或发送。');return}put(study.draft)}
-text.oninput=()=>{text.rows=Math.min(8,Math.max(2,text.value.split('\n').length+Math.floor(text.value.length/55)));changed();suggest(true)}
+// Chromium emits input events with provisional IME text before compositionend.
+let composing=false
+text.addEventListener('compositionstart',()=>{
+  if(dirty)flushDesk()
+  composing=true
+  suggest()
+})
+text.addEventListener('compositionend',()=>{
+  composing=false
+  changed()
+  suggest(true)
+})
+text.oninput=()=>{
+  text.rows=Math.min(8,Math.max(2,text.value.split('\n').length+Math.floor(text.value.length/55)))
+  if(composing)return
+  changed()
+  suggest(true)
+}
 $('save').onclick=async()=>{
   if(!text.value.trim()){notice('先写下你的思路。');text.focus();return}
   const attempt=text.value
@@ -627,6 +650,5 @@ function search(){
   input.oninput=()=>{clearTimeout(timer);timer=setTimeout(()=>run(),200)}
 }
 $('find').onclick=search
-window.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();search()}})
 window.addEventListener('focus',()=>{if(!busy&&!modal.open)refresh()})
 window.addEventListener('beforeunload',e=>{if(dirty||saving||busy||loadingImages||previousTurn||(paused||conflict||unsaved)&&(text.value.trim()||hasAttachments())){e.preventDefault();e.returnValue=true}})

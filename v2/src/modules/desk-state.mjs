@@ -2,6 +2,18 @@ import {captureImage,imageInput,fingerprint} from '../images.mjs'
 import {recordingIntent,likelySensitive} from '../core/privacy.mjs'
 
 const safe=text=>recordingIntent(text)==='normal'&&!likelySensitive(text)
+// JSON parse errors can include fragments of the unsent draft. Keep the same
+// structural limits and redacted error for restore, navigation and backups.
+export function parseDeskDraft(payload){
+  if(payload===null)return {text:'',images:[]}
+  let draft
+  try{draft=JSON.parse(payload)}catch{throw Error('INVALID_DESK_STATE')}
+  if(typeof draft?.text!=='string'||draft.text.length>16000||!Array.isArray(draft.images)||
+    draft.images.length>4||draft.images.some(d=>typeof d!=='string'||!/^[a-f0-9]{64}$/.test(d)))
+    throw Error('INVALID_DESK_STATE')
+  return draft
+}
+
 export function deskState({sql,view,transaction},policy){
   const state=()=>sql('SELECT revision,payload FROM desk_state WHERE id=1').get()
   const enabled=()=>!policy.guard.paused() && policy.kindRules().find(r=>r.kind==='turn').allow.store
@@ -14,18 +26,31 @@ export function deskState({sql,view,transaction},policy){
   function load(){
     return view(()=>{
       const {revision,payload}=state()
-      if(!enabled()||!payload)return {revision}
-      const draft=JSON.parse(payload)
+      if(!enabled()||payload===null)return {revision}
+      const draft=parseDeskDraft(payload)
+      const decoded=new Map()
+      let total=0
       const images=draft.images.map(digest=>{
-        const bytes=Buffer.from(sql('SELECT bytes FROM desk_images WHERE digest=?').get(digest).bytes)
+        const existing=decoded.get(digest)
+        if(existing){
+          if((total+=existing.size)>32*1024*1024)throw Error('INVALID_DRAFT_SIZE')
+          return {...existing}
+        }
+        const row=sql('SELECT bytes FROM desk_images WHERE digest=?').get(digest)
+        if(!row)throw Error('MISSING_DRAFT_IMAGE')
+        if((total+=row.bytes.length)>32*1024*1024)throw Error('INVALID_DRAFT_SIZE')
+        const bytes=Buffer.from(row.bytes)
         if(fingerprint(bytes)!==digest)throw Error('INVALID_DRAFT_IMAGE')
-        return {digest,url:imageInput(bytes).url,size:bytes.length}
+        const image={digest,url:imageInput(bytes).url,size:bytes.length}
+        decoded.set(digest,image)
+        return image
       })
       return {revision,draft:{...draft,images}}
     })
   }
   function save({revision,images=[],...data}){
     if(!enabled())return {status:'skipped'}
+    if(typeof data.text!=='string'||data.text.length>16000||images.length>4)throw Error('INVALID_DESK_STATE')
     const buffer={images:new Map(),size:0}
     const blocked=!safe(data.text)
     const refs=blocked?[]:images.map(p=>{
@@ -37,8 +62,10 @@ export function deskState({sql,view,transaction},policy){
     return transaction(()=>{
       if(!enabled())return {status:'skipped'}
       if(state().revision!==revision)return {status:'conflict'}
+      // Only a freshly supplied and validated image can repair a damaged copy.
       for(const [digest,img] of buffer.images)
-        sql('INSERT OR IGNORE INTO desk_images VALUES(?,?)').run(digest,img.bytes)
+        sql('INSERT INTO desk_images VALUES(?,?) ON CONFLICT(digest) DO UPDATE SET bytes=excluded.bytes '+
+          'WHERE desk_images.bytes<>excluded.bytes').run(digest,img.bytes)
       let total=0
       for(const digest of refs){
         const row=sql('SELECT length(bytes) AS size FROM desk_images WHERE digest=?').get(digest)
@@ -73,7 +100,7 @@ export function deskState({sql,view,transaction},policy){
   function position(){
     return view(()=>{
       if(!enabled())return {}
-      const {anchor,picture,reader,folded,topic,version}=JSON.parse(state().payload??'{}')
+      const {anchor,picture,reader,folded,topic,version}=parseDeskDraft(state().payload)
       return {anchor,picture,reader,folded,topic,version}
     })
   }

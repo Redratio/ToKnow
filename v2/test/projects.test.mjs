@@ -140,8 +140,23 @@ test('project permission only narrows source consent and retention cascades',t=>
   assert.equal(store.retention.forget(ref.uid,store.retention.inspect(ref.uid).confirmation).status,'removed_from_live_store')
   checkDatabase(file)
 })
+test('restore validation checks project caret bounds using UTF-16 units',t=>{
+  const {store,file,a}=fixture(t)
+  const {draft}=store.projectMemory.history({project:a})
+  const value='📘'.repeat(8000)
+  assert.equal(store.projectMemory.saveDraft({project:a,...draft,value,start:15998,end:16000}).status,'saved')
+  checkDatabase(file)
+  const raw=new DatabaseSync(file)
+  try{
+    // Keep the table constraints valid but move the selection beyond a shortened body.
+    raw.prepare('UPDATE project_drafts SET body=?').run('📘')
+    assert.throws(()=>checkDatabase(file),/INVALID_PROJECT_DRAFT/)
+    raw.prepare('UPDATE project_drafts SET body=?,caret=0,tail=0').run(value+'a')
+    assert.throws(()=>checkDatabase(file),/INVALID_PROJECT_DRAFT/)
+  }finally{raw.close()}
+})
 test('same-name handoff across a full move restores only the selected project and position',async t=>{
-  const {root,p,w,a,b,ref,attach}=fixture(t)
+  const {root,p,w,a,b,ref,attach,store}=fixture(t)
   attach(a,true);attach(b)
   const mark={...ref,section:2,expectedRevision:0,linkRevision:1,note:'停在读数旁'}
   assert.equal(p.checkpoint({...mark,project:a}).status,'saved')
@@ -152,6 +167,9 @@ test('same-name handoff across a full move restores only the selected project an
   const selected=p.open({name:'电路',parent:w.uid})
   assert.equal(selected.resume.section,2)
   assert.equal(p.open({name:'电路',parent:null}).resume,undefined)
+  const {draft}=store.projectMemory.history({project:a})
+  const body={project:a,...draft,value:'选区 📚 未发内容',start:3,end:5}
+  assert.equal(store.projectMemory.saveDraft(body).status,'saved')
   const vault=join(root,'copy'),key=join(root,'keys','recovery'),next=join(root,'new')
   mkdirSync(join(root,'keys'))
   await exportMove(root,vault,key)
@@ -159,6 +177,12 @@ test('same-name handoff across a full move restores only the selected project an
   const restored=openStore(next,'learning')
   try{
     assert.deepEqual(restored.projects.open({uid:a}),selected)
+    const saved=restored.projectMemory.history({project:a}).draft
+    assert.equal(saved.value,body.value)
+    assert.equal(saved.value.slice(saved.start,saved.end),'📚')
+    assert.equal(restored.projectMemory.history({project:b}).draft.value,undefined)
+    assert.equal(restored.projectMemory.lastProject().items[0].uid,a)
+    assert.equal(restored.projectMemory.saveDraft({...body,epoch:saved.epoch,value:'过期写入 A17'}).status,'conflict')
     assert.equal(restored.projects.forAssistant(b).read({...ref,section:1}).status,'skipped')
     assert.equal(restored.projects.forAssistant(a).read({...ref,section:2}).quote.includes(mark.note),false)
   }finally{restored.close()}

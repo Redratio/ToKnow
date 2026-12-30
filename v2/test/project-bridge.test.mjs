@@ -140,3 +140,40 @@ test('removing a pin while a turn is running prevents stale output from being co
   assert.equal((await call('projectAsk',{project:a,head:0,since:0,text:'分析',citation:key.uid})).status,'conflict')
   assert.equal((await call('projectHistory',{project:a})).head,0)
 })
+
+for(const side of ['source','target']){
+  test('revoking the '+side+' during a cited turn discards output and preserves the draft',async t=>{
+    const f=setup(t),{db,a,c,call,calls,control}=f
+    const {link,key}=await citation(f,true)
+    db.projects.attach({...link,project:a})
+    const {draft}=await call('projectHistory',{project:a})
+    const text='核对这里的图'
+    const q={project:a,...draft,value:text,start:1,end:3}
+    const saved=await call('projectDraft',q)
+    const ask={project:a,head:0,since:0,text,citation:key.uid,draftRevision:saved.revision}
+    control.wait=()=>{
+      const project=side==='source'?c:a
+      assert.equal(db.projects.detach({project,uid:link.uid,topic:link.topic,expectedRevision:1}).status,'saved')
+    }
+    const result=await call('projectAsk',ask)
+    assert.equal(result.status,'conflict')
+    assert.equal(result.text,undefined)
+    const history=await call('projectHistory',{project:a})
+    assert.equal(history.head,0)
+    assert.equal(history.draft.value,text)
+    assert.equal(history.draft.revision,saved.revision)
+    assert.equal((await call('projectDraft',{...q,revision:saved.revision})).status,'conflict')
+    const pin=await call('readPin',key)
+    if(side==='source'){
+      assert.equal(pin.status,'skipped')
+      assert.equal((await call('pinFigure',key)).url,undefined)
+      assert.equal((await call('projectPins',{project:a})).items[0].stale,true)
+    }else{
+      assert.equal(pin.shared,false)
+      assert.match(pin.quote,/模拟波形/)
+    }
+    assert.equal((await call('projectAsk',ask)).status,'skipped')
+    assert.equal(calls.length,1)
+    assert.equal(calls[0].closed,true)
+  })
+}

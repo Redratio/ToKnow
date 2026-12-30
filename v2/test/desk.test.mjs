@@ -135,6 +135,34 @@ test('browser entry limits access to known assets and same-origin requests with 
     assert.deepEqual((await (await post(headers)).json()).tasks,[])
   }finally{await http.close()}
 })
+test('desk rejects partial-hour DST gaps and preserves written time across zone changes',async t=>{
+  const {call,db}=fixture(t)
+  const original=process.env.TZ
+  try{
+    process.env.TZ='Australia/Lord_Howe'
+    const day='2030-10-06'
+    const title='核对时钟'
+    const skipped=await call('add',{title,day,time:'02:15'})
+    assert.equal(skipped.status,'invalid_time')
+    assert.equal((await call('agenda',{day})).tasks.length,0)
+    const ok=await call('add',{title,day,time:'02:30'})
+    assert.equal(ok.status,'saved')
+    assert.equal(db.localDaily.lookup(ok.uid).due,day+'T02:30:00+11:00')
+    const invalid=await call('reschedule',{uid:ok.uid,version:1,day,time:'01:40',reminder:{day,time:'02:20'}})
+    assert.equal(invalid.status,'invalid_time')
+    assert.equal(db.localDaily.lookup(ok.uid).version,1)
+    process.env.TZ='America/Los_Angeles'
+    const changed=await call('reschedule',{uid:ok.uid,version:1,title:'仅改标题',day,time:'02:30',reminder:null})
+    assert.equal(changed.status,'saved')
+    assert.equal(db.localDaily.lookup(ok.uid).due,day+'T02:30:00+11:00')
+    assert.equal((await call('agenda',{day})).tasks[0].title,'仅改标题')
+    assert.equal((await call('agenda',{day:'2030-10-05'})).tasks.length,0)
+    assert.equal((await call('add',{title,day:'2030-03-10',time:'02:15'})).status,'invalid_time')
+  }finally{
+    if(original===undefined)delete process.env.TZ
+    else process.env.TZ=original
+  }
+})
 test('a separate reminder stays on its own day through edits and cancellation preserves the task',async t=>{
   const {db,call}=fixture(t)
   const later='2030-01-03',reminder={day,time:'20:00'}

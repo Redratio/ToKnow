@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto'
 import {existsSync} from 'node:fs'
 import {databaseName,wrapDatabase} from '../db/database.mjs'
 import {services} from '../store.mjs'
-import {readDatabase,checkConnection} from './check.mjs'
+import {readDatabase,checkConnection,matchesRevision} from './check.mjs'
 import {reviewCopy} from './transfer.mjs'
 import {decodeMessages} from '../modules/message-codec.mjs'
 import {likelySensitive,containsSecret} from '../core/privacy.mjs'
@@ -21,8 +21,16 @@ const describe=(r,i)=>i===2?[r.done?'已完成':'未完成',r.due??'无截止日
 // history proves a common base. Delivery state is never replayed as a new alarm.
 function dailyPlan(local,remote,origin){
   const fields='category,title,detail,due,done,remindAt,adaptive'
-  const history=db=>db.sql('SELECT '+fields+' FROM daily_entries d JOIN objects o ON o.id=d.object_id WHERE o.kind=? AND o.origin=? ORDER BY d.version').all('daily',origin)
-  const a=history(local),b=history(remote),left=a.at(-1),right=b.at(-1)
+  function history(db){
+    const rows=db.sql('SELECT o.version AS head,d.version,d.current,'+fields+
+      ' FROM objects o LEFT JOIN daily_entries d ON o.id=d.object_id WHERE o.kind=? AND o.origin=? ORDER BY d.version').all('daily',origin)
+    if(rows.some((r,i)=>r.head!==rows.length||r.version!==i+1||r.current!==Number(r.version===r.head)))return
+    // Keep the original payload shape so prior merge receipts still match.
+    return rows.map(({head,version,current,...entry})=>entry)
+  }
+  const a=history(local),b=history(remote)
+  if(!a||!b)return
+  const left=a.at(-1),right=b.at(-1)
   if(!right||!safe(right.title+'\n'+right.detail))return
   if(!left){
     if(right.done||right.remindAt)return
@@ -59,25 +67,28 @@ function dailyPlan(local,remote,origin){
 }
 
 function learningPlan(local,remote,origin){
-  const rows=db=>db.sql('SELECT r.payload,r.created_at,l.source_id receipt FROM revisions r LEFT JOIN learning_receipts l ON l.revision=r.seq WHERE r.topic=? ORDER BY r.version').all(origin)
+  function rows(db){
+    const records=db.sql(`SELECT o.version AS head,r.topic,r.version,r.request_id,r.source_id,r.payload,r.created_at,l.source_id receipt
+      FROM objects o LEFT JOIN revisions r ON r.topic=o.origin LEFT JOIN learning_receipts l ON l.revision=r.seq
+      WHERE o.kind='learning' AND o.origin=? ORDER BY r.version`).all(origin)
+    if(records.some((r,i)=>r.head!==records.length||r.version!==i+1||!matchesRevision(r)))return
+    return records.map(({payload,created_at,receipt})=>({payload,created_at,receipt}))
+  }
   const a=rows(local),b=rows(remote)
+  if(!a||!b)return
   if(a.some((r,i)=>i<b.length&&(r.payload!==b[i].payload||r.receipt!==b[i].receipt)))return
   if(a.length>=b.length)return false
   const tail=b.slice(a.length)
   if(remote.sql('SELECT 1 FROM study_refs WHERE topic=? AND progress>? LIMIT 1').get(origin,a.length))return
-  function evidence(db,id){
-    const obj=db.sql("SELECT * FROM objects WHERE kind='turn' AND origin=?").get(id)
-    return obj&&eligible(db,obj)&&obj
-  }
   for(const row of tail){
     const q=JSON.parse(row.payload)
     if(q.citationDigest||!safe(q.attempt+' '+q.nextExercise))return
     row.link=row.receipt??(q.sourceId.startsWith('codex:')?q.sourceId:null)
-    if(row.link&&!evidence(remote,row.link))return
+    if(row.link&&!transferableTurn(local,remote,row.link))return
   }
   return {key:digest(b),prompts:[],apply(api){
     for(const row of tail){
-      if(row.link&&(!evidence(local,row.link)||turnPlan(local,remote,row.link)!==false))return {status:'skipped'}
+      if(row.link&&!transferableTurn(local,remote,row.link,{applied:true}))return {status:'skipped'}
       const item=JSON.parse(row.payload)
       const result=api.replay(item,row.created_at)
       if(result.status!=='saved')return result
@@ -93,10 +104,13 @@ function turnPlan(local,remote,origin){
   if(!r||!r.assistant_text)return
   if([local,remote].some(db=>db.sql('SELECT 1 FROM excluded_threads WHERE id=?').get(r.conversation_id)))return
   const prior=get(local)
-  if(prior)return prior.user_text===r.user_text&&prior.assistant_text===r.assistant_text&&
-    prior.conversation_id===r.conversation_id&&prior.daily_only===r.daily_only&&same(decodeMessages(prior),decodeMessages(r))?false:undefined
+  let messages
+  try{
+    messages=decodeMessages(r)
+    if(prior)return prior.user_text===r.user_text&&prior.assistant_text===r.assistant_text&&
+      prior.conversation_id===r.conversation_id&&prior.daily_only===r.daily_only&&same(decodeMessages(prior),messages)?false:undefined
+  }catch{ return } // A damaged conversation cannot be used as evidence either.
   if(!safe(r.user_text+'\n'+r.assistant_text))return
-  const messages=decodeMessages(r)
   if(messages?.some(m=>!safe(m.text)))return
   return {key:digest(r),prompts:[],apply(api){
     const images=new Map()
@@ -105,6 +119,27 @@ function turnPlan(local,remote,origin){
     return api.archive({policy:'record',sourceId:origin,conversationId:r.conversation_id,user:r.user_text,
       assistant:r.assistant_text,...(messages?{messages}:{})},images,[],!!r.daily_only,r.created_at)
   }}
+}
+
+// Derived records must not disclose a conversation that either side excluded.
+// A matching local turn is usable, but a divergent or unreadable one is not.
+function transferableTurn(local,remote,origin,{reviewExcerpt=false,applied=false}={}){
+  const find=db=>db.sql("SELECT * FROM objects WHERE kind='turn' AND origin=?").get(origin)
+  const source=find(remote),prior=find(local)
+  if(!source||!eligible(remote,source)||!eligible(local,prior))return false
+  if(!prior&&local.sql("SELECT 1 FROM access_rules WHERE scope='turn'").get())return false
+  const sameId=local.sql('SELECT id FROM objects WHERE uid=?').get(source.uid)
+  if(sameId&&sameId.id!==prior?.id)return false
+  // A desk correction deliberately stores an excerpt without an assistant
+  // reply. Only the explicit conflict decision can carry the correction over.
+  if(reviewExcerpt&&origin.startsWith('excerpt:desk:')){
+    const get=db=>db.sql("SELECT user_text FROM transcripts WHERE source_id=? AND conversation_id=? AND assistant_text=''").get(origin,origin)
+    const excerpt=get(remote)
+    return !!excerpt&&(!prior||get(local)?.user_text===excerpt.user_text)&&
+      ![local,remote].some(db=>db.sql('SELECT 1 FROM excluded_threads WHERE id=?').get(origin))
+  }
+  const plan=turnPlan(local,remote,origin)
+  return applied?plan===false:plan!==undefined
 }
 
 function profilePlan(local,remote,origin){
@@ -121,12 +156,18 @@ function profilePlan(local,remote,origin){
     const proof=services(db).profile.recall({scope,facet:b.facet}).items?.find(r=>r.layer==='长期')
     if(proof?.statement!==row.statement||proof.qualifier)return
   }
+  const proof=remote.sql(`SELECT o.kind,o.origin,t.user_text,e.part FROM claim_evidence e
+    LEFT JOIN objects o ON o.id=e.source_id LEFT JOIN transcripts t ON t.source_id=o.origin
+    WHERE e.claim_id=? AND e.claim_version=?`).all(b.object_id,b.version)
+  const canUseProof=applied=>proof.length&&proof.every(row=>row.kind==='turn'&&row.part==='user'&&
+    transferableTurn(local,remote,row.origin,{reviewExcerpt:!!a&&b.basis==='correction',applied}))
+  if(!canUseProof(false))return
   if(!a){
-    const proof=remote.sql("SELECT o.origin,t.user_text FROM claim_evidence e JOIN objects o ON o.id=e.source_id JOIN transcripts t ON t.source_id=o.origin WHERE e.claim_id=? AND e.claim_version=? AND e.part='user'").all(b.object_id,b.version)
     if(proof.length!==1||proof[0].user_text!==b.statement||b.basis!=='self_report')return
     return {key:b.fingerprint,prompts:[{label:scope+' · '+b.facet,local:'不增加偏好',incoming:b.statement}],
       apply(api,obj,choices){
         if(choices[0]!=='1')return {status:'unchanged'}
+        if(!canUseProof(true))return {status:'skipped'}
         const saved=api.profile.fromTurn(proof[0].origin,b.statement)
         if(saved.changes?.length!==1||saved.changes[0].facet!==b.facet)throw Error('INELIGIBLE')
         return saved
@@ -135,6 +176,7 @@ function profilePlan(local,remote,origin){
   return {key:b.fingerprint,prompts:[{label:scope+' · '+b.facet,local:a.statement,incoming:b.statement}],
     apply(api,obj,choices){
       if(choices[0]!=='1')return {status:'unchanged'}
+      if(!canUseProof(true))return {status:'skipped'}
       return api.profile.revise({scope,facet:b.facet,layer:'长期',version:obj.version,action:'replace',text:b.statement})
     }}
 }

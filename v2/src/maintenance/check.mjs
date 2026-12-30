@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { lstatSync } from 'node:fs'
 import { applicationId,schemaVersion,wrapDatabase } from '../db/database.mjs'
 import { fingerprint,imageInput } from '../images.mjs'
+import { parseDeskDraft } from '../modules/desk-state.mjs'
 import { decodeMessages } from '../modules/message-codec.mjs'
 import { checkSchema } from './schema.mjs'
 import { sourceText } from '../modules/passages.mjs'
@@ -20,6 +21,14 @@ export function readDatabase(file,{allowOlder=false}={}) {
       throw Error('UNSUPPORTED_DATABASE')
     return db
   } catch (error) { db.close();throw error }
+}
+
+// Only replay payloads that identify the same revision as their storage row.
+export function matchesRevision(row){
+  let item
+  try{item=JSON.parse(row.payload)}catch{return false}
+  return item?.topic===row.topic&&item.expectedVersion===row.version-1&&
+    item.requestId===row.request_id&&item.sourceId===row.source_id
 }
 
 export function checkDatabase(file) {
@@ -41,8 +50,11 @@ export function checkConnection(db) {
   const get=sql=>db.prepare(sql).get()
   if (get('PRAGMA integrity_check').integrity_check!=='ok') throw Error('SQLITE_INTEGRITY')
   if (get('PRAGMA foreign_key_check')) throw Error('BROKEN_REFERENCE')
-  if(get("SELECT 1 FROM project_drafts d JOIN project_nodes p ON p.id=d.project WHERE p.kind<>'project' OR d.tail>16000 LIMIT 1"))
-    throw Error('INVALID_PROJECT_DRAFT')
+  // Textarea offsets count UTF-16 units. SQLite length(text) counts code points.
+  for(const draft of db.prepare('SELECT d.body,d.tail,p.kind FROM project_drafts d JOIN project_nodes p ON p.id=d.project').iterate()){
+    if(draft.kind!=='project'||draft.body.length>16000||draft.tail>draft.body.length)
+      throw Error('INVALID_PROJECT_DRAFT')
+  }
   if(get("SELECT 1 FROM project_citations c JOIN project_nodes p ON p.id=c.target WHERE p.kind<>'project' LIMIT 1")||
     get("SELECT 1 FROM project_notes l JOIN project_nodes p ON p.id=l.project WHERE p.kind<>'project' LIMIT 1")||
     get("SELECT 1 FROM project_log l JOIN project_nodes p ON p.id=l.project WHERE p.kind<>'project' LIMIT 1"))
@@ -156,6 +168,8 @@ export function checkConnection(db) {
     if(text===undefined || e.end>text.length || !text.slice(e.start,e.end).trim() ||
         !text.slice(e.start,e.end).isWellFormed()) throw Error('BROKEN_QUOTE')
   }
+  for(const row of db.prepare('SELECT topic,version,request_id,source_id,payload FROM revisions').iterate())
+    if(!matchesRevision(row))throw Error('INVALID_REVISION_PAYLOAD')
   if (get(`SELECT 1 FROM learning_receipts b JOIN revisions r ON r.seq=b.revision
       WHERE r.request_id<>r.source_id OR r.request_id NOT GLOB 'update:*' LIMIT 1`))
     throw Error('BROKEN_RECEIPT')
@@ -215,12 +229,13 @@ export function checkConnection(db) {
   // Unsent screenshots are not in the transcript attachment tables.
   const state=get('SELECT revision,payload FROM desk_state WHERE id=1')
   if(!state||state.revision<0)throw Error('INVALID_DESK_STATE')
-  const draft=state.payload===null?{text:'',images:[]}:JSON.parse(state.payload)
-  if(typeof draft?.text!=='string'||!Array.isArray(draft.images)||draft.images.length>4)
-    throw Error('INVALID_DESK_STATE')
+  const draft=parseDeskDraft(state.payload)
   const expected=new Set(draft.images)
+  let total=0
   for(const {digest,bytes} of db.prepare('SELECT digest,bytes FROM desk_images').iterate()){
     if(!expected.delete(digest)||fingerprint(bytes)!==digest)throw Error('INVALID_DRAFT_IMAGE')
+    total+=bytes.length*draft.images.filter(id=>id===digest).length
+    if(total>32*1024*1024)throw Error('INVALID_DRAFT_SIZE')
     imageInput(Buffer.from(bytes))
   }
   if(expected.size)throw Error('MISSING_DRAFT_IMAGE')
