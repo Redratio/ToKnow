@@ -6,14 +6,14 @@ import {openStore} from '../src/store.mjs'
 import {desk} from '../src/desk/service.mjs'
 import {serve} from '../src/desk/http.mjs'
 
-export function trial(){
+export function trial({empty=false}={}){
   const root=mkdtempSync(join(tmpdir(),'toknow-project-flow-'))
   const db=openStore(root,'learning'),calls=[]
   const p=db.projects
-  const workspace=p.create({kind:'workspace',name:'模拟备考'}).uid
-  const a=p.create({kind:'project',parent:workspace,name:'电路',purpose:'模拟试学'}).uid
-  const b=p.create({kind:'project',name:'电路',purpose:'模拟实验报告'}).uid
-  const c=p.create({kind:'project',name:'选材'}).uid
+  const workspace=!empty&&p.create({kind:'workspace',name:'模拟备考'}).uid
+  const a=!empty&&p.create({kind:'project',parent:workspace,name:'电路',purpose:'模拟试学'}).uid
+  const b=!empty&&p.create({kind:'project',name:'电路',purpose:'模拟实验报告'}).uid
+  const c=!empty&&p.create({kind:'project',name:'选材'}).uid
   const control={}
   async function transport(_dir,emit,options){
     const call={options:[...options.options]}
@@ -32,7 +32,8 @@ export function trial(){
       call.turn=args
       send('turn/started',{turn:{id:turnId}})
       await control.wait?.()
-      send('item/completed',{item:{type:'agentMessage',phase:'final_answer',text:'模拟回答 · '+args.input[0].text}})
+      send('item/completed',{item:{type:'userMessage',id:'input',content:args.input}})
+      send('item/completed',{item:{type:'agentMessage',id:'output',phase:'final_answer',text:'模拟回答 · '+args.input[0].text}})
       send('turn/completed',{turn:{id:turnId,status:'completed'}})
       return {}
     }}

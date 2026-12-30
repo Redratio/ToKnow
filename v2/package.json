@@ -7,7 +7,7 @@
   "scripts": {
     "package:win": "node scripts/package-win.mjs",
     "test:win": "node test/forms-win.mjs && node test/install-win.mjs",
-    "test:desk": "node test/desk-import-probe.mjs && node test/desk-composition-probe.mjs && node test/project-selection-probe.mjs && node test/desk-schedule-probe.mjs && node test/desk-conflict-probe.mjs",
+    "test:desk": "node test/project-empty-probe.mjs && node test/desk-import-probe.mjs && node test/desk-composition-probe.mjs && node test/project-selection-probe.mjs && node test/desk-schedule-probe.mjs && node test/desk-conflict-probe.mjs",
     "bench:move": "node test/transfer-bench.mjs",
     "bench:merge": "node test/merge-bench.mjs",
     "bench:projects": "node test/project-bench.mjs",

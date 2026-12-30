@@ -6,7 +6,7 @@ import {once} from 'node:events'
 import electron from 'electron'
 
 // Only pass synthetic fixtures. Run the renderer against the temporary desktop server.
-export async function checkWindow(root,url,check,fixture){
+export async function checkWindow(root,url,check,fixture,timeout=60000){
   const script=join(root,'window.cjs')
   writeFileSync(script,`
     const {app,BrowserWindow}=require('electron')
@@ -21,7 +21,7 @@ export async function checkWindow(root,url,check,fixture){
     ${check.toString()}
   `)
   const child=spawn(electron,[script,url],
-    {windowsHide:true,stdio:'inherit',timeout:60000})
+    {windowsHide:true,stdio:'inherit',timeout})
   const [code]=await once(child,'exit')
   assert.equal(code,0)
 }

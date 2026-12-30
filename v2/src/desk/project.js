@@ -1,5 +1,16 @@
+let projectHint=''
+let currentProjectId,previousProjectId
+function forgetProjectNavigation(){
+  currentProjectId=previousProjectId=undefined
+}
+function subjectHint(value){
+  return /^(?:我)?(?:最近|以后)?(?:可能|打算|想|准备)?(?:要)?(?:准备|备考|学习|学)([\p{L}\d +#.-]{2,60})(?:[，,。！？?!]|$)/u.exec(value.trim())?.[1]?.trim()??''
+}
 function projectCommand(value,projectAction=false){
   const s=value.trim()
+  if(/^(?:切回去|切回来|(?:回到|切回|返回|继续)(?:刚才的?|上一个)项目)[。！!]?$/.test(s))return {back:true,last:true,resume:true}
+  const create=/^(?:请)?(?:帮我)?(?:就把这个|把这个|那就|就)?(?:正式)?(?:(?:新建|创建|建立|建)(?:一个|个)?项目|立项|建项)(?:[：:\s]*(?:「([^」]+)」|([^，。！？?!、\n]+?)))?[。！!]?$/u.exec(s)
+  if(create&&!/(?:吗|么|呢|如何|怎么)[。！!]?$/.test(s))return {create:(create[1]??create[2]??'').trim()}
   const global=/^全局(?:助手)?(?:[，,：:\s]+(.+))?[。！!]?$/u.exec(s)
   if(global)return {global:global[1]??''}
   const source=/^(?:引用|借用|查看原文)[：:\s]*(?:「([^」]+)」|([^，,：:的\n]+?))(?:项目)?(?:[，,：:的]\s*(.+))?$/u.exec(s)
@@ -74,6 +85,7 @@ function draftWriter(project,initial,warn){
 // The same dialog can host many project views before it closes. Register a
 // single listener and release each saved writer without retaining those views.
 function releaseProjectDrafts(){
+  forgetProjectNavigation()
   for(const [project,writer] of projectDrafts){
     writer.onWarning(()=>{})
     Promise.resolve(writer.flush()).then(()=>{
@@ -151,13 +163,45 @@ async function sendIdea(intent,field,out,restoreDraft){
   }
   await choose()
 }
+function proposeProject(name,command,onCreated){
+  if(paused||review||busy)return
+  const [label,input]=field('项目名称','text',name)
+  const explanation='只建立独立项目。不会带入旧对话、资料或添加提醒。'
+  const info=node('small',explanation)
+  input.oninput=()=>{info.textContent=explanation}
+  const save=button('创建并进入',create,'primary')
+  input.maxLength=120
+  input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();create()}}
+  open('新建项目',label,info,save)
+  input.focus()
+  async function create(){
+    const title=input.value.trim()
+    if(!title||title.length>120){info.textContent='请填写不超过 120 字的名称。';return}
+    if(save.disabled||paused||review)return
+    save.disabled=input.disabled=true
+    try{
+      const r=await api('createProject',{name:title,confirmed:true})
+      if(!modal.open||!save.isConnected||paused)return
+      if(r.status==='duplicate'){
+        info.replaceChildren('已有同名独立项目。',button('查看已有项目',()=>showProjects({name:title,resume:true},command!==undefined,true)))
+        return
+      }
+      if(r.status!=='saved'){info.textContent='当前无法建项，请核对记录权限。';return}
+      projectHint=''
+      if(command!==undefined&&command===text.value){put('');flushDesk()}
+      onCreated?.()
+      return showProject({name:title,uid:r.uid})
+    }catch{info.textContent='未确认创建，请核对名称、隐私限制或本机连接。'}
+    finally{save.disabled=input.disabled=false}
+  }
+}
 async function showProjects({name,last,resume}={},command=false,switching=false){
   if(review||paused||busy||modal.open&&!switching)return
   const list=node('div',null,'hits'),more=button('更多项目',()=>load(next))
   let next
   more.hidden=true
   const input=text.value
-  open('打开项目',list,more)
+  open('打开项目',list,more,button('新建项目',()=>proposeProject(name||projectHint,command?input:undefined)))
   async function load(before){
     more.disabled=true
     let r
@@ -253,7 +297,7 @@ async function showProject(item,resume=false,action){
     input.placeholder=jumping?'记到选材，比较线材 · 引用「选材」的波形 · 明天有什么安排？':'在本项目中交流，Enter 发送'
     if(jumping)input.value=''
     else{restore();listIdeas()}
-    status.textContent=jumping?'原稿已保留。可说“设为重点项目”，或按 Alt G 问全局助手。':''
+    status.textContent=jumping?(previousProjectId?'原稿已保留。说“切回去”返回上一个项目。':'原稿已保留。可说“新建项目”或“设为重点项目”。'):''
     input.focus()
   }
   function lock(v){working=v;for(const b of [earlier,decision,send,carry,input,jump])b.disabled=v}
@@ -342,6 +386,11 @@ async function showProject(item,resume=false,action){
     if(!live())return
     if(!r.items){box.replaceChildren();status.textContent='当前项目不可用，请重新打开。';return}
     if(!cursor){
+      if(currentProjectId!==project){
+        previousProjectId=currentProjectId
+        currentProjectId=project
+      }
+      item={uid:project,name:r.name,workspace:r.workspace}
       head=since=initial=r.head
       revision=r.revision
       showPriority(r.priority)
@@ -393,6 +442,17 @@ async function showProject(item,resume=false,action){
       return
     }
     const intent=!editing&&projectCommand(prompt,jumping)
+    if(intent?.back){
+      if(!previousProjectId){status.textContent='这个窗口还没有可返回的项目。未发送。';return}
+      if(!jumping){input.value='';await remember()}
+      if(live()&&previousProjectId&&!paused)return showProject({uid:previousProjectId,name:'正在返回…'},true)
+      return
+    }
+    if(intent?.create!==undefined){
+      return proposeProject(intent.create,undefined,()=>{
+        if(!jumping)writer.change({value:'',start:0,end:0},true)
+      })
+    }
     if(intent?.global!==undefined||!editing&&(globalDay(prompt)||nextRequest(prompt))){
       const query=intent?.global??prompt
       if(jumping)toggleJump()

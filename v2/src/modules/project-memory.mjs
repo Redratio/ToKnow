@@ -60,7 +60,7 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge){
       if(!p)return skipped
       const rows=sql('SELECT id,uid,created,kind,prompt,answer FROM project_log WHERE project=? AND id<? ORDER BY id DESC LIMIT 9')
         .all(p.id,q.before??Number.MAX_SAFE_INTEGER)
-      return {head:latest(p.id),revision:p.revision,priority:!!p.priority,...(!q.before?{draft:draft(p.id)}:{}),
+      return {head:latest(p.id),revision:p.revision,priority:!!p.priority,...(!q.before?{draft:draft(p.id),name:p.name,workspace:p.workspace}:{}),
         decision:decision(p.id)?.prompt??'',items:rows.slice(0,8),before:rows.length>8?rows[7].id:null}
     })
   }

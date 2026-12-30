@@ -137,7 +137,8 @@ async function refresh(agendaOnly=false){
   if(turn!==stamp)return
   if(agendaOnly && paused===r.paused)return drawAgenda(r)
   if(agendaOnly)return refresh()
-  $('projects').hidden=!r.hasProjects||!!r.paused
+  $('projects').hidden=!!r.review||!!r.paused
+  if(r.paused){projectHint='';forgetProjectNavigation()}
   $('backupNotice').hidden=!r.backupNotice
   $('backupNotice').textContent=r.backupNotice??''
   if(paused!==undefined && paused!==r.paused){
@@ -517,6 +518,7 @@ async function ask(value,fromInput=false,book,pick){
   if(fromInput&&!paused&&projectCommand(value)){
     if(attached){notice('请先移除附件，或按 Alt P 打开项目。');return}
     const intent=projectCommand(value)
+    if(intent.create!==undefined)return proposeProject(intent.create||projectHint,text.value)
     if(intent.global!==undefined){put('');flushDesk();return globalHelper(intent.global)}
     if(intent.source){notice('请在要放入引用的项目内操作。');return}
     if(intent.note!==undefined)return sendIdea(intent,text,$('notice'))
@@ -567,6 +569,7 @@ async function ask(value,fromInput=false,book,pick){
     sessionStorage.removeItem('pendingTurn')
     if(r.error||r.recall){sent?.remove();notice(r.error??'依据已变，请重新核对。');return}
     finished=true
+    projectHint=fromInput&&!attached&&!r.once&&!r.privateMode&&r.archive==='saved'?subjectHint(value):''
     if(r.checkpointRevision!=null)revision=r.checkpointRevision
     if(r.used&&sent)sent.append(node('small','\n'+(r.used.reason==='语义接续'?'语义接续':'已接续')+' · '+r.used.label+(r.used.book?' · '+r.used.book:'')))
     if(r.local&&(attached||r.text?.includes('未发送')))sent?.remove()

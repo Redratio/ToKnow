@@ -60,6 +60,7 @@ const schema={
   pinSource:z.object({project:uid,source:uid,revision:version,ref:materialRef.required()}).strict(),
   projectPins:projectHistory,readPin:pinKey,pinFigure:pinKey,removePin:pinKey,
   projectList:z.object({name:line.max(120).refine(allowed).optional(),before:version.optional()}).strict(),
+  createProject:z.object({name:line.max(120).refine(allowed),confirmed:z.literal(true)}).strict(),
   projectHistory,projectDecision,projectAsk,projectNote,withdrawNote,projectDraft,projectNotes:projectHistory,
   lastProject:z.object({}).strict(),
   profileReview:z.object({refs:z.array(profileRef).max(8).optional()}).strict(),
@@ -230,6 +231,7 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
     const paused=store.access.paused()
     if(paused && action!=='ask') return {paused,demo,...(review?{review:true}:{})}
     if(action==='projectList')return store.projectMemory.overview(q)
+    if(action==='createProject')return store.projects.create({kind:'project',name:q.name})
     const bridge=store.projectBridge
     if(action==='nextAction')return store.nextActions.choose(q)
     if(action==='startAction')return store.nextActions.start(q)
