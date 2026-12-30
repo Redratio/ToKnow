@@ -1,9 +1,10 @@
 import {guidance,latestCourse} from './course.mjs'
 import {historyReader} from './steps.mjs'
 import {taskKey} from './project-practice.mjs'
+import {arrange,changeLimits,describePlan,planQuery,localDay} from './project-plan.mjs'
 
 const skipped={status:'skipped'}
-export function projectStudy({sql,view,transaction},policy,directory,progress){
+export function projectStudy({sql,view,transaction},policy,directory,progress,daily){
   const active=uid=>!policy.guard.paused()&&sql(`SELECT p.id,p.name,p.uid,p.revision FROM project_nodes p
     LEFT JOIN project_nodes w ON w.id=p.parent WHERE p.uid=? AND p.kind='project' AND p.state='active'
     AND (p.parent IS NULL OR w.state='active')`).get(uid)
@@ -34,7 +35,7 @@ export function projectStudy({sql,view,transaction},policy,directory,progress){
       sql('DELETE FROM project_ready WHERE project=?').run(p.id)
       if(!proposal&&!source)sql('DELETE FROM project_courses WHERE project=?').run(p.id)
       else sql(`INSERT INTO project_courses(project,proposal,source,edition) VALUES(?,?,?,?)
-        ON CONFLICT(project) DO UPDATE SET proposal=excluded.proposal,source=excluded.source,edition=excluded.edition`)
+        ON CONFLICT(project) DO UPDATE SET proposal=excluded.proposal,source=excluded.source,edition=excluded.edition,limits=NULL`)
         .run(p.id,draft?.id??null,c?.id??null,c?.edition??null)
       sql('UPDATE project_nodes SET revision=revision+1 WHERE id=?').run(p.id)
       return {status:'saved',revision:revision+1}
@@ -64,7 +65,30 @@ export function projectStudy({sql,view,transaction},policy,directory,progress){
       return plan(p,policy.guard.epoch(),after,'',now,withMaterial)
     })
   }
-  function plan(p,epoch,after,text,now=Date.now(),withMaterial=true){
+  function limits(id){
+    return JSON.parse(sql('SELECT limits FROM project_courses WHERE project=?').get(id)?.limits??'{}')
+  }
+  function reply(q,lesson,now=Date.now()){
+    if(q.fresh||q.citation||!lesson?.schedule)return
+    const p=active(q.project)
+    if(!p)return
+    if(planQuery(q.text))return {text:describePlan(lesson)}
+    const change=changeLimits(q.text,limits(p.id),now)
+    if(!change)return
+    if(change.error)return {text:change.error}
+    if(!policy.canStore('learning',p.uid))return {text:'当前权限无法保存学习安排。'}
+    const after=sql("SELECT id FROM project_log WHERE project=? AND kind='decision' ORDER BY id DESC LIMIT 1").get(p.id)?.id??0
+    const preview=plan(p,policy.guard.epoch(),after,'',now,true,change.next)
+    if(!preview?.schedule)return
+    const {exam,daily:budget}=change.next
+    const status=[exam&&'考试日 '+exam,budget!=null&&'每天 '+budget+' 分钟'].filter(Boolean)
+    return {text:['已更新本课程安排，未设置提醒。',status.join(' · '),describePlan(preview)].filter(Boolean).join('\n'),limits:change.next}
+  }
+  function saveLimits(p,next){
+    if(!policy.canStore('learning',p.uid))throw Error('PROJECT_CHANGED')
+    if(!sql('UPDATE project_courses SET limits=? WHERE project=?').run(JSON.stringify(next),p.id).changes)throw Error('PROJECT_CHANGED')
+  }
+  function plan(p,epoch,after,text,now=Date.now(),withMaterial=true,settings=limits(p.id)){
     if(!policy.canUse('learning',p.uid,'external'))return
     const choice=selected(p.id)
     if(!choice)return
@@ -81,26 +105,30 @@ export function projectStudy({sql,view,transaction},policy,directory,progress){
     }
     // Never let a project draft resolve a global course by its name.
     const report=guidance(sql,{topic:topic??p.name,draft:course,exam:true},allowed,undefined,now,history,false,null)
-    const explicit=report.nodes.find(n=>text.includes(n.name)&&n.canStart&&!n.reviewFirst&&n.name!==report.next)
-    const focus=explicit??report.nodes.find(n=>n.name===report.next)
+    const reader=directory.forAssistant(p.uid)
+    let topics
+    function locate(name){
+      topics??=[...new Set(reader.list({limit:8}).items?.filter(b=>b.current).map(b=>b.topic))].slice(0,3)
+      for(const topic of topics){
+        const hit=reader.find({topic,text:name,limit:1}).items?.[0]
+        if(!hit)continue
+        const {uid,version,section,offset}=hit
+        const ref={topic,uid,version,section,offset}
+        if(reader.read(ref).quote)return ref
+      }
+    }
+    const {focus,prompt,reason,schedule,upcoming,material}=arrange(report,settings,now,daily,locate,text,withMaterial)
+    const showReview=!settings.exam||report.nextReview&&localDay(Date.parse(report.nextReview))<settings.exam&&schedule.left>0
     const lesson={scope:course.scope,node:focus?.name,state:focus?.state,due:focus?.due,
-      prompt:explicit?undefined:report.teaching?.prompt,reason:explicit?undefined:report.queue[0]?.reason,
-      reviewAt:report.nextReview,reviewNode:report.reviewNode,verified:!report.research,
+      prompt,reason,schedule,...(withMaterial?{upcoming}:{}),
+      ...(showReview?{reviewAt:report.nextReview,reviewNode:report.reviewNode}:{}),verified:!report.research,
       ...(topic?{edition:choice.edition,version}:{})}
     if(!focus||!withMaterial)return lesson
     if(focus.state==='checkTransfer'){
       lesson.notYet=report.nodes.filter(n=>n.waitingFor?.includes(focus.name)).slice(0,3).map(n=>n.name)
       lesson.prompt='优先把上次要求的量变成已知，反求原来的一个输入；无法反求时改变一个适用前提让学生辨析。只换数值、增加同类量或重复追问理由都不算变式。'
     }
-    const reader=directory.forAssistant(p.uid)
-    const topics=new Set(reader.list({limit:8}).items?.filter(b=>b.current).map(b=>b.topic))
-    for(const name of [...topics].slice(0,3)){
-      const hit=reader.find({topic:name,text:focus.name,limit:1}).items?.[0]
-      if(!hit)continue
-      const {uid,version,section,offset}=hit
-      const ref={topic:name,uid,version,section,offset}
-      if(reader.read(ref).quote){lesson.material=ref;break}
-    }
+    if(material)lesson.material=material
     return lesson
   }
   function valid(p,lesson){
@@ -118,5 +146,5 @@ export function projectStudy({sql,view,transaction},policy,directory,progress){
       if(c?.course)return {name:p.name,revision:p.revision,nodes:c.course.nodes.map(n=>n.name),scope:c.course.scope}
     })
   }
-  return {shelf,select,plan,valid,forProject,outline}
+  return {shelf,select,plan,valid,forProject,outline,reply,saveLimits}
 }

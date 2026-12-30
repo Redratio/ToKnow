@@ -70,7 +70,7 @@ export function services(db,{merging=false}={}) {
   const prep=preparation(db,registry,policy,buildConversation(undefined,true))
   const books=library(db,registry,policy,progress,digest=>coldBytes(dirname(db.location()),digest))
   const directory=projects(db,policy,books)
-  const study=projectStudy(db,policy,directory,progress)
+  const study=projectStudy(db,policy,directory,progress,agenda)
   const ready=projectReady(db,policy,study,directory)
   const bridge=projectBridge(db,policy,directory)
   const localDaily=daily(db,registry,policy,'local')

@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import {validPractice,proposedCourse} from '../modules/project-practice.mjs'
 import {validReady} from '../modules/project-ready.mjs'
+import {limitsSchema} from '../modules/project-plan.mjs'
 import { lstatSync } from 'node:fs'
 import { applicationId,schemaVersion,wrapDatabase } from '../db/database.mjs'
 import { fingerprint,imageInput } from '../images.mjs'
@@ -52,6 +53,9 @@ export function checkConnection(db) {
   const get=sql=>db.prepare(sql).get()
   if (get('PRAGMA integrity_check').integrity_check!=='ok') throw Error('SQLITE_INTEGRITY')
   if (get('PRAGMA foreign_key_check')) throw Error('BROKEN_REFERENCE')
+  for(const row of db.prepare('SELECT limits FROM project_courses WHERE limits IS NOT NULL').iterate()){
+    if(!limitsSchema.safeParse(JSON.parse(row.limits)).success)throw Error('INVALID_COURSE_LIMITS')
+  }
   for(const row of db.prepare('SELECT subject,sources,exercise FROM project_ready').iterate()){
     if(!validReady(row))throw Error('INVALID_PROJECT_READY')
   }

@@ -93,15 +93,20 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
       for(const t of daily.dueOptions(plus(now,7),24))task(t)
       // No background timer or task creation. Only evaluate a small set when asked.
       if(!q.fresh&&study){
-        const courses=sql(`SELECT p.uid,p.name,p.priority,p.revision,w.name AS workspace FROM
-          (SELECT project FROM project_courses ORDER BY project DESC LIMIT 8) c
+        const courses=sql(`WITH candidates AS (
+          SELECT project FROM (SELECT project FROM project_courses WHERE limits IS NOT NULL
+            AND json_extract(limits,'$.exam')>? AND json_extract(limits,'$.exam')<=?
+            ORDER BY json_extract(limits,'$.exam'),project LIMIT 8)
+          UNION SELECT project FROM (SELECT project FROM project_courses ORDER BY project DESC LIMIT 8)
+        ) SELECT p.uid,p.name,p.priority,p.revision,w.name AS workspace FROM candidates c
           CROSS JOIN project_nodes p ON p.id=c.project LEFT JOIN project_nodes w ON w.id=p.parent
-          WHERE p.state='active' AND (p.parent IS NULL OR w.state='active')`).all()
+          WHERE p.state='active' AND (p.parent IS NULL OR w.state='active')`).all(today,plus(now,3))
         for(const p of courses){
           const lesson=study.forProject(p.uid,now,false)
-          if(!lesson?.due||!lesson.node)continue
-          const minutes=Math.min(budget,low?5:10)
-          add(p.uid,'复习 · '+lesson.node,[p],68,'项目课程已到复核时间',minutes,
+          if(!lesson?.node||!lesson.due&&lesson.schedule.phase!=='final'||budget<3)continue
+          const minutes=Math.min(budget,lesson.schedule.minutes,low?5:10)
+          const reason=lesson.due?'项目课程已到复核时间':'距约定考试还有 '+lesson.schedule.left+' 天'
+          add(p.uid,(lesson.due?'复习 · ':'考前练习 · ')+lesson.node,[p],lesson.due?68:61,reason,minutes,
             lesson.prompt??'独立检查上次的解法。',{kind:'course',revision:p.revision,lesson})
         }
       }
@@ -191,7 +196,7 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
     }
     if(target.kind==='course'){
       const lesson=study.forProject(project.uid)
-      if(!lesson?.due||lesson.node!==target.lesson.node)return changed
+      if(!lesson?.node||!lesson.due&&lesson.schedule.phase!=='final'||lesson.node!==target.lesson.node)return changed
       if(lesson.material)result.passage=passage(lesson.material)
     }else if(target.kind==='reading'||target.kind==='task'){
       const r=directory.open({uid:project.uid}).resume

@@ -416,6 +416,12 @@ async function showProject(item,resume=false,action){
       resources.replaceChildren()
       if(r.selected||r.stale){
         resources.append(node('small',r.selected??'旧课程当前不可用'),button('解除课程关联',()=>changeStudy('projectCourse',{revision:r.revision,confirmed:true})))
+        if(plan?.schedule){
+          const s=plan.schedule
+          const time=s.minutes?'本次约 '+s.minutes+' 分钟':s.phase==='ended'?'考试日期已过':s.phase==='exam'?'今天考试':s.paused?'当前暂停':'等待复核'
+          resources.append(node('small',time+(s.left>0?' · 距考试 '+s.left+' 天':'')+' · 可说“这几天怎么安排”'))
+          if(s.left==null)resources.append(node('small','可直接说“考试定在某年某月某日，每天20分钟”'))
+        }
         if(plan?.reason)resources.append(node('small',plan.reason))
         if(date)resources.append(node('small',plan.reviewNode+' · '+date+' 再核对'))
         preparationView(r)
@@ -665,7 +671,7 @@ async function showProject(item,resume=false,action){
       }else{
         pins.clear()
         box.append(render({prompt,answer:r.text,skill:r.skill,uid:r.uid,route:r.route}))
-        if(r.skill||r.prepared)refreshShelf()
+        if(r.skill||r.prepared||r.planned)refreshShelf()
         input.value=''
         writer.sent(r.draftRevision)
         status.textContent=r.part==='primer'?'可说“继续练习”':r.part==='solution'?'已查看解析':r.prepared?'已使用预备题 · 可说“提示”或“查看解析”':r.archive==='saved'?'已保存到本项目':'本轮未保存'

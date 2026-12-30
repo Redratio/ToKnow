@@ -82,7 +82,9 @@ export function projectReady({sql,transaction,view},policy,study,directory){
     const previous=sql('SELECT id,practice FROM project_log WHERE project=? AND epoch=? AND practice IS NOT NULL ORDER BY id DESC LIMIT 1')
       .get(row.project,policy.guard.epoch())
     const decision=sql("SELECT id FROM project_log WHERE project=? AND kind='decision' ORDER BY id DESC LIMIT 1").get(row.project)
-    const key=hash(JSON.stringify([policy.guard.epoch(),row.revision,plan,previous?.id,decision?.id]))
+    // A shorter window can still use the same five-minute exercise.
+    const {schedule,...content}=plan
+    const key=hash(JSON.stringify([policy.guard.epoch(),row.revision,content,previous?.id,decision?.id]))
     return {key,plan,outline,last:previous&&JSON.parse(previous.practice).exercise}
   }
   function summary(project,now=Date.now()){
@@ -128,7 +130,7 @@ export function projectReady({sql,transaction,view},policy,study,directory){
           sql('DELETE FROM project_ready WHERE project=?').run(row.project)
           continue
         }
-        const research=c&&row.subject&&(!row.checked||row.checked<=now-(row.sources?7:1)*day)
+        const research=c&&row.subject&&!['ended','exam'].includes(c.plan.schedule.phase)&&(!row.checked||row.checked<=now-(row.sources?7:1)*day)
         const current=c&&row.signature===c.key&&row.exercise&&row.expires>now
         if(!c||!research&&(current||!safe(c.plan.node))){
           sql('UPDATE project_ready SET retry=? WHERE project=?').run(now+hour,row.project)

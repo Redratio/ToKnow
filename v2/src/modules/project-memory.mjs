@@ -94,7 +94,8 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
           data.exploration={question:exploration.question,reply:exploration.reply}
         }
         const practice=policy.canUse('learning',p.uid,'external')&&practiceGuide(sql,p.id,epoch,Math.max(q.since,rule?.id??0),q.text)
-        const lesson=study.plan(p,epoch,Math.max(q.since,rule?.id??0),q.text)
+        // Chat carry-over is optional. Adopted course evidence survives reopening.
+        const lesson=study.plan(p,epoch,rule?.id??0,q.text)
         if(lesson)data.lesson=lesson
         if(lesson&&!lesson.stale&&/考纲|大纲|考试要求|考试范围|资料缺|缺什么资料|资料够|教材够|学习路线|备考规划/.test(q.text)){
           const {exam}=ready.summary(p.uid)
@@ -147,11 +148,15 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
       .run(p.id,randomUUID(),Date.now(),policy.guard.epoch(),kind,prompt,answer)
     return {status:'saved',head:row.lastInsertRowid}
   }
-  function commit(ticket,prompt,answer,evidence,route,prepared){
+  function commit(ticket,prompt,answer,evidence,route,prepared,limits){
     return transaction(()=>{
       if(!valid(ticket))return conflict
       if(!safe(prompt)||!safe(answer)||!answer.trim())return skipped
       const p=active(ticket.project),result=append(p,'dialogue',prompt,answer)
+      if(limits&&result.status==='saved'){
+        study.saveLimits(p,limits)
+        ready.wake(p.uid)
+      }
       if(prepared&&result.status==='saved')ready.mark(p.uid,prepared,result.head)
       if(route&&result.status==='saved'&&policy.canStore('learning',p.uid)&&proposedCourse(route)){
         sql('UPDATE project_log SET route=? WHERE id=?').run(JSON.stringify(route),result.head)
@@ -187,6 +192,7 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
       const r=sql("UPDATE project_log SET practice='{}' WHERE project=? AND uid=? AND practice IS NOT NULL").run(p.id,uid)
       if(!r.changes)return skipped
       sql('UPDATE project_nodes SET revision=revision+1 WHERE id=?').run(p.id)
+      ready.wake(p.uid)
       return {status:'saved',revision:p.revision+1}
     })
   }
@@ -197,7 +203,9 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
       if(!p)return skipped
       if(latest(p.id)!==q.head)return conflict
       if((decision(p.id)?.prompt??'')===q.text)return {status:'unchanged',head:q.head}
-      return append(p,'decision',q.text,null)
+      const result=append(p,'decision',q.text,null)
+      if(result.status==='saved')ready.wake(p.uid)
+      return result
     })
   }
   function note(input){
