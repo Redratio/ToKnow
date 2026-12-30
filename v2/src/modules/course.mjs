@@ -1,5 +1,5 @@
 import {z} from 'zod'
-import {understanding,teaching} from './understanding.mjs'
+import {understanding,teaching,teachingAction} from './understanding.mjs'
 import {assessments,validSteps,historyReader} from './steps.mjs'
 import {lessonInput} from './lesson.mjs'
 import {coverage,priorities} from './coverage.mjs'
@@ -190,8 +190,7 @@ export function guidance(sql,q,allowed,services,now=Date.now(),history=historyRe
   const next=requested ?? choices.find(n=>n.name===queue[0]?.node) ??
     (services?.prepareAhead && Date.parse(due)<=now+day?upcoming:undefined)
   const {budget,dueTasks,hints}=studyWindow(q,services,now)
-  const action=!next?'rest':!budget?'rest':['demonstrated','retained'].includes(next.state)?'recall':
-    ({unknown:'diagnose',checkReason:'explain',checkStep:'selfCheck',checkBoundary:'boundary',guided:'fadeHints',rebuild:'workedExample',checkTransfer:'variation'})[next.state]
+  const action=!next||!budget?'rest':teachingAction(next.state)
   const lesson=teaching(action,budget)
   if(action==='variation' && budget>10 && next.requires.length)
     lesson.combineWith=next.requires.slice(0,3)

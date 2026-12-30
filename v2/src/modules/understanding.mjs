@@ -116,6 +116,10 @@ export function understanding(rows,now) {
     review,reviewAt:new Date(due).toISOString(),due:now>=due}
 }
 
+export function teachingAction(state){
+  return ['demonstrated','retained'].includes(state)?'recall':
+    ({unknown:'diagnose',checkReason:'explain',checkStep:'selfCheck',checkBoundary:'boundary',guided:'fadeHints',rebuild:'workedExample',checkTransfer:'variation'})[state]
+}
 const prompts={
   diagnose:'只问一个能看出起点的问题，等待回答。',
   explain:'请对方用自己的话解释关键一步为何成立，先不透露理由。',

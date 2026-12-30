@@ -60,9 +60,11 @@ const schema={
   pinSource:z.object({project:uid,source:uid,revision:version,ref:materialRef.required()}).strict(),
   projectPins:projectHistory,readPin:pinKey,pinFigure:pinKey,removePin:pinKey,
   projectList:z.object({name:line.max(120).refine(allowed).optional(),before:version.optional()}).strict(),
-  createProject:z.object({name:line.max(120).refine(allowed),confirmed:z.literal(true)}).strict(),
+  createProject:z.object({name:line.max(120).refine(allowed),confirmed:z.literal(true),exploration:uid.optional()}).strict(),
   projectHistory,projectDecision,projectAsk,projectNote,withdrawNote,projectDraft,projectNotes:projectHistory,
   lastProject:z.object({}).strict(),
+  ignorePractice:z.object({project:uid,uid}).strict(),
+  detachExploration:z.object({project:uid,uid,version,expectedRevision:version}).strict(),
   profileReview:z.object({refs:z.array(profileRef).max(8).optional()}).strict(),
   profileHistory:profileRef,
   profileEdit:profileRef.extend({action:z.enum(['end','reject','replace']),text:line.max(360).optional()}),
@@ -231,7 +233,7 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
     const paused=store.access.paused()
     if(paused && action!=='ask') return {paused,demo,...(review?{review:true}:{})}
     if(action==='projectList')return store.projectMemory.overview(q)
-    if(action==='createProject')return store.projects.create({kind:'project',name:q.name})
+    if(action==='createProject')return store.projects.start(q.name,q.exploration)
     const bridge=store.projectBridge
     if(action==='nextAction')return store.nextActions.choose(q)
     if(action==='startAction')return store.nextActions.start(q)
@@ -257,6 +259,12 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
       return r.bytes?{url:imageInput(Buffer.from(r.bytes)).url}:{status:'skipped'}
     }
     if(action==='lastProject')return store.projectMemory.lastProject()
+    if(action==='ignorePractice')return store.projectMemory.ignorePractice(q)
+    if(action==='detachExploration'){
+      const ref=store.projectMemory.history({project:q.project}).exploration
+      if(!ref||ref.uid!==q.uid||ref.revision!==q.expectedRevision)return {status:'conflict'}
+      return store.projects.link({...q,enabled:false})
+    }
     if(action==='projectNotes')return store.projectMemory.notes(q)
     if(action==='projectNote')return store.projectMemory.note(q)
     if(action==='withdrawNote')return store.projectMemory.withdraw(q)

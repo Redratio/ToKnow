@@ -138,7 +138,7 @@ async function refresh(agendaOnly=false){
   if(agendaOnly && paused===r.paused)return drawAgenda(r)
   if(agendaOnly)return refresh()
   $('projects').hidden=!!r.review||!!r.paused
-  if(r.paused){projectHint='';forgetProjectNavigation()}
+  if(r.paused){projectHint='';projectOrigin=null;forgetProjectNavigation()}
   $('backupNotice').hidden=!r.backupNotice
   $('backupNotice').textContent=r.backupNotice??''
   if(paused!==undefined && paused!==r.paused){
@@ -570,6 +570,7 @@ async function ask(value,fromInput=false,book,pick){
     if(r.error||r.recall){sent?.remove();notice(r.error??'依据已变，请重新核对。');return}
     finished=true
     projectHint=fromInput&&!attached&&!r.once&&!r.privateMode&&r.archive==='saved'?subjectHint(value):''
+    projectOrigin=projectHint&&r.uid&&!r.sources?.length&&!r.used&&!r.profileRefs?.length?{uid:r.uid,question:value.slice(0,220),reply:r.text.slice(0,480)}:null
     if(r.checkpointRevision!=null)revision=r.checkpointRevision
     if(r.used&&sent)sent.append(node('small','\n'+(r.used.reason==='语义接续'?'语义接续':'已接续')+' · '+r.used.label+(r.used.book?' · '+r.used.book:'')))
     if(r.local&&(attached||r.text?.includes('未发送')))sent?.remove()

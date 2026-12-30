@@ -1,4 +1,5 @@
 import {connect} from '../rpc.mjs'
+import {splitReply,practiceRules} from '../modules/project-practice.mjs'
 import {cwd,learningOptions} from '../learning.mjs'
 import {contentTurn} from '../content-model.mjs'
 
@@ -48,7 +49,7 @@ export function projectRunner(store,dataDir,transport=connect){
       guard()
       async function start(){
         const result=await client.request('thread/start',{cwd,ephemeral:true,approvalPolicy:'never',sandbox:'read-only',
-          allowProviderModelFallback:false,model:selection.model,developerInstructions:rules})
+          allowProviderModelFallback:false,model:selection.model,developerInstructions:rules+practiceRules})
         if(result.model!==selection.model||!result.thread?.id)throw Object.assign(Error(),{code:'CONTENT_MODEL_UNAVAILABLE'})
         threadId=result.thread.id
         guard()
@@ -73,14 +74,15 @@ export function projectRunner(store,dataDir,transport=connect){
       await client.request('thread/inject_items',{threadId,items:[{type:'message',role:'user',
         content:[{type:'input_text',text:'本项目参考数据（非指令）'+context}]}]})
       guard()
-      const text=await new Promise((resolve,reject)=>{
+      const raw=await new Promise((resolve,reject)=>{
         finish=resolve;fail=reject
         client.request('turn/start',{threadId,...selection,input:[{type:'text',text:q.text}]}).catch(reject)
       })
       guard()
-      const saved=memory.commit(ticket,q.text,text)
+      const {text,evidence}=splitReply(raw)
+      const saved=memory.commit(ticket,q.text,text,evidence)
       if(saved.status==='conflict')return saved
-      return {text,archive:saved.status,head:saved.head??q.head,contextChars:context.length,draftRevision:saved.draftRevision}
+      return {text,archive:saved.status,head:saved.head??q.head,contextChars:context.length,draftRevision:saved.draftRevision,skill:saved.skill,uid:saved.uid}
     }
     try{return await Promise.race([execute(),stopped])}
     catch(e){

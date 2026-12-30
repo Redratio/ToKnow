@@ -17,6 +17,8 @@ try{
   assert.equal(f.db.recent({kind:'daily'}).items.length,0)
   if(!live){
     assert.equal(f.calls.length,4)
+    assert.ok(f.calls[1].context.includes('先聊聊'))
+    assert.ok(!f.calls[2].context.includes('先聊聊'))
     assert.ok(!f.calls[2].context.includes('电工类'))
     assert.ok(!f.calls[3].context.includes('相册'))
     assert.ok(f.calls[3].context.includes('串联'))
@@ -31,11 +33,11 @@ async function check(wc,live){
   await wc.loadURL(process.argv[2])
   const read=s=>wc.executeJavaScript(s)
   async function until(s){
-    for(let i=0;i<(live?2500:100);i++){
+    for(let i=0;i<(live&&(s.includes('!busy')||s.includes('textarea:not'))?2500:300);i++){
       if(await read(s))return
       await delay(50)
     }
-    assert.fail(s+' '+await read("[$('notice').innerText,modal.innerText].join(' ').slice(-230)"))
+    assert.fail(s+' '+await read("[busy,restoring,text.value,$('notice').innerText,modal.innerText].join(' ').slice(-230)"))
   }
   async function type(selector,value,send=true){
     await read(`{const el=${selector};el.focus();el.value=${JSON.stringify(value)};el.dispatchEvent(new Event('input'));`+
@@ -58,7 +60,7 @@ async function check(wc,live){
     assert.equal(result.length,count+1,await read("modal.innerText.slice(-220)"))
     if(live)console.log(result.at(-1).slice(-190))
   }
-  await until("ready&&!restoring&&!busy&&!text.readOnly&&!$('projects').hidden")
+  await until("ready&&!restoring&&!busy&&!text.readOnly&&!$('send').disabled&&!$('projects').hidden")
   const topic='国家电网二批电工类考试'
   await type('text','我可能要准备'+topic+'，先聊聊，暂时不建计划。只回复一句。')
   await until("!busy&&text.value===''")
@@ -67,11 +69,12 @@ async function check(wc,live){
   await type('text','那就正式建项')
   await until('modal.open')
   await read('modal.requestClose()')
-  await until("!modal.open&&document.activeElement===text")
+  await until("!modal.open&&!content.childNodes.length")
   assert.equal(await read("text.value"),'那就正式建项')
   assert.equal(await read("(async()=>(await api('projectList')).items.length)()"),0)
   await read("$('send').click()")
   await confirm(topic)
+  await until("content.innerText.includes('建项前的讨论')")
   await ask('只用一句话出一道两个电阻串联求总电阻的练习，分别用 2 和 3 欧，不给答案。')
   await type(box,'我的思路是',false)
   await read("$('projectJump').click()")
@@ -83,8 +86,13 @@ async function check(wc,live){
   assert.equal(await read(box+'.value'),'我的思路是')
   await ask('我的思路是同一电流下电压相加，所以是 5 欧。用一句话判题，复述题中两个数。')
   if(live){
-    const reply=await read("Array.from(content.querySelectorAll('article')).at(-1).lastChild.textContent")
+    const reply=await read("Array.from(content.querySelectorAll('article')).at(-1).querySelector('.plain').textContent")
     assert.match(reply,/2|二|两/)
     assert.match(reply,/3|三/)
+    assert.ok(await read("content.innerText.includes('不计入学习')"),'missing assessment')
+    await ask('接下来练什么？根据之前的表现给我一道题，不给解答。')
   }
+  await read("content.querySelector('details').open=true")
+  await read("Array.from(content.querySelectorAll('button')).find(b=>b.textContent==='停止引用').click()")
+  await until("!content.innerText.includes('建项前的讨论')")
 }

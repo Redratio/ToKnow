@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import {validPractice} from '../modules/project-practice.mjs'
 import { lstatSync } from 'node:fs'
 import { applicationId,schemaVersion,wrapDatabase } from '../db/database.mjs'
 import { fingerprint,imageInput } from '../images.mjs'
@@ -50,6 +51,11 @@ export function checkConnection(db) {
   const get=sql=>db.prepare(sql).get()
   if (get('PRAGMA integrity_check').integrity_check!=='ok') throw Error('SQLITE_INTEGRITY')
   if (get('PRAGMA foreign_key_check')) throw Error('BROKEN_REFERENCE')
+  for(const row of db.prepare('SELECT prompt,practice FROM project_log WHERE practice IS NOT NULL').iterate()){
+    if(!validPractice(row.practice,row.prompt))throw Error('INVALID_PROJECT_PRACTICE')
+  }
+  if(get("SELECT 1 FROM project_items i JOIN objects o ON o.id=i.object_id WHERE i.exploration=1 AND (i.enabled=0 OR o.kind<>'turn') LIMIT 1"))
+    throw Error('INVALID_PROJECT_EXPLORATION')
   // Textarea offsets count UTF-16 units. SQLite length(text) counts code points.
   for(const draft of db.prepare('SELECT d.body,d.tail,p.kind FROM project_drafts d JOIN project_nodes p ON p.id=d.project').iterate()){
     if(draft.kind!=='project'||draft.body.length>16000||draft.tail>draft.body.length)

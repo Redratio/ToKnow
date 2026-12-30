@@ -1,4 +1,5 @@
 let projectHint=''
+let projectOrigin
 let currentProjectId,previousProjectId
 function forgetProjectNavigation(){
   currentProjectId=previousProjectId=undefined
@@ -166,13 +167,21 @@ async function sendIdea(intent,field,out,restoreDraft){
 function proposeProject(name,command,onCreated){
   if(paused||review||busy)return
   const [label,input]=field('项目名称','text',name)
-  const explanation='只建立独立项目。不会带入旧对话、资料或添加提醒。'
+  const origin=command!==undefined&&name===projectHint&&projectOrigin
+  const explanation='只建立独立项目，不添加资料或提醒。'
   const info=node('small',explanation)
-  input.oninput=()=>{info.textContent=explanation}
+  const context=node('details'),share=node('input'),consent=node('label')
+  if(origin){
+    share.type='checkbox'
+    share.checked=true
+    consent.append(share,'允许项目问答参考上一轮探索片段')
+    context.append(node('summary','查看引用范围'),node('pre',origin.question+'\n'+origin.reply))
+  }
+  input.oninput=()=>{info.textContent=explanation;share.checked=false}
   const save=button('创建并进入',create,'primary')
   input.maxLength=120
   input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();create()}}
-  open('新建项目',label,info,save)
+  open('新建项目',label,...(origin?[consent,context]:[]),info,save)
   input.focus()
   async function create(){
     const title=input.value.trim()
@@ -180,14 +189,15 @@ function proposeProject(name,command,onCreated){
     if(save.disabled||paused||review)return
     save.disabled=input.disabled=true
     try{
-      const r=await api('createProject',{name:title,confirmed:true})
+      const r=await api('createProject',{name:title,confirmed:true,...(origin&&share.checked?{exploration:origin.uid}:{})})
       if(!modal.open||!save.isConnected||paused)return
       if(r.status==='duplicate'){
         info.replaceChildren('已有同名独立项目。',button('查看已有项目',()=>showProjects({name:title,resume:true},command!==undefined,true)))
         return
       }
-      if(r.status!=='saved'){info.textContent='当前无法建项，请核对记录权限。';return}
+      if(r.status!=='saved'){info.textContent=share.checked?'片段当前不可用，可取消引用再试。':'当前无法建项，请核对记录权限。';return}
       projectHint=''
+      projectOrigin=null
       if(command!==undefined&&command===text.value){put('');flushDesk()}
       onCreated?.()
       return showProject({name:title,uid:r.uid})
@@ -324,7 +334,9 @@ async function showProject(item,resume=false,action){
     focus.hidden=false
     focus.scrollIntoView({block:'nearest'})
   }
-  open(projectLabel(item),rule,ideas,pins.el,earlier,box,focus,input,comparison,status,actions)
+  const origin=node('details')
+  origin.hidden=true
+  open(projectLabel(item),rule,origin,ideas,pins.el,earlier,box,focus,input,comparison,status,actions)
   const live=()=>box.isConnected&&modal.open
   function warnDraft(message,compare=false){
     if(!live())return
@@ -376,6 +388,20 @@ async function showProject(item,resume=false,action){
     const line=node('article')
     if(r.kind==='decision')line.append(node('small',r.prompt?'已确认约定 · '+r.prompt:'已清除约定'))
     else line.append(node('div',r.prompt,'mine'),node('div',r.answer,'plain'))
+    if(r.skill){
+      const note=node('small','练习 · '+r.skill+' ')
+      const ignore=button('不计入学习',async()=>{
+        ignore.disabled=true
+        try{
+          const result=await api('ignorePractice',{project,uid:r.uid})
+          if(result.status!=='saved')throw Error()
+          note.textContent='已从学习判断中移除，保留原文。'
+          revision=result.revision
+        }catch{ignore.disabled=false;status.textContent='未确认移除，请重新打开核对。'}
+      })
+      note.append(ignore)
+      line.append(note)
+    }
     return line
   }
   async function load(cursor){
@@ -395,6 +421,19 @@ async function showProject(item,resume=false,action){
       revision=r.revision
       showPriority(r.priority)
       rule.textContent=r.decision?'当前约定 · '+r.decision:'仅使用本项目资料'
+      if(r.exploration){
+        const {uid,revision:expectedRevision,version,question,reply}=r.exploration
+        origin.hidden=false
+        origin.append(node('summary','建项前的讨论'),node('pre',question+'\n'+reply),button('停止引用',async()=>{
+          try{
+            const result=await api('detachExploration',{project,uid,expectedRevision,version})
+            if(result.status!=='saved')throw Error()
+            origin.replaceChildren()
+            origin.hidden=true
+            status.textContent='不再引用这段探索，已有问答保留。'
+          }catch{status.textContent='未确认停止引用，请重开项目核对。'}
+        }))
+      }
       carry.hidden=!r.items.length
       status.textContent='原文保存在项目内。旧对话默认仅供你查看。'
       if(resume&&r.items.length)setCarry()
@@ -492,7 +531,7 @@ async function showProject(item,resume=false,action){
         edit()
       }else{
         pins.clear()
-        box.append(render({prompt,answer:r.text}))
+        box.append(render({prompt,answer:r.text,skill:r.skill,uid:r.uid}))
         input.value=''
         writer.sent(r.draftRevision)
         status.textContent=r.archive==='saved'?'已保存到本项目':'本轮未保存'

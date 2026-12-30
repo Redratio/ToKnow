@@ -33,7 +33,7 @@ export function trial({empty=false}={}){
       send('turn/started',{turn:{id:turnId}})
       await control.wait?.()
       send('item/completed',{item:{type:'userMessage',id:'input',content:args.input}})
-      send('item/completed',{item:{type:'agentMessage',id:'output',phase:'final_answer',text:'模拟回答 · '+args.input[0].text}})
+      send('item/completed',{item:{type:'agentMessage',id:'output',phase:'final_answer',text:control.reply??'模拟回答 · '+args.input[0].text}})
       send('turn/completed',{turn:{id:turnId,status:'completed'}})
       return {}
     }}

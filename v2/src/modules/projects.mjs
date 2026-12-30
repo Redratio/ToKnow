@@ -36,7 +36,7 @@ export function projects({sql,transaction,view},policy,library){
   const workspace=id=>sql("SELECT id FROM project_nodes WHERE uid=? AND kind='workspace' AND state='active'").get(id)?.id
   const lookup=id=>sql('SELECT n.id,'+fields+' FROM '+nodes+' WHERE n.uid=?').get(id)
   function write(fn){return transaction(()=>paused()?skipped:fn())}
-  function change(input,edit){
+  function change(input,edit,exploration){
     const q=(edit?editInput:createInput).parse(input)
     return write(()=>{
       const prev=edit?lookup(q.uid):null
@@ -50,6 +50,8 @@ export function projects({sql,transaction,view},policy,library){
       const same=sql('SELECT id FROM project_nodes WHERE kind=? AND coalesce(parent,0)=? AND name_key=?')
         .get(type,parentId??0,key)
       if(same&&same.id!==prev?.id)return {status:'duplicate'}
+      const source=exploration&&explore(uid.parse(exploration))
+      if(exploration&&!source)return skipped
       const id=prev?.uid??randomUUID()
       if(prev){
         if(prev.name===title&&prev.purpose===purpose&&prev.parent===parent&&prev.state===status)return {status:'unchanged'}
@@ -58,8 +60,20 @@ export function projects({sql,transaction,view},policy,library){
         if(prev.state!==status||parent!==prev.parent)policy.guard.bump()
       }else sql('INSERT INTO project_nodes(uid,kind,parent,name,name_key,purpose,state,revision) VALUES(?,?,?,?,?,?,?,1)')
         .run(id,type,parentId,title,key,purpose,status)
+      if(source)sql('INSERT INTO project_items(project,object_id,version,enabled,revision,exploration) VALUES(?,?,?,1,1,1)')
+        .run(project(id),source.id,source.version)
       return {status:'saved',uid:id,revision:(prev?.revision??0)+1}
     })
+  }
+  function explore(key){
+    const row=sql("SELECT o.id,o.version,t.user_text AS question,t.assistant_text AS reply FROM available o JOIN transcripts t ON t.source_id=o.origin WHERE o.uid=? AND o.kind='turn' AND t.daily_only=0 AND NOT EXISTS (SELECT 1 FROM transcript_images WHERE source_id=o.origin)").get(key)
+    if(row&&!paused()&&(policy.guard.level(row.id)??'ordinary')==='ordinary'&&policy.guard.permitted(row.id,undefined,'reference')&&
+      policy.receiptAllowed(key,'external')&&[row.question,row.reply].every(s=>s&&!likelySensitive(s)&&!containsSecret(s)&&recordingIntent(s)==='normal'))return row
+  }
+  function explorationFor(id){
+    const link=sql('SELECT o.uid,i.version,i.revision FROM project_items i JOIN available o ON o.id=i.object_id AND o.version=i.version WHERE i.project=? AND i.exploration=1 AND i.enabled=1').get(id)
+    const row=link&&explore(link.uid)
+    if(row)return {...link,question:row.question.slice(0,220),reply:row.reply.slice(0,480)}
   }
   function list(input){
     const q=listing.parse(input)
@@ -89,7 +103,7 @@ export function projects({sql,transaction,view},policy,library){
       if((old?.revision??0)!==q.expectedRevision||(q.enabled?obj.version:old?.version)!==q.version)return conflict
       if(old?.enabled===+q.enabled&&old.version===q.version)return {status:'unchanged'}
       sql('INSERT INTO project_items(project,object_id,version,enabled,revision) VALUES(?,?,?,?,1) '+
-        'ON CONFLICT(project,object_id) DO UPDATE SET version=excluded.version,enabled=excluded.enabled,revision=revision+1')
+        'ON CONFLICT(project,object_id) DO UPDATE SET version=excluded.version,enabled=excluded.enabled,revision=revision+1,exploration=0')
         .run(p,obj.id,q.version,+q.enabled)
       return {status:'saved',revision:q.expectedRevision+1}
     })
@@ -302,6 +316,7 @@ export function projects({sql,transaction,view},policy,library){
     return {find,read:q=>scoped(q,'read'),figure:q=>scoped(q,'figure'),
       ...(external?{list:q=>materials({...q,project:id},true)}:{original:q=>scoped(q,'original')})}
   }
-  return {create:q=>change(q,false),edit:q=>change(q,true),open,list,link,items,attach,detach,checkpoint,advance,materials,unassigned,
+  return {create:q=>change(q,false),start:(name,turn)=>change({kind:'project',name},false,turn),explorationFor,
+    edit:q=>change(q,true),open,list,link,items,attach,detach,checkpoint,advance,materials,unassigned,
     local:id=>reader(id,false),forAssistant:id=>reader(id,true)}
 }

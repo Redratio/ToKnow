@@ -14,7 +14,7 @@ export async function checkWindow(root,url,check,fixture,timeout=60000){
     const {setTimeout:delay}=require('node:timers/promises')
     app.setPath('userData',__dirname)
     app.whenReady().then(async()=>{
-      const win=new BrowserWindow({show:false,webPreferences:{partition:'isolated'}})
+      const win=new BrowserWindow({show:false,webPreferences:{partition:'isolated',backgroundThrottling:false}})
       await check(win.webContents,${JSON.stringify(fixture)})
       app.exit(0)
     }).catch(error=>{console.error(error);app.exit(1)})

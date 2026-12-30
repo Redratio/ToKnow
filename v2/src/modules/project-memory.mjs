@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto'
+import {practiceGuide,checkedSample,taskKey} from './project-practice.mjs'
 import {z} from 'zod'
 import {likelySensitive,recordingIntent} from '../core/privacy.mjs'
 
@@ -58,9 +59,10 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge){
     return view(()=>{
       const p=active(q.project)
       if(!p)return skipped
-      const rows=sql('SELECT id,uid,created,kind,prompt,answer FROM project_log WHERE project=? AND id<? ORDER BY id DESC LIMIT 9')
+      const rows=sql("SELECT id,uid,created,kind,prompt,answer,json_extract(practice,'$.part.node') AS skill FROM project_log WHERE project=? AND id<? ORDER BY id DESC LIMIT 9")
         .all(p.id,q.before??Number.MAX_SAFE_INTEGER)
       return {head:latest(p.id),revision:p.revision,priority:!!p.priority,...(!q.before?{draft:draft(p.id),name:p.name,workspace:p.workspace}:{}),
+        exploration:q.before?undefined:directory.explorationFor(p.id),
         decision:decision(p.id)?.prompt??'',items:rows.slice(0,8),before:rows.length>8?rows[7].id:null}
     })
   }
@@ -83,14 +85,23 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge){
       const epoch=policy.guard.epoch(),rule=decision(p.id)
       const allowed=policy.receiptAllowed(p.uid,'external')
       const data={project:p.name,workspace:p.workspace,goal:clip(p.purpose,480)}
+      let source
       if(!q.fresh&&allowed){
+        const exploration=!rule&&directory.explorationFor(p.id)
+        if(exploration){
+          source=exploration.uid
+          data.exploration={question:exploration.question,reply:exploration.reply}
+        }
+        const practice=policy.canUse('learning',p.uid,'external')&&practiceGuide(sql,p.id,epoch,Math.max(q.since,rule?.id??0),q.text)
+        if(practice)data.practice=practice
         if(rule?.prompt&&safe(rule.prompt))data.decision=rule.prompt
         // Previous exchanges are hints, never confirmed decisions. Never
         // revive evidence from before a correction or a permission change.
-        const rows=sql("SELECT prompt,answer,epoch FROM project_log WHERE project=? AND id>? ORDER BY id DESC LIMIT 3")
+        const rows=sql("SELECT prompt,answer,epoch,practice FROM project_log WHERE project=? AND id>? ORDER BY id DESC LIMIT 3")
           .all(p.id,Math.max(q.since,rule?.id??0))
         const recent=[]
         for(const row of rows){
+          if(row.practice==='{}')continue
           if(row.epoch!==epoch||!safe(row.prompt)||!safe(row.answer))break
           recent.unshift({question:clip(row.prompt,240),reply:clip(row.answer,400)})
         }
@@ -108,13 +119,15 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge){
           if(directory.forAssistant(p.uid).read(ref).quote)data.reading=ref
         }
       }
-      return {project:p.uid,head:q.head,epoch,revision:p.revision,parentRevision:p.parentRevision,data,citation:q.citation,draftRevision:q.draftRevision}
+      return {project:p.uid,head:q.head,epoch,revision:p.revision,parentRevision:p.parentRevision,data,source,citation:q.citation,draftRevision:q.draftRevision}
     })
   }
   function valid(ticket){
     return view(()=>{
       const p=active(ticket.project)
       return !!p&&ticket.epoch===policy.guard.epoch()&&p.revision===ticket.revision&&
+        (!ticket.source||directory.explorationFor(p.id)?.uid===ticket.source)&&
+        (!ticket.data.practice||policy.canUse('learning',p.uid,'external'))&&
         (!ticket.citation||!!bridge.read({project:p.uid,uid:ticket.citation},'assistant').ref)&&
         p.parentRevision===ticket.parentRevision&&latest(p.id)===ticket.head
     })
@@ -125,11 +138,20 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge){
       .run(p.id,randomUUID(),Date.now(),policy.guard.epoch(),kind,prompt,answer)
     return {status:'saved',head:row.lastInsertRowid}
   }
-  function commit(ticket,prompt,answer){
+  function commit(ticket,prompt,answer,evidence){
     return transaction(()=>{
       if(!valid(ticket))return conflict
       if(!safe(prompt)||!safe(answer)||!answer.trim())return skipped
       const p=active(ticket.project),result=append(p,'dialogue',prompt,answer)
+      if(evidence&&result.status==='saved'&&policy.canStore('learning',p.uid)){
+        const exercise=taskKey(ticket.data.recent?.at(-1)?.reply)
+        const part=checkedSample(evidence,prompt,exercise)
+        if(part){
+          sql('UPDATE project_log SET practice=? WHERE id=?').run(JSON.stringify({part,exercise}),result.head)
+          result.skill=part.node
+          result.uid=sql('SELECT uid FROM project_log WHERE id=?').get(result.head).uid
+        }
+      }
       if(result.status==='saved'&&ticket.draftRevision){
         const row=draftRow(p.id)
         if(row?.revision===ticket.draftRevision&&row.value.trim()===prompt){
@@ -138,6 +160,16 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge){
         }
       }
       return result
+    })
+  }
+  function ignorePractice({project,uid}){
+    return transaction(()=>{
+      const p=active(project)
+      if(!p)return skipped
+      const r=sql("UPDATE project_log SET practice='{}' WHERE project=? AND uid=? AND practice IS NOT NULL").run(p.id,uid)
+      if(!r.changes)return skipped
+      sql('UPDATE project_nodes SET revision=revision+1 WHERE id=?').run(p.id)
+      return {status:'saved',revision:p.revision+1}
     })
   }
   function decide(input){
@@ -216,6 +248,6 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge){
       return result
     })
   }
-  return {snapshot,valid,commit,history,saveDraft,decide,overview,lastProject,note,notes,withdraw,prioritize,
+  return {snapshot,valid,commit,ignorePractice,history,saveDraft,decide,overview,lastProject,note,notes,withdraw,prioritize,
     exists:()=>!policy.guard.paused()&&!!sql("SELECT 1 FROM project_nodes WHERE kind='project' LIMIT 1").get()}
 }
