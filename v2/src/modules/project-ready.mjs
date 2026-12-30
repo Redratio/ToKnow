@@ -140,7 +140,7 @@ export function projectReady({sql,transaction,view},policy,study,directory){
         sql("UPDATE project_ready SET state='running',token=?,retry=? WHERE project=?").run(token,now+4*60000,row.project)
         const {node,state,prompt}=c.plan
         return {token,uid,key:c.key,subject:research?row.subject:undefined,packet:research?undefined:{
-          node,primer:true,action:teachingAction(state),goal:prompt,probe:state==='checkTransfer'?'transfer':state==='demonstrated'||state==='retained'?'recall':'explain'}}
+          node,primer:true,action:c.plan.schedule.mode==='isolate'?'contrast':teachingAction(state),goal:prompt,probe:state==='checkTransfer'?'transfer':state==='demonstrated'||state==='retained'?'recall':'explain'}}
       }
     })
   }

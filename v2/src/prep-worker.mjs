@@ -47,7 +47,8 @@ export async function runPrep(prep,token,inspect=account,generate=structuredTurn
     const target=packet.difficulty?'让题目必须用到 difficulty 中的判断，不在题面点破错因。':''
     const integrate=packet.prerequisite?'在新知识点的一道入门题里自然嵌入 prerequisite 的一个判断，不能单独考先修或要求额外的新方法。':''
     const preview=packet.primer?'另备一段 primer，120 字内讲清这个知识点的一个关键判断和适用条件，可用不同的微型例子。与题面独立，不透露题中数值或答案。':''
-    const output=await generate({instruction:instruction+scope+target+integrate+preview,packet,schema:preview?lessonSchema:schema,model,effort,timeout:135000})
+    const boundary=packet.primer?'示范和练习只考 node，不引入其他求解目标。action 为 contrast 时只问一个不需计算的辨别问题。':''
+    const output=await generate({instruction:instruction+scope+target+integrate+preview+boundary,packet,schema:preview?lessonSchema:schema,model,effort,timeout:135000})
     return prep.finish(token,output)
   } catch(error) {
     onStage(['EPERM','ENOENT','EACCES','EBUSY','ENOTEMPTY'].includes(error?.code)?error.code:'unavailable')

@@ -123,12 +123,12 @@ export function projectStudy({sql,view,transaction},policy,directory,progress,da
       prompt,reason,schedule,...(withMaterial?{upcoming}:{}),
       ...(showReview?{reviewAt:report.nextReview,reviewNode:report.reviewNode}:{}),verified:!report.research,
       ...(topic?{edition:choice.edition,version}:{})}
-    if(!focus||!withMaterial)return lesson
-    if(focus.state==='checkTransfer'){
-      lesson.notYet=report.nodes.filter(n=>n.waitingFor?.includes(focus.name)).slice(0,3).map(n=>n.name)
+    if(!focus)return lesson
+    lesson.notYet=report.nodes.filter(n=>n.waitingFor?.includes(focus.name)).slice(0,5).map(n=>n.name)
+    if(focus.state==='checkTransfer'&&schedule.mode==='transfer'){
       lesson.prompt='优先把上次要求的量变成已知，反求原来的一个输入；无法反求时改变一个适用前提让学生辨析。只换数值、增加同类量或重复追问理由都不算变式。'
     }
-    if(material)lesson.material=material
+    if(withMaterial&&material)lesson.material=material
     return lesson
   }
   function valid(p,lesson){

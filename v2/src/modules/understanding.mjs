@@ -31,6 +31,14 @@ export function understanding(rows,now) {
   const latest=events[0]
   const gap=latest?.probe==='explore'?{unfamiliar:{name:latest.component,version:latest.version}}:{}
   if(!last) return {state:'unknown',missing:['explain','transfer'],...gap}
+  // Consecutive observed attempts only. A withdrawn grade, an exploration
+  // or a historical mistake must not turn into a permanent remedial track.
+  let setbacks=0
+  for(const e of events){
+    if(e.probe==='explore')continue
+    if(!['incorrect','partial'].includes(e.result)||e.error==='slip')break
+    if(++setbacks===3)break
+  }
   const mistakes=events.filter(e=>e.error && e.error!=='slip')
   const lastMistake=mistakes[0]
   const priorError=lastMistake && {error:lastMistake.error,version:lastMistake.version,
@@ -110,7 +118,7 @@ export function understanding(rows,now) {
     ...(established?{strategy,instruction}:{})}
   const component=last.component && {name:last.component,version:last.version,result:last.result,
     independent:last.independent && !!last.support}
-  return {state,proof,missing,...gap,lastHelp:last.help,...(component?{component}:{}),...(priorError?{priorError}:{}),evidence:[...new Set([last.version,...proof.map(p=>p.version)])],
+  return {state,proof,missing,...gap,...(setbacks>=2?{setbacks}:{}),lastHelp:last.help,...(component?{component}:{}),...(priorError?{priorError}:{}),evidence:[...new Set([last.version,...proof.map(p=>p.version)])],
     ...(explanation && !transfer && recheck?{recheck}:{}),
     difficulty:last.difficulty??(!transfer && recheck?events.find(e=>e.version===recheck)?.difficulty:undefined),
     review,reviewAt:new Date(due).toISOString(),due:now>=due}

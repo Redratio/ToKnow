@@ -14,12 +14,71 @@ const locate=x=>x===b.name?{section:1}:undefined
 const plus=d=>{const date=new Date();date.setDate(date.getDate()+d);return localDay(date.getTime())}
 
 test('only unambiguous course declarations persist, date arithmetic uses local calendar days',()=>{
+  for(const text of ['今天临时有事','要是今天有事，只剩5分钟，怎么学？','今天有事，只剩5分钟吗？','明天要开会，只有5分钟'])
+    assert.equal(changeLimits(text,{},now),undefined)
+  assert.equal(changeLimits('今天临时有事，只剩5分钟，怎么学？',{daily:20},now).next.today.minutes,5)
+  assert.equal(changeLimits('今天突然要开会，没时间，先暂停',{},now).next.today.minutes,0)
   for(const text of ['如果考试定在2030-03-04','今天只有8分钟吗','比如今天休息','每天学5分钟，每天学8分钟','他说今天没空'])
     assert.equal(changeLimits(text,{},now),undefined)
   assert.ok(changeLimits('考试日期是2030-02-29',{},now).error)
   assert.ok(changeLimits('每天25小时',{},now).error)
   assert.deepEqual(changeLimits('考试定在2030年3月4日，每天半小时，今天只有8分钟',{},now).next,
     {exam:'2030-03-04',daily:30,today:{day:'2030-03-01',minutes:8}})
+})
+
+test('after two failures isolate one condition across reopening, then withdraw help without advancing',async t=>{
+  const f=await fixture(t)
+  const plan=async()=>(await f.shelf()).lesson
+  const attempt=(text,result='incorrect',assistance='none')=>{
+    f.control.reply='模拟反馈\nTK_EVIDENCE '+JSON.stringify({node:a.name,result,assistance,
+      probe:'explain',support:text,...(result==='incorrect'?{error:'concept'}:{})})
+    return f.ask(text)
+  }
+  await f.ask('每天20分钟')
+  await attempt('第一次模拟误判')
+  assert.equal((await plan()).schedule.mode,'repair')
+  const second=await attempt('第二次模拟误判')
+  const isolated=await plan()
+  assert.equal(isolated.schedule.mode,'isolate')
+  assert.equal(isolated.schedule.minutes,5)
+  assert.deepEqual(isolated.notYet,[b.name])
+  assert.deepEqual(isolated.upcoming,[])
+  const {head}=f.db.projectMemory.history({project:f.project})
+  const reopened=f.db.projectMemory.snapshot({project:f.project,head,since:head,text:'继续练习'}).data
+  assert.equal(reopened.lesson.schedule.mode,'isolate')
+  assert.doesNotMatch(JSON.stringify(reopened),/模拟误判/)
+  const tomorrow=f.db.projectStudy.forProject(f.project,Date.now()+86400001)
+  assert.equal(tomorrow.due,true)
+  assert.equal(tomorrow.schedule.mode,'isolate')
+  await f.ask('今天临时有事，只剩4分钟，怎么学？')
+  assert.equal((await plan()).schedule.minutes,4)
+  const pause=await f.ask('今天没空')
+  assert.match(pause.text,/辨别一个关键条件/)
+  assert.doesNotMatch(pause.text,/独立回忆/)
+  await f.ask('恢复今天的学习安排')
+  await f.enable()
+  const claim=f.cache.claim()
+  assert.ok(f.cache.spend(claim,{limitId:'codex',primary:{usedPercent:1},secondary:{usedPercent:2}}))
+  assert.equal(f.cache.finish(claim,[]),'researched')
+  const job=f.cache.claim()
+  assert.equal(job.packet.action,'contrast')
+  assert.equal(job.packet.goal,isolated.prompt)
+  assert.doesNotMatch(JSON.stringify(job.packet),/模拟误判|电流计算/)
+  await f.enable(false)
+  await f.call('ignorePractice',{project:f.project,uid:second.uid})
+  assert.equal((await plan()).schedule.mode,'repair')
+  await attempt('另一次模拟误判')
+  await attempt('又一次模拟误判')
+  assert.match((await plan()).prompt,/类比/)
+  await attempt('根据提示回答','correct','hint')
+  assert.equal((await plan()).schedule.mode,'fade')
+  assert.equal((await plan()).node,a.name)
+  await attempt('独立解释','correct')
+  assert.equal((await plan()).state,'checkReason')
+  f.control.reply='独立检验的新情境'
+  await f.ask('换一道题')
+  await attempt('换情境独立解释','correct')
+  assert.equal((await plan()).schedule.mode,'transfer')
 })
 
 test('review and weak skills outrank available references, no speculative prerequisite promotion',()=>{

@@ -11,18 +11,29 @@ export function localDay(now){
 }
 // Only direct declarations, never a model prediction or an extracted example.
 export function changeLimits(text,previous,now){
-  const s=text.trim().replace(/[。！!]$/u,'')
+  let s=text.trim().replace(/[。！!]$/u,'')
+  // A direct interruption can include a request to replan. Keep hypothetical
+  // questions and an unspecific "有事" out of persistent constraints.
+  const interruption=/^(?:我)?今天(?:临时|突然)?(?:有事|要出门|要加班|要开会)[，, ]*(?:我)?(只剩下?|只有|还有|没空|没时间|不学了|学不了)(\s*\d{1,4}\s*(?:分钟|小时)|半小时)?(?:[，, ]*(?:怎么学|怎么安排|还能学什么|先暂停|帮我调整一下)[？?]?)?$/u.exec(s)
+  if(interruption){
+    const [,kind,span]=interruption
+    if(/^(?:只剩下?|只有|还有)$/u.test(kind)){
+      if(!span)return
+      s='今天只有'+span
+    }else if(!span)s='今天没空'
+    else return
+  }
   const next={...previous}
   if(s==='清除考试日期')delete next.exam
   else if(s==='恢复今天的学习安排')delete next.today
   else if(s==='清除学习时长') {delete next.today;delete next.daily}
-  else if(/^(?:我)?今天(?:没空|不学了|休息|没有时间)$/u.test(s))next.today={day:localDay(now),minutes:0}
+  else if(/^(?:我)?今天(?:没空|不学了|休息|没时间|没有时间|学不了)$/u.test(s))next.today={day:localDay(now),minutes:0}
   else{
     const parts=s.split(/[，,]/u).map(x=>x.trim())
     const seen=new Set()
     for(const part of parts){
       const date=/^(?:我的)?考试(?:日期|时间)?(?:是|定在|改到|改为|：|:)\s*(20\d\d)[年/-](\d{1,2})[月/-](\d{1,2})日?$/u.exec(part)
-      const time=/^(?:我)?(今天|每天)(?:只有|有|能学|可以学|可用|学|安排|剩下)?\s*(\d{1,4})\s*(分钟|小时)$/u.exec(part.replace(/半小时$/u,'30分钟'))
+      const time=/^(?:我)?(今天|每天)(?:只有|有|能学|可以学|可用|学|安排|剩下|只剩下?)?\s*(\d{1,4})\s*(分钟|小时)$/u.exec(part.replace(/半小时$/u,'30分钟'))
       const key=date?'exam':time?.[1]
       if(!key||seen.has(key))return
       seen.add(key)
@@ -54,6 +65,16 @@ function capacity(date,now,daily,limits){
   }
   return {minutes:cap<3?0:cap,shortened:cap<Math.min(given??25,25)}
 }
+function activity(node,short){
+  if(!node)return 'rest'
+  if(node.setbacks>=2)return 'isolate'
+  if(['demonstrated','retained'].includes(node.state))return 'review'
+  if(node.state==='guided')return 'fade'
+  if(node.state==='checkTransfer')return 'transfer'
+  if(node.state!=='unknown')return 'repair'
+  return short?'probe':'learn'
+}
+const duration=(mode,cap)=>Math.min(cap,({isolate:5,probe:5,review:10,fade:8,repair:10,transfer:10})[mode]??25)
 export function arrange(report,limits,now,daily,locate,text,forecast=true){
   const day=localDay(now),start=Date.parse(day)
   const left=limits.exam?(Date.parse(limits.exam)-start)/dayMs:undefined
@@ -79,12 +100,16 @@ export function arrange(report,limits,now,daily,locate,text,forecast=true){
   const phase=left<0?'ended':left===0?'exam':close?'final':'normal'
   const stop=!explicit&&(left<=0||!window.minutes)
   if(stop)focus=undefined
-  const mode=!focus?'rest':focus.due?'review':focus.state!=='unknown'?'repair':
-    close||window.minutes<=10?'probe':'learn'
-  const minutes=focus?Math.min(window.minutes||5,mode==='probe'?5:mode==='review'?10:25):0
+  const mode=activity(focus,close||window.minutes<=10)
+  const minutes=focus?duration(mode,window.minutes||5):0
   const action=focus&&teachingAction(focus.state)
-  const prompt=focus&&teaching(action,minutes)?.prompt
-  const reason=report.queue.find(q=>q.node===focus?.name)?.reason
+  const prompt=mode==='isolate'?(focus.setbacks>=3?
+    '暂停计算。用一个生活类比或极简示意换种表示，只请本人指出一个关键区别，等回答。':
+    '连续两次卡住。换一种表示，先问一个不需要计算的对比判断，定位最早的误解。不要先给公式、示范答案或追加整题。'):
+    mode==='review'?focus.review?.instruction??teaching(action,minutes)?.prompt:
+    mode==='fade'?'撤掉提示，换一个简单情境让本人独立解释理由。不要展示示范或提前说解法。':
+    focus&&teaching(action,minutes)?.prompt
+  const reason=mode==='isolate'?'前两次都卡在这里，这次换个角度。':report.queue.find(q=>q.node===focus?.name)?.reason
   const schedule={phase,left,mode,minutes,shortened:window.shortened}
   if(!window.minutes)schedule.paused=true
   if(limits.exam)schedule.exam=limits.exam
@@ -97,18 +122,18 @@ export function arrange(report,limits,now,daily,locate,text,forecast=true){
     const review=report.nodes.filter(n=>n.canStart&&!n.reviewFirst&&n.reviewAt&&!used.has(n.name)&&
       localDay(Date.parse(n.reviewAt))<=date).sort((a,b)=>a.reviewAt.localeCompare(b.reviewAt))[0]
     const next=review??queue.find(x=>!used.has(x.name))
-    const n=next??(focus&&report.nodes.find(x=>x.waitingFor?.length===1&&x.waitingFor[0]===focus.name&&!used.has(x.name)))
+    const n=next??(focus&&mode!=='isolate'&&report.nodes.find(x=>x.waitingFor?.length===1&&x.waitingFor[0]===focus.name&&!used.has(x.name)))
     if(!n)continue
     const slot=capacity(date,now,daily,limits)
     if(!slot.minutes)continue
     used.add(n.name)
-    upcoming.push({date,node:n.name,...(!next?{requires:focus.name}:{}),mode:review?'review':n.state==='unknown'?'probe':'repair',
-      minutes:Math.min(slot.minutes,review?10:5)})
+    const later=activity(n,true)
+    upcoming.push({date,node:n.name,...(!next?{requires:focus.name}:{}),mode:later,minutes:duration(later,slot.minutes)})
   }
   return {focus,reason,prompt,schedule,upcoming,material:focus&&material(focus)}
 }
 
-const labels={review:'独立回忆',repair:'复核薄弱点',probe:'做一道诊断题',learn:'学习'}
+const labels={review:'独立回忆',repair:'复核薄弱点',probe:'做一道诊断题',learn:'学习',isolate:'只辨别一个关键条件',fade:'撤掉提示再试',transfer:'换个情境独立应用'}
 export function describePlan(lesson){
   const {schedule:s,upcoming}=lesson
   if(s.phase==='ended')return '已过约定考试日，暂停备考安排。可说“清除考试日期”或告诉我新的考试日期。'
@@ -120,7 +145,7 @@ export function describePlan(lesson){
     lines.push('现在用 '+s.minutes+' 分钟'+labels[s.mode]+' · '+lesson.node+'。'+(lesson.reason??''))
     if(s.shortened)lines.push('已按当前时间和日程缩短。')
     if(s.deferred)lines.push(s.deferred+' 暂未定位到可引用资料，先做有依据的同级内容。')
-    if(s.noReference)lines.push('暂未定位到可引用章节，可用自拟题练习。')
+    if(s.noReference&&s.mode!=='isolate')lines.push('暂未定位到可引用章节，可用自拟题练习。')
   }
   if(upcoming?.length)lines.push('暂排 '+upcoming.map(x=>x.date.slice(5)+' '+(x.requires?'若已通过'+x.requires+'，再':'')+labels[x.mode]+' · '+x.node+'（'+x.minutes+' 分钟）').join('，')+'。作答后重排。')
   else if(lesson.reviewAt&&!lesson.due&&(!s.exam||localDay(Date.parse(lesson.reviewAt))<s.exam))lines.push('下次复核 '+localDay(Date.parse(lesson.reviewAt))+' · '+lesson.reviewNode+'。')
