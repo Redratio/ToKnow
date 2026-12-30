@@ -15,6 +15,7 @@ import {dailyTurn} from '../core/continuity.mjs'
 import {materialQuery,materialRef} from '../modules/library.mjs'
 import {recall,recallDaily,preview,wantsFresh,keys,noteRecall} from './recall.mjs'
 import {idleIndex} from './idle.mjs'
+import {projectIdle} from './project-idle.mjs'
 import {classifyImage} from './classify-image.mjs'
 import {inferRecall,resolveRecall} from './semantic-recall.mjs'
 import {semanticBudget} from '../semantic-budget.mjs'
@@ -65,6 +66,8 @@ const schema={
   lastProject:z.object({}).strict(),
   ignorePractice:z.object({project:uid,uid}).strict(),
   projectShelf:z.object({project:uid,topic:line.max(120).refine(allowed).optional()}).strict(),
+  projectPrepare:z.object({project:uid,revision:version,enabled:z.boolean(),year:z.string().regex(/^20\d\d$/).optional(),
+    degree:z.enum(['本科','硕士','博士','专科','研究生']).optional()}).strict(),
   projectPassage:materialRef.extend({project:uid,linkRevision:version,expectedRevision:z.number().int().nonnegative()}),
   projectCourse:z.object({project:uid,revision:version,confirmed:z.literal(true)}).strict().or(
     z.object({project:uid,revision:version,confirmed:z.literal(true),proposal:uid}).strict()).or(
@@ -175,6 +178,7 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
     return refs.flatMap(ref=>history(ref).filter(r=>r.layer===ref.layer&&r.version===ref.version))
   }
   const idle=review?{touch(){},close:async()=>{}}:idleIndex(store.visual,()=>busy||runner.active(),12000,undefined,demo||transport?undefined:{infer:classifyImage,budget})
+  const planning=review||demo||transport?null:projectIdle(store.projectReady,()=>busy||runner.active()||!!importer||!!pending)
   function confirm(message){
     if(closed || pending || !deliver) return false
     return new Promise(resolve=>{
@@ -231,6 +235,7 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
     if(review&&!inspectionReads.has(action))return {status:'readonly',error:'恢复核对仅可查看。'}
     const q=schema[action].parse(input)
     if(action==='availability')return {missing:!demo&&!transport&&!await codexAvailable()}
+    planning?.touch()
     idle.touch()
     if(action==='answer'){
       if(!pending || pending.id!==q.id) return {error:'确认已过期，请核对当前进度。'}
@@ -268,7 +273,17 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
     }
     if(action==='lastProject')return store.projectMemory.lastProject()
     if(action==='ignorePractice')return store.projectMemory.ignorePractice(q)
-    if(action==='projectShelf')return store.projectStudy.shelf(q)
+    if(action==='projectShelf'){
+      const shelf=store.projectStudy.shelf(q)
+      if(!shelf.selected)return shelf
+      const preparation=store.projectReady.summary(q.project)
+      return {...shelf,preparation,audit:store.projectReady.audit(q.project,preparation.exam)}
+    }
+    if(action==='projectPrepare'){
+      const result=store.projectReady.enable(q)
+      planning?.touch()
+      return result
+    }
     if(action==='projectPassage'){
       const {project,linkRevision,expectedRevision,...ref}=q
       const hit=store.projects.local(project).read(ref)
@@ -277,7 +292,11 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
       if(result.revision)return {...result,section:hit.section,heading:hit.heading,quote:hit.quote,nextOffset:hit.nextOffset,nextSection:hit.nextSection}
       return result
     }
-    if(action==='projectCourse')return store.projectStudy.select(q)
+    if(action==='projectCourse'){
+      const result=store.projectStudy.select(q)
+      planning?.touch()
+      return result
+    }
     if(action==='projectBook'||action==='removeProjectBook'){
       const {confirmed,...link}=q
       const previous=store.access.epoch()
@@ -303,6 +322,7 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
       if(demo)return {error:'演示仅开放本地操作。'}
       if(busy)return {status:'busy'}
       try{return await runner.run({...q,fresh:q.fresh||wantsFresh(q.text)})}catch(e){return {error:turnFailure(e)}}
+      finally{planning?.touch()}
     }
     if(action==='reconnect'){
       if(!flight||flight.requestId!==q.requestId||flight.epoch!==store.access.epoch())return {status:'inactive'}
@@ -657,6 +677,7 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
     if(closed)return
     closed=true
     runner.close()
+    planning?.close()
     await importer?.terminate()
     await idle.close()
     pending?.accept(false)

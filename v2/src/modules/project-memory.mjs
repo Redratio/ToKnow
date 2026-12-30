@@ -21,7 +21,7 @@ export const projectNote=z.object({project:uid,revision:z.number().int().positiv
   text:z.string().trim().min(1).max(2000).refine(safe),requestId:uid}).strict()
 export const withdrawNote=z.object({project:uid,requestId:uid}).strict()
 
-export function projectMemory({sql,view,transaction},policy,directory,bridge,study){
+export function projectMemory({sql,view,transaction},policy,directory,bridge,study,ready){
   function active(id){
     if(policy.guard.paused())return
     return sql("SELECT p.id,p.uid,p.name,p.purpose,p.revision,p.priority,w.name AS workspace,w.revision AS parentRevision "+
@@ -96,6 +96,11 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
         const practice=policy.canUse('learning',p.uid,'external')&&practiceGuide(sql,p.id,epoch,Math.max(q.since,rule?.id??0),q.text)
         const lesson=study.plan(p,epoch,Math.max(q.since,rule?.id??0),q.text)
         if(lesson)data.lesson=lesson
+        if(lesson&&!lesson.stale&&/考纲|大纲|考试要求|考试范围|资料缺|缺什么资料|资料够|教材够|学习路线|备考规划/.test(q.text)){
+          const {exam}=ready.summary(p.uid)
+          if(exam)data.exam=exam
+          data.materialCheck=ready.audit(p.uid,exam,true)
+        }
         if(practice&&(!lesson||lesson.node===practice.node))data.practice=practice
         if(rule?.prompt&&safe(rule.prompt))data.decision=rule.prompt
         // Previous exchanges are hints, never confirmed decisions. Never
@@ -142,11 +147,12 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
       .run(p.id,randomUUID(),Date.now(),policy.guard.epoch(),kind,prompt,answer)
     return {status:'saved',head:row.lastInsertRowid}
   }
-  function commit(ticket,prompt,answer,evidence,route){
+  function commit(ticket,prompt,answer,evidence,route,prepared){
     return transaction(()=>{
       if(!valid(ticket))return conflict
       if(!safe(prompt)||!safe(answer)||!answer.trim())return skipped
       const p=active(ticket.project),result=append(p,'dialogue',prompt,answer)
+      if(prepared&&result.status==='saved')ready.mark(p.uid,prepared,result.head)
       if(route&&result.status==='saved'&&policy.canStore('learning',p.uid)&&proposedCourse(route)){
         sql('UPDATE project_log SET route=? WHERE id=?').run(JSON.stringify(route),result.head)
         result.route=route
@@ -156,7 +162,10 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
         const exercise=taskKey(ticket.data.recent?.at(-1)?.reply)
         const part=checkedSample(evidence,prompt,exercise)
         if(part){
+          const help=ready.assistance(p.uid,ticket.head)
+          if(help&&part.assistance!=='solution')part.assistance=help
           sql('UPDATE project_log SET practice=? WHERE id=?').run(JSON.stringify({part,exercise}),result.head)
+          ready.wake(p.uid)
           result.skill=part.node
           result.uid=sql('SELECT uid FROM project_log WHERE id=?').get(result.head).uid
         }

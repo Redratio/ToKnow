@@ -7,7 +7,7 @@ import {likelySensitive,recordingIntent} from '../core/privacy.mjs'
 const minute=60000,hour=60*minute
 const text=z.string().trim().min(1).max(1000).refine(s=>s.isWellFormed() &&
   recordingIntent(s)==='normal' && !likelySensitive(s) && !/\p{Cc}/u.test(s.replaceAll('\n','')))
-const result=z.object({question:text,hint:text,secondHint:text,solution:text,change:text}).strict()
+export const preparedExercise=z.object({question:text,hint:text,secondHint:text,solution:text,change:text}).strict()
 export const digest=s=>hash(s.normalize('NFKC').replace(/\s+/gu,''))
 export function prepLimit(rate) {
   if(rate?.limitId!=='codex' || rate.spendControlReached || rate.rateLimitReachedType) return 0
@@ -96,7 +96,7 @@ export function preparation({sql,transaction,view},catalog,policy,api) {
       let state=reason==='quota'?'quota':'failed',body=null
       if(output && sql('SELECT 1 FROM lesson_spend WHERE token=?').get(token)){
         state='invalid'
-        const parsed=result.safeParse(output)
+        const parsed=preparedExercise.safeParse(output)
         if(parsed.success) {
           const {question,hint,secondHint,solution,change}=parsed.data
           const candidate={node:c.packet.node,action:c.packet.action,version:c.version,question,change}

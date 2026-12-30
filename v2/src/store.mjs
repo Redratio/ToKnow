@@ -30,6 +30,7 @@ import { preparation } from './modules/prep.mjs'
 import { projects } from './modules/projects.mjs'
 import { projectMemory } from './modules/project-memory.mjs'
 import {projectStudy} from './modules/project-study.mjs'
+import {projectReady} from './modules/project-ready.mjs'
 import { projectBridge } from './modules/project-bridge.mjs'
 import { nextActions } from './modules/next-action.mjs'
 export { change,query } from './modules/contracts.mjs'
@@ -70,6 +71,7 @@ export function services(db,{merging=false}={}) {
   const books=library(db,registry,policy,progress,digest=>coldBytes(dirname(db.location()),digest))
   const directory=projects(db,policy,books)
   const study=projectStudy(db,policy,directory,progress)
+  const ready=projectReady(db,policy,study,directory)
   const bridge=projectBridge(db,policy,directory)
   const localDaily=daily(db,registry,policy,'local')
   return {
@@ -82,7 +84,7 @@ export function services(db,{merging=false}={}) {
     conversation:conversations,prep,deskState:deskState(db,policy),visual:visualIndex(db,policy),
     objects:registry.public,relations:relations(db,registry,policy),
     resources:resources(db,registry,policy),documents:documents(db,registry),...queries(db),
-    library:books,projects:directory,projectBridge:bridge,projectStudy:study,projectMemory:projectMemory(db,policy,directory,bridge,study),
+    library:books,projects:directory,projectBridge:bridge,projectStudy:study,projectReady:ready,projectMemory:projectMemory(db,policy,directory,bridge,study,ready),
     memory:claims,context,
     profile:persona,
     retention:retention(db,registry,policy.guard),time,

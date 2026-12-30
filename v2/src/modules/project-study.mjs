@@ -31,6 +31,7 @@ export function projectStudy({sql,view,transaction},policy,directory,progress){
       const draft=proposal&&sql('SELECT id FROM project_log WHERE project=? AND uid=? AND route IS NOT NULL').get(p.id,proposal)
       const c=source&&candidate(topic)
       if(proposal&&!draft||source&&(!c||source!==c.uid||edition!==c.edition))return skipped
+      sql('DELETE FROM project_ready WHERE project=?').run(p.id)
       if(!proposal&&!source)sql('DELETE FROM project_courses WHERE project=?').run(p.id)
       else sql(`INSERT INTO project_courses(project,proposal,source,edition) VALUES(?,?,?,?)
         ON CONFLICT(project) DO UPDATE SET proposal=excluded.proposal,source=excluded.source,edition=excluded.edition`)
@@ -109,5 +110,13 @@ export function projectStudy({sql,view,transaction},policy,directory,progress){
     if(!c||c.stale!==lesson.stale||c.version!==lesson.version||c.edition!==lesson.edition)return false
     return !lesson.material||!!directory.forAssistant(p.uid).read(lesson.material).quote
   }
-  return {shelf,select,plan,valid,forProject}
+  function outline(uid){
+    return view(()=>{
+      const p=active(uid)
+      if(!p||!policy.canUse('learning',uid,'external')||!policy.receiptAllowed(uid,'external'))return
+      const c=selected(p.id)
+      if(c?.course)return {name:p.name,revision:p.revision,nodes:c.course.nodes.map(n=>n.name),scope:c.course.scope}
+    })
+  }
+  return {shelf,select,plan,valid,forProject,outline}
 }

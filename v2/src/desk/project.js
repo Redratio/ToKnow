@@ -340,6 +340,7 @@ async function showProject(item,resume=false,action){
   const origin=node('details')
   origin.hidden=true
   const shelf=node('details'),caption=node('summary','课程与资料'),resources=node('div',null,'hits')
+  shelf.ontoggle=()=>{if(shelf.open&&!working)refreshShelf()}
   shelf.append(caption,resources)
   open(projectLabel(item),rule,origin,shelf,ideas,pins.el,earlier,box,focus,input,comparison,status,actions)
   const live=()=>box.isConnected&&modal.open
@@ -357,11 +358,50 @@ async function showProject(item,resume=false,action){
         return
       }
       if(action==='projectCourse')revision=result.revision
-      else writer.bookChanged(result)
+      else if(action!=='projectPrepare')writer.bookChanged(result)
       status.textContent='已更新本项目，未设置通知。'
       await refreshShelf()
     }catch{status.textContent='请重新打开核对课程和资料。'}
     finally{if(live())lock(false)}
+  }
+  function preparationView(r){
+    const {preparation:p,audit}=r
+    if(!p)return
+    const details=node('details')
+    const states={off:'开启闲时准备',waiting:'等待空闲',running:'准备中',quota:'额度保留，稍后再试',
+      invalid:'练习未通过检查',failed:'暂未完成',blocked:'课程或权限待核对',ready:'已备好一道题',started:'已开始练习'}
+    details.append(node('summary',states[p.state]??'闲时准备'))
+    if(p.state==='ready')caption.textContent+=' · 可说“先讲一下”或“继续练习”'
+    if(audit?.extra.length)details.append(node('small','大纲关键词未匹配课程名 · '+audit.extra.join('、')))
+    if(audit?.hits.length)details.append(node('small','本机匹配 · '+audit.hits.map(h=>h.name+'（'+h.title+' 第 '+h.section+' 节）').join('、')))
+    if(audit?.gaps.length)details.append(node('small','当前检索未定位 · '+audit.gaps.join('、')))
+    if(audit?.outdated.length)details.append(node('small','版本待核对 · '+audit.outdated.join('、')))
+    const exam=p.exam
+    if(exam){
+      if(exam.clarify.length)details.append(node('small','适用范围待补充 · '+exam.clarify.join('、')))
+      if(exam.missing.length)details.append(node('small','尚未核实 · '+exam.missing.map(x=>x==='notice'?'招聘公告':'考试大纲').join('、')))
+      publicLinks(details,exam.sources)
+    }
+    const enable=(year,degree)=>changeStudy('projectPrepare',{enabled:true,revision:r.revision,year,degree})
+    if(p.subject){
+      details.append(node('small','联网只查公开考试名称和所选范围，备题只发送知识点与教学策略。'))
+      const [label,year]=field('考试年份（可选）','text',p.subject.match(/^20\d\d/)?.[0])
+      year.maxLength=4
+      const degree=node('select')
+      degree.setAttribute('aria-label','学历')
+      for(const d of ['','本科','硕士','博士','专科','研究生']){
+        const option=node('option',d||'学历待定')
+        option.value=d
+        option.selected=!!d&&p.subject.endsWith(d)
+        degree.append(option)
+      }
+      details.append(label,degree,button(p.enabled?'更新调查范围':'闲时调查并备题',()=>{
+        if(year.value&&!/^20\d\d$/.test(year.value)){status.textContent='请填写四位年份，或留空。';return}
+        enable(year.value||undefined,degree.value||undefined)
+      }))
+    }else if(!p.enabled)details.append(button('允许闲时发送知识点与教学策略备题',()=>enable()))
+    if(p.enabled)details.append(button('停止并清除准备结果',()=>changeStudy('projectPrepare',{revision:r.revision,enabled:false})))
+    resources.append(details)
   }
   async function refreshShelf(topic){
     const turn=++shelfTurn
@@ -378,6 +418,7 @@ async function showProject(item,resume=false,action){
         resources.append(node('small',r.selected??'旧课程当前不可用'),button('解除课程关联',()=>changeStudy('projectCourse',{revision:r.revision,confirmed:true})))
         if(plan?.reason)resources.append(node('small',plan.reason))
         if(date)resources.append(node('small',plan.reviewNode+' · '+date+' 再核对'))
+        preparationView(r)
       }
       if(r.candidate)resources.append(button('采用课程与进度 · '+r.candidate.scope,()=>{
         const {source,edition}=r.candidate
@@ -624,10 +665,10 @@ async function showProject(item,resume=false,action){
       }else{
         pins.clear()
         box.append(render({prompt,answer:r.text,skill:r.skill,uid:r.uid,route:r.route}))
-        if(r.skill)refreshShelf()
+        if(r.skill||r.prepared)refreshShelf()
         input.value=''
         writer.sent(r.draftRevision)
-        status.textContent=r.archive==='saved'?'已保存到本项目':'本轮未保存'
+        status.textContent=r.part==='primer'?'可说“继续练习”':r.part==='solution'?'已查看解析':r.prepared?'已使用预备题 · 可说“提示”或“查看解析”':r.archive==='saved'?'已保存到本项目':'本轮未保存'
       }
       box.scrollTop=box.scrollHeight
     }catch{status.textContent='处理未完成，请重新打开核对，输入已保留。'}

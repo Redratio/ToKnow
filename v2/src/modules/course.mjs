@@ -88,7 +88,7 @@ export function acceptable(sql,item,allowed) {
 }
 
 const day=86400000
-function rank(s,scope,now,grid) {
+export function rank(s,scope,now,grid) {
   const url=new URL(s.url)
   const host=url.hostname
   const age=now-Date.parse(s.checked)
