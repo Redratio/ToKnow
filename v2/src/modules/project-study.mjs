@@ -1,0 +1,113 @@
+import {guidance,latestCourse} from './course.mjs'
+import {historyReader} from './steps.mjs'
+import {taskKey} from './project-practice.mjs'
+
+const skipped={status:'skipped'}
+export function projectStudy({sql,view,transaction},policy,directory,progress){
+  const active=uid=>!policy.guard.paused()&&sql(`SELECT p.id,p.name,p.uid,p.revision FROM project_nodes p
+    LEFT JOIN project_nodes w ON w.id=p.parent WHERE p.uid=? AND p.kind='project' AND p.state='active'
+    AND (p.parent IS NULL OR w.state='active')`).get(uid)
+  function candidate(topic){
+    const obj=sql("SELECT id,uid,version FROM available WHERE kind='learning' AND origin=?").get(topic)
+    if(!obj||!policy.guard.permitted(obj.id,undefined,'reference')||!progress.accessible(topic,'external',undefined,obj.version))return
+    const c=latestCourse(sql,topic)
+    if(!c||!progress.accessible(topic,'external',undefined,c.version))return
+    return {id:obj.id,uid:obj.uid,edition:c.version,version:obj.version,topic,course:JSON.parse(c.data)}
+  }
+  function selected(id){
+    const row=sql(`SELECT c.source,c.edition,l.route,o.origin FROM project_courses c
+      LEFT JOIN project_log l ON l.id=c.proposal AND l.project=c.project
+      LEFT JOIN available o ON o.id=c.source WHERE c.project=?`).get(id)
+    if(!row)return
+    if(row.route)return {course:JSON.parse(row.route)}
+    const current=row.origin&&candidate(row.origin)
+    return current&&current.id===row.source&&current.edition===row.edition?current:{stale:true}
+  }
+  function select({project,revision,proposal,source,topic,edition}){
+    return transaction(()=>{
+      const p=active(project)
+      if(!p||!policy.canStore('learning',project))return skipped
+      if(p.revision!==revision)return {status:'conflict'}
+      const draft=proposal&&sql('SELECT id FROM project_log WHERE project=? AND uid=? AND route IS NOT NULL').get(p.id,proposal)
+      const c=source&&candidate(topic)
+      if(proposal&&!draft||source&&(!c||source!==c.uid||edition!==c.edition))return skipped
+      if(!proposal&&!source)sql('DELETE FROM project_courses WHERE project=?').run(p.id)
+      else sql(`INSERT INTO project_courses(project,proposal,source,edition) VALUES(?,?,?,?)
+        ON CONFLICT(project) DO UPDATE SET proposal=excluded.proposal,source=excluded.source,edition=excluded.edition`)
+        .run(p.id,draft?.id??null,c?.id??null,c?.edition??null)
+      sql('UPDATE project_nodes SET revision=revision+1 WHERE id=?').run(p.id)
+      return {status:'saved',revision:revision+1}
+    })
+  }
+  function shelf({project,topic}){
+    return view(()=>{
+      const p=active(project)
+      if(!p)return skipped
+      const current=selected(p.id)
+      const key=topic||current?.topic||p.name
+      const match=candidate(key)
+      const books=directory.materials({project,limit:12}).items
+      const loose=directory.unassigned({topic:key,limit:8}).items
+      const detached=directory.materials({project,detached:true,topic:key,limit:40}).items
+      const lesson=current&&forProject(project)
+      return {topic:key,revision:p.revision,lesson,books,loose:loose.map(b=>({...b,revision:detached.find(d=>d.uid===b.uid)?.revision??0})),
+        candidate:match&&match.uid!==current?.uid?{source:match.uid,edition:match.edition,scope:match.course.scope}:undefined,
+        selected:current?.course?.scope,stale:current?.stale}
+    })
+  }
+  function forProject(uid,now=Date.now(),withMaterial=true){
+    return view(()=>{
+      const p=active(uid)
+      if(!p||!policy.receiptAllowed(uid,'external'))return
+      const after=sql("SELECT id FROM project_log WHERE project=? AND kind='decision' ORDER BY id DESC LIMIT 1").get(p.id)?.id??0
+      return plan(p,policy.guard.epoch(),after,'',now,withMaterial)
+    })
+  }
+  function plan(p,epoch,after,text,now=Date.now(),withMaterial=true){
+    if(!policy.canUse('learning',p.uid,'external'))return
+    const choice=selected(p.id)
+    if(!choice)return
+    if(choice.stale)return {stale:true}
+    const {course,topic,version}=choice
+    const allowed=topic?progress.historyAccess(topic,'external'):()=>false
+    const base=topic&&historyReader(sql,topic,now,allowed)
+    const bySkill=sql(`SELECT id,created,practice FROM project_log WHERE project=? AND epoch=?
+      AND json_extract(practice,'$.part.node')=? AND id>? AND practice IS NOT NULL ORDER BY id DESC LIMIT 128`)
+    function history(node){
+      const own=bySkill.all(p.id,epoch,node,after).map(row=>({...JSON.parse(row.practice),
+        version:(version??0)+row.id,happened:row.created,basis:'observed'}))
+      return base?own.concat(base(node).map(r=>({...r,exercise:taskKey(r.exercise)}))):own
+    }
+    // Never let a project draft resolve a global course by its name.
+    const report=guidance(sql,{topic:topic??p.name,draft:course,exam:true},allowed,undefined,now,history,false,null)
+    const explicit=report.nodes.find(n=>text.includes(n.name)&&n.canStart&&!n.reviewFirst&&n.name!==report.next)
+    const focus=explicit??report.nodes.find(n=>n.name===report.next)
+    const lesson={scope:course.scope,node:focus?.name,state:focus?.state,due:focus?.due,
+      prompt:explicit?undefined:report.teaching?.prompt,reason:explicit?undefined:report.queue[0]?.reason,
+      reviewAt:report.nextReview,reviewNode:report.reviewNode,verified:!report.research,
+      ...(topic?{edition:choice.edition,version}:{})}
+    if(!focus||!withMaterial)return lesson
+    if(focus.state==='checkTransfer'){
+      lesson.notYet=report.nodes.filter(n=>n.waitingFor?.includes(focus.name)).slice(0,3).map(n=>n.name)
+      lesson.prompt='优先把上次要求的量变成已知，反求原来的一个输入；无法反求时改变一个适用前提让学生辨析。只换数值、增加同类量或重复追问理由都不算变式。'
+    }
+    const reader=directory.forAssistant(p.uid)
+    const topics=new Set(reader.list({limit:8}).items?.filter(b=>b.current).map(b=>b.topic))
+    for(const name of [...topics].slice(0,3)){
+      const hit=reader.find({topic:name,text:focus.name,limit:1}).items?.[0]
+      if(!hit)continue
+      const {uid,version,section,offset}=hit
+      const ref={topic:name,uid,version,section,offset}
+      if(reader.read(ref).quote){lesson.material=ref;break}
+    }
+    return lesson
+  }
+  function valid(p,lesson){
+    if(!lesson)return true
+    if(!policy.canUse('learning',p.uid,'external'))return false
+    const c=selected(p.id)
+    if(!c||c.stale!==lesson.stale||c.version!==lesson.version||c.edition!==lesson.edition)return false
+    return !lesson.material||!!directory.forAssistant(p.uid).read(lesson.material).quote
+  }
+  return {shelf,select,plan,valid,forProject}
+}

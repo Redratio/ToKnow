@@ -29,6 +29,7 @@ import { attention } from './modules/attention.mjs'
 import { preparation } from './modules/prep.mjs'
 import { projects } from './modules/projects.mjs'
 import { projectMemory } from './modules/project-memory.mjs'
+import {projectStudy} from './modules/project-study.mjs'
 import { projectBridge } from './modules/project-bridge.mjs'
 import { nextActions } from './modules/next-action.mjs'
 export { change,query } from './modules/contracts.mjs'
@@ -68,19 +69,20 @@ export function services(db,{merging=false}={}) {
   const prep=preparation(db,registry,policy,buildConversation(undefined,true))
   const books=library(db,registry,policy,progress,digest=>coldBytes(dirname(db.location()),digest))
   const directory=projects(db,policy,books)
+  const study=projectStudy(db,policy,directory,progress)
   const bridge=projectBridge(db,policy,directory)
   const localDaily=daily(db,registry,policy,'local')
   return {
     ...progress.public,...messages.public,access:policy.public,
     ...(merging?{replay:progress.replay}:{}),
     daily:agenda,localDaily,
-    nextActions:nextActions(db,policy,{daily:localDaily,profile:persona,directory,progress,bridge}),
-    codexActions:nextActions(db,policy,{daily:agenda,profile:persona,directory,progress,bridge,external:true}),
+    nextActions:nextActions(db,policy,{daily:localDaily,profile:persona,directory,progress,bridge,study}),
+    codexActions:nextActions(db,policy,{daily:agenda,profile:persona,directory,progress,bridge,study,external:true}),
     attention:attention(db,policy,progress,{daily:agenda,profile:persona}),
     conversation:conversations,prep,deskState:deskState(db,policy),visual:visualIndex(db,policy),
     objects:registry.public,relations:relations(db,registry,policy),
     resources:resources(db,registry,policy),documents:documents(db,registry),...queries(db),
-    library:books,projects:directory,projectBridge:bridge,projectMemory:projectMemory(db,policy,directory,bridge),
+    library:books,projects:directory,projectBridge:bridge,projectStudy:study,projectMemory:projectMemory(db,policy,directory,bridge,study),
     memory:claims,context,
     profile:persona,
     retention:retention(db,registry,policy.guard),time,

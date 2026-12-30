@@ -132,8 +132,7 @@ export function studyWindow(q,services,now){
   const low=q.energy?q.energy==='low':hints.some(x=>x.facet==='精力' && /很累|有点累|疲惫|没什么精神/.test(x.statement))
   return {budget:Math.min(minutes,low?8:tasks.length>=3?12:25),dueTasks:tasks.length,hints}
 }
-export function guidance(sql,q,allowed,services,now=Date.now(),history=historyReader(sql,q.topic,now,allowed,q.preview),reuse=false) {
-  const current=latestCourse(sql,q.topic)
+export function guidance(sql,q,allowed,services,now=Date.now(),history=historyReader(sql,q.topic,now,allowed,q.preview),reuse=false,current=latestCourse(sql,q.topic)) {
   if(current && !allowed(current.version)) return {status:'skipped'}
   const c=q.draft??(current && JSON.parse(current.data))
   const scope=c?.scope??q.topic

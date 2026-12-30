@@ -1,5 +1,5 @@
 import {connect} from '../rpc.mjs'
-import {splitReply,practiceRules} from '../modules/project-practice.mjs'
+import {splitReply,practiceRules,routeRules} from '../modules/project-practice.mjs'
 import {cwd,learningOptions} from '../learning.mjs'
 import {contentTurn} from '../content-model.mjs'
 
@@ -49,7 +49,8 @@ export function projectRunner(store,dataDir,transport=connect){
       guard()
       async function start(){
         const result=await client.request('thread/start',{cwd,ephemeral:true,approvalPolicy:'never',sandbox:'read-only',
-          allowProviderModelFallback:false,model:selection.model,developerInstructions:rules+practiceRules})
+          allowProviderModelFallback:false,model:selection.model,developerInstructions:rules+practiceRules+
+            (ticket.data.lesson?'用户未点名内容而询问下一步学习时，只围绕 lesson.node 按 prompt 安排一道题，不越过尚未通过的先修。checkTransfer 只改变当前技能的表示或已知条件，不能要求下一章知识。当前明确意图优先，非学习请求不套用课程。判题 node 使用对应课程节点原名。引用 lesson.material 前用 read_material 核对。stale 表示课程已变更，请提醒核对；verified 为 false 不声称符合官方要求。':routeRules)})
         if(result.model!==selection.model||!result.thread?.id)throw Object.assign(Error(),{code:'CONTENT_MODEL_UNAVAILABLE'})
         threadId=result.thread.id
         guard()
@@ -79,10 +80,10 @@ export function projectRunner(store,dataDir,transport=connect){
         client.request('turn/start',{threadId,...selection,input:[{type:'text',text:q.text}]}).catch(reject)
       })
       guard()
-      const {text,evidence}=splitReply(raw)
-      const saved=memory.commit(ticket,q.text,text,evidence)
+      const {text,evidence,route}=splitReply(raw)
+      const saved=memory.commit(ticket,q.text,text,evidence,route)
       if(saved.status==='conflict')return saved
-      return {text,archive:saved.status,head:saved.head??q.head,contextChars:context.length,draftRevision:saved.draftRevision,skill:saved.skill,uid:saved.uid}
+      return {text,archive:saved.status,head:saved.head??q.head,contextChars:context.length,draftRevision:saved.draftRevision,skill:saved.skill,uid:saved.uid,route:saved.route}
     }
     try{return await Promise.race([execute(),stopped])}
     catch(e){

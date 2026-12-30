@@ -11,7 +11,7 @@ try{
   assert.equal(f.db.projectMemory.exists(),false)
   const app=live?desk(f.root):f.app
   server=await serve(app)
-  await checkWindow(f.root,server.url,check,live,live?480000:60000)
+  await checkWindow(f.root,server.url,check,{live,course:live&&process.argv.includes('--course')},live?600000:60000)
   const rows=(await f.call('projectList',{})).items
   assert.equal(rows.length,2)
   assert.equal(f.db.recent({kind:'daily'}).items.length,0)
@@ -29,7 +29,7 @@ try{
   await f.close()
 }
 
-async function check(wc,live){
+async function check(wc,{live,course}){
   await wc.loadURL(process.argv[2])
   const read=s=>wc.executeJavaScript(s)
   async function until(s){
@@ -75,6 +75,12 @@ async function check(wc,live){
   await read("$('send').click()")
   await confirm(topic)
   await until("content.innerText.includes('建项前的讨论')")
+  if(course){
+    await ask('给我安排两步学习路线，先串联电阻再用欧姆定律求电流，后者依赖前者。只列路线，暂不出题。')
+    await read("content.querySelector('article details').open=true")
+    await read("Array.from(content.querySelectorAll('button')).find(b=>b.textContent==='用作本项目课程').click()")
+    await until("content.innerText.includes('接下来 · ')")
+  }
   await ask('只用一句话出一道两个电阻串联求总电阻的练习，分别用 2 和 3 欧，不给答案。')
   await type(box,'我的思路是',false)
   await read("$('projectJump').click()")
@@ -92,7 +98,7 @@ async function check(wc,live){
     assert.ok(await read("content.innerText.includes('不计入学习')"),'missing assessment')
     await ask('接下来练什么？根据之前的表现给我一道题，不给解答。')
   }
-  await read("content.querySelector('details').open=true")
+  await read("Array.from(content.querySelectorAll('details')).find(d=>d.querySelector('summary')?.textContent==='建项前的讨论').open=true")
   await read("Array.from(content.querySelectorAll('button')).find(b=>b.textContent==='停止引用').click()")
   await until("!content.innerText.includes('建项前的讨论')")
 }

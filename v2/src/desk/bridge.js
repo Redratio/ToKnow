@@ -194,7 +194,7 @@ function globalHelper(query=''){
 function actionView(r){
   const panel=node('div',null,'hits')
   if(r.kind!=='reading')panel.append(node('strong',r.title))
-  if(r.task||r.kind==='review')panel.append(node('small',r.step))
+  if(r.task||r.kind==='review'||r.kind==='course')panel.append(node('small',r.step))
   if(r.task){
     if(r.task.detail)panel.append(node('div',r.task.detail,'plain'))
     let confirmed=false

@@ -64,6 +64,14 @@ const schema={
   projectHistory,projectDecision,projectAsk,projectNote,withdrawNote,projectDraft,projectNotes:projectHistory,
   lastProject:z.object({}).strict(),
   ignorePractice:z.object({project:uid,uid}).strict(),
+  projectShelf:z.object({project:uid,topic:line.max(120).refine(allowed).optional()}).strict(),
+  projectPassage:materialRef.extend({project:uid,linkRevision:version,expectedRevision:z.number().int().nonnegative()}),
+  projectCourse:z.object({project:uid,revision:version,confirmed:z.literal(true)}).strict().or(
+    z.object({project:uid,revision:version,confirmed:z.literal(true),proposal:uid}).strict()).or(
+    z.object({project:uid,revision:version,confirmed:z.literal(true),source:uid,topic:line.max(120).refine(allowed),edition:version}).strict()),
+  projectBook:z.object({project:uid,uid,topic:line.max(120).refine(allowed),version,expectedRevision:z.number().int().nonnegative(),
+    excerpts:z.boolean(),confirmed:z.literal(true)}).strict(),
+  removeProjectBook:z.object({project:uid,uid,topic:line.max(120).refine(allowed),expectedRevision:version}).strict(),
   detachExploration:z.object({project:uid,uid,version,expectedRevision:version}).strict(),
   profileReview:z.object({refs:z.array(profileRef).max(8).optional()}).strict(),
   profileHistory:profileRef,
@@ -260,6 +268,22 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
     }
     if(action==='lastProject')return store.projectMemory.lastProject()
     if(action==='ignorePractice')return store.projectMemory.ignorePractice(q)
+    if(action==='projectShelf')return store.projectStudy.shelf(q)
+    if(action==='projectPassage'){
+      const {project,linkRevision,expectedRevision,...ref}=q
+      const hit=store.projects.local(project).read(ref)
+      if(!hit.quote)return {status:'skipped'}
+      const result=store.projects.checkpoint(q)
+      if(result.revision)return {...result,section:hit.section,heading:hit.heading,quote:hit.quote,nextOffset:hit.nextOffset,nextSection:hit.nextSection}
+      return result
+    }
+    if(action==='projectCourse')return store.projectStudy.select(q)
+    if(action==='projectBook'||action==='removeProjectBook'){
+      const {confirmed,...link}=q
+      const previous=store.access.epoch()
+      const result=action==='projectBook'?store.projects.attach(link):store.projects.detach(link)
+      return {...result,previous,epoch:store.access.epoch()}
+    }
     if(action==='detachExploration'){
       const ref=store.projectMemory.history({project:q.project}).exploration
       if(!ref||ref.uid!==q.uid||ref.revision!==q.expectedRevision)return {status:'conflict'}
@@ -584,7 +608,7 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
           if(report.status==='skipped')throw Error('restricted')
           opening={topic:start,sources:report.sources??[]}
         }
-        session??=await chat({dataDir,archive:!demo,infer:demo?undefined:inferPreference,budget,
+        session??=await chat({dataDir,archive:!demo,infer:demo||transport?undefined:inferPreference,budget,
           ...(demo?{transport:async()=>{throw Error('offline')},prepare:async()=>'skip'}:{transport}),
           confirm:update=>confirm(describeUpdate(update)),
           confirmSensitive:()=>confirm('可能含敏感内容。仅本轮发送至当前模型且不记入 ToKnow？')})

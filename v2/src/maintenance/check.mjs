@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
-import {validPractice} from '../modules/project-practice.mjs'
+import {validPractice,proposedCourse} from '../modules/project-practice.mjs'
 import { lstatSync } from 'node:fs'
 import { applicationId,schemaVersion,wrapDatabase } from '../db/database.mjs'
 import { fingerprint,imageInput } from '../images.mjs'
@@ -51,6 +51,13 @@ export function checkConnection(db) {
   const get=sql=>db.prepare(sql).get()
   if (get('PRAGMA integrity_check').integrity_check!=='ok') throw Error('SQLITE_INTEGRITY')
   if (get('PRAGMA foreign_key_check')) throw Error('BROKEN_REFERENCE')
+  for(const row of db.prepare('SELECT route FROM project_log WHERE route IS NOT NULL').iterate()){
+    if(!proposedCourse(JSON.parse(row.route)))throw Error('INVALID_PROJECT_ROUTE')
+  }
+  if(get(`SELECT 1 FROM project_courses c JOIN project_nodes p ON p.id=c.project
+    LEFT JOIN project_log l ON l.id=c.proposal LEFT JOIN objects o ON o.id=c.source
+    WHERE p.kind<>'project' OR (c.proposal IS NOT NULL AND (l.project<>c.project OR l.route IS NULL))
+    OR (c.source IS NOT NULL AND (o.kind<>'learning' OR c.edition>o.version)) LIMIT 1`))throw Error('INVALID_PROJECT_COURSE')
   for(const row of db.prepare('SELECT prompt,practice FROM project_log WHERE practice IS NOT NULL').iterate()){
     if(!validPractice(row.practice,row.prompt))throw Error('INVALID_PROJECT_PRACTICE')
   }

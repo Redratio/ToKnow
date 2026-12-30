@@ -40,6 +40,9 @@ function draftWriter(project,initial,warn){
   const writer={
     get data(){return local},
     matches(draft){return revision===draft.revision&&epoch===draft.epoch},
+    bookChanged(result){
+      if(epoch===result.previous&&result.epoch===epoch+1&&!writer.unsaved)epoch=result.epoch
+    },
     onWarning(handler){warn=handler},
     get revision(){return conflict||blocked||saved!==local?undefined:revision},
     change(next,immediate){
@@ -336,8 +339,82 @@ async function showProject(item,resume=false,action){
   }
   const origin=node('details')
   origin.hidden=true
-  open(projectLabel(item),rule,origin,ideas,pins.el,earlier,box,focus,input,comparison,status,actions)
+  const shelf=node('details'),caption=node('summary','课程与资料'),resources=node('div',null,'hits')
+  shelf.append(caption,resources)
+  open(projectLabel(item),rule,origin,shelf,ideas,pins.el,earlier,box,focus,input,comparison,status,actions)
   const live=()=>box.isConnected&&modal.open
+  let shelfTurn=0
+  async function changeStudy(action,data){
+    if(working||paused||!live())return
+    lock(true)
+    try{
+      await writer.flush()
+      if(!live()||paused)return
+      const result=await api(action,{project,...data})
+      if(!live())return
+      if(result.status!=='saved'){
+        status.textContent=result.status==='conflict'?'内容已变更，请重开项目核对。':'未更新。请核对教材摘录授权或课程版本。'
+        return
+      }
+      if(action==='projectCourse')revision=result.revision
+      else writer.bookChanged(result)
+      status.textContent='已更新本项目，未设置通知。'
+      await refreshShelf()
+    }catch{status.textContent='请重新打开核对课程和资料。'}
+    finally{if(live())lock(false)}
+  }
+  async function refreshShelf(topic){
+    const turn=++shelfTurn
+    try{
+      const r=await api('projectShelf',{project,topic})
+      if(turn!==shelfTurn||!live()||!r.books)return
+      const plan=r.lesson
+      const date=plan?.reviewAt?new Date(plan.reviewAt).toLocaleDateString():null
+      caption.textContent=r.stale?'课程版本已变化，点此核对':plan?.node?
+        (plan.due?'到期复习 · ':'接下来 · ')+plan.node:date?'下次复习 · '+date:
+        (r.loose.length||r.candidate?'有可关联的课程或资料':'课程与资料')
+      resources.replaceChildren()
+      if(r.selected||r.stale){
+        resources.append(node('small',r.selected??'旧课程当前不可用'),button('解除课程关联',()=>changeStudy('projectCourse',{revision:r.revision,confirmed:true})))
+        if(plan?.reason)resources.append(node('small',plan.reason))
+        if(date)resources.append(node('small',plan.reviewNode+' · '+date+' 再核对'))
+      }
+      if(r.candidate)resources.append(button('采用课程与进度 · '+r.candidate.scope,()=>{
+        const {source,edition}=r.candidate
+        changeStudy('projectCourse',{revision:r.revision,source,edition,topic:r.topic,confirmed:true})
+      }))
+      if(!r.selected)resources.append(node('small','可说“帮我安排学习路线”，看过后再采用。'))
+      for(const b of [...r.books,...r.loose]){
+        const {uid,version,revision:expectedRevision,topic}=b
+        const add=excerpts=>changeStudy('projectBook',{uid,topic,version,expectedRevision,excerpts,confirmed:true})
+        const row=node('div')
+        row.append(node('small',b.title+' · 第 '+version+' 版'+(b.latest>version?' · 已有新版':'')))
+        if(b.latest){
+          const passage=node('div')
+          let position=b.reading?.revision??0
+          async function read(section,offset){
+            if(!live()||paused)return
+            try{
+              const hit=await api('projectPassage',{project,uid,topic,version,section,offset,expectedRevision:position,linkRevision:expectedRevision})
+              if(!hit.quote)throw Error()
+              position=hit.revision
+              passage.replaceChildren(node('small',hit.heading||'第 '+section+' 节'),node('pre',hit.quote))
+              if(hit.nextOffset!=null||hit.nextSection)passage.append(button('下一段',()=>hit.nextOffset!=null?
+                read(section,hit.nextOffset):read(hit.nextSection)))
+            }catch{passage.textContent='资料或位置有变动，请重新打开核对。'}
+          }
+          row.append(button('阅读',()=>read(b.reading?.section??1,b.reading?.offset)),passage)
+          row.append(button('移出项目',()=>changeStudy('removeProjectBook',{uid,topic,expectedRevision})))
+          row.append(button(b.excerpts?'停止模型摘录':'允许本项目模型摘录',()=>add(!b.excerpts)))
+        }else row.append(button('加入 · 仅本机',()=>add(false)),button('加入并允许模型摘录',()=>add(true)))
+        resources.append(row)
+      }
+      const [label,query]=field('按学习主题查找','text',r.topic)
+      const search=()=>{if(query.value.trim())refreshShelf(query.value.trim())}
+      query.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();search()}}
+      resources.append(label,button('查找',search))
+    }catch{if(live())caption.textContent='课程与资料暂不可用'}
+  }
   function warnDraft(message,compare=false){
     if(!live())return
     if(!compare){status.textContent=message;return}
@@ -388,6 +465,13 @@ async function showProject(item,resume=false,action){
     const line=node('article')
     if(r.kind==='decision')line.append(node('small',r.prompt?'已确认约定 · '+r.prompt:'已清除约定'))
     else line.append(node('div',r.prompt,'mine'),node('div',r.answer,'plain'))
+    if(r.route){
+      const route=node('details')
+      route.append(node('summary','查看课程路线 · '+r.route.scope))
+      for(const n of r.route.nodes)route.append(node('div',n.name+(n.requires.length?' · 先学 '+n.requires.join('、'):'')))
+      route.append(button('用作本项目课程',()=>changeStudy('projectCourse',{proposal:r.uid,revision,confirmed:true})))
+      line.append(route)
+    }
     if(r.skill){
       const note=node('small','练习 · '+r.skill+' ')
       const ignore=button('不计入学习',async()=>{
@@ -397,6 +481,7 @@ async function showProject(item,resume=false,action){
           if(result.status!=='saved')throw Error()
           note.textContent='已从学习判断中移除，保留原文。'
           revision=result.revision
+          await refreshShelf()
         }catch{ignore.disabled=false;status.textContent='未确认移除，请重新打开核对。'}
       })
       note.append(ignore)
@@ -419,6 +504,7 @@ async function showProject(item,resume=false,action){
       item={uid:project,name:r.name,workspace:r.workspace}
       head=since=initial=r.head
       revision=r.revision
+      refreshShelf()
       showPriority(r.priority)
       rule.textContent=r.decision?'当前约定 · '+r.decision:'仅使用本项目资料'
       if(r.exploration){
@@ -481,6 +567,12 @@ async function showProject(item,resume=false,action){
       return
     }
     const intent=!editing&&projectCommand(prompt,jumping)
+    if(!editing&&/^(?:打开|查看)?(?:项目资料库?|课程与资料|复习安排)[。！!]?$/u.test(prompt)){
+      if(jumping)toggleJump()
+      else{input.value='';remember()}
+      shelf.open=true
+      return refreshShelf()
+    }
     if(intent?.back){
       if(!previousProjectId){status.textContent='这个窗口还没有可返回的项目。未发送。';return}
       if(!jumping){input.value='';await remember()}
@@ -531,7 +623,8 @@ async function showProject(item,resume=false,action){
         edit()
       }else{
         pins.clear()
-        box.append(render({prompt,answer:r.text,skill:r.skill,uid:r.uid}))
+        box.append(render({prompt,answer:r.text,skill:r.skill,uid:r.uid,route:r.route}))
+        if(r.skill)refreshShelf()
         input.value=''
         writer.sent(r.draftRevision)
         status.textContent=r.archive==='saved'?'已保存到本项目':'本轮未保存'

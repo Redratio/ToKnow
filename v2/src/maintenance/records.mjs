@@ -118,7 +118,11 @@ export function* annotations(db) {
   for(const row of db.prepare(`SELECT p.uid AS project,l.uid,l.created,l.body,l.withdrawn
     FROM project_notes l JOIN project_nodes p ON p.id=l.project ORDER BY l.id`).iterate())
     yield {type:'project_note',...row}
-  for(const row of db.prepare(`SELECT p.uid AS project,l.uid,l.created,l.epoch,l.kind,l.prompt,l.answer,l.practice
+  for(const row of db.prepare(`SELECT p.uid AS project,l.uid AS proposal,o.uid AS source,c.edition
+    FROM project_courses c JOIN project_nodes p ON p.id=c.project LEFT JOIN project_log l ON l.id=c.proposal
+    LEFT JOIN objects o ON o.id=c.source ORDER BY c.project`).iterate())
+    yield {type:'project_course',...row}
+  for(const row of db.prepare(`SELECT p.uid AS project,l.uid,l.created,l.epoch,l.kind,l.prompt,l.answer,l.practice,l.route
     FROM project_log l JOIN project_nodes p ON p.id=l.project ORDER BY l.id`).iterate())
     yield {type:'project_log',...row}
   for(const row of db.prepare(`SELECT p.uid AS project,o.uid AS object,l.version,l.revision,l.enabled,l.exploration

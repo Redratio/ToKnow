@@ -43,7 +43,7 @@ function windowNow(profile,q,now){
 
 // Collect only verified, actionable signals. No dialogue excerpts or inferred
 // importance from usage frequency. Each call rechecks visibility and revisions.
-export function nextActions({sql,view},policy,{daily,profile,directory,progress,bridge,external=false}){
+export function nextActions({sql,view},policy,{daily,profile,directory,progress,bridge,study,external=false}){
   const channel=external?'external':'local'
   const readerFor=id=>external?directory.forAssistant(id):directory.local(id)
   const refOf=({uid,topic,version,section,offset})=>({uid,topic,version,section,offset})
@@ -91,6 +91,20 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
         ORDER BY julianday(d.due),d.object_id LIMIT 12`).all(new Date(now).toISOString(),new Date(now+3600000).toISOString()))
         task(daily.lookup(row.uid))
       for(const t of daily.dueOptions(plus(now,7),24))task(t)
+      // No background timer or task creation. Only evaluate a small set when asked.
+      if(!q.fresh&&study){
+        const courses=sql(`SELECT p.uid,p.name,p.priority,p.revision,w.name AS workspace FROM
+          (SELECT project FROM project_courses ORDER BY project DESC LIMIT 8) c
+          CROSS JOIN project_nodes p ON p.id=c.project LEFT JOIN project_nodes w ON w.id=p.parent
+          WHERE p.state='active' AND (p.parent IS NULL OR w.state='active')`).all()
+        for(const p of courses){
+          const lesson=study.forProject(p.uid,now,false)
+          if(!lesson?.due||!lesson.node)continue
+          const minutes=Math.min(budget,low?5:10)
+          add(p.uid,'复习 · '+lesson.node,[p],68,'项目课程已到复核时间',minutes,
+            lesson.prompt??'独立检查上次的解法。',{kind:'course',revision:p.revision,lesson})
+        }
+      }
       const candidates=sql(`WITH pool(id) AS (
           SELECT id FROM (SELECT id FROM project_nodes WHERE priority=1 AND state='active' ORDER BY id DESC LIMIT 12)
           UNION SELECT project FROM (SELECT project FROM project_reading ORDER BY touched DESC LIMIT 24)
@@ -175,7 +189,11 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
         cursor:revision?{project:project.uid,uid,topic,version,section,offset:r.offset,revision,linkRevision}:undefined,
         more:!!(revision&&(r.nextOffset!=null||r.nextSection))}
     }
-    if(target.kind==='reading'||target.kind==='task'){
+    if(target.kind==='course'){
+      const lesson=study.forProject(project.uid)
+      if(!lesson?.due||lesson.node!==target.lesson.node)return changed
+      if(lesson.material)result.passage=passage(lesson.material)
+    }else if(target.kind==='reading'||target.kind==='task'){
       const r=directory.open({uid:project.uid}).resume
       if(r?.current)result.passage=passage(r)
       if(target.kind==='reading'&&!result.passage)return changed

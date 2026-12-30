@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict'
+import {trial} from './project-flow.mjs'
+import {checkWindow} from './desk-window.mjs'
+import {serve} from '../src/desk/http.mjs'
+import {operation} from '../src/modules/approval.mjs'
+
+const f=trial()
+let server
+try{
+  const topic='电路'
+  const course={scope:'模拟电路课程',sources:[],nodes:[{name:'串联电阻'},{name:'电流计算',requires:['串联电阻']}]}
+  const result=f.db.save(operation({topic,course,expectedVersion:0,basis:'self_report',assistance:'unknown',
+    attempt:'尝试学习',nextExercise:'模拟练习'}))
+  assert.equal(result.status,'saved')
+  f.db.library.put({key:'demo',title:'模拟教材',source:'隔离测试',format:'markdown',
+    body:'# 串联电阻\n本机标记 K17\n# 求电流\n后续标记 B23',topics:[topic],share:false})
+  server=await serve(f.app)
+  await checkWindow(f.root,server.url,check,null)
+  assert.equal(f.calls.length,0)
+  assert.equal(f.db.projectStudy.forProject(f.a).node,'串联电阻')
+  assert.equal(f.db.projectStudy.forProject(f.b),undefined)
+  assert.equal(f.db.projectMemory.history({project:f.a}).draft.value,'保留草稿并继续')
+  assert.equal(f.db.projects.open({uid:f.a}).resume.section,2)
+  assert.equal(f.db.projects.forAssistant(f.a).list({}).items.length,0)
+  console.log('Project course, local reading, permissions and draft passed')
+}finally{await server?.close();await f.close()}
+
+async function check(wc){
+  await wc.loadURL(process.argv[2])
+  const read=s=>wc.executeJavaScript(s)
+  async function until(s){
+    for(let i=0;i<180;i++){
+      if(await read(s))return
+      await delay(50)
+    }
+    assert.fail(s+' '+await read('modal.innerText.slice(-300)'))
+  }
+  async function click(label){
+    const target=`Array.from(content.querySelectorAll('button,summary')).find(b=>b.textContent.includes(${JSON.stringify(label)})&&!b.disabled)`
+    await until('!!('+target+')')
+    await read(target+'.click()')
+  }
+  await until("ready&&!restoring&&!$('projects').hidden")
+  await read("$('projects').click()")
+  await click('模拟备考 / 电路')
+  await click('有可关联的课程或资料')
+  await click('采用课程与进度')
+  await until("content.innerText.includes('接下来 · 串联电阻')")
+  await read("var field=content.querySelector('textarea');field.value='保留草稿';field.dispatchEvent(new Event('input'))")
+  await click('加入 · 仅本机')
+  await click('阅读')
+  await until("content.innerText.includes('本机标记 K17')")
+  await click('下一段')
+  await until("content.innerText.includes('后续标记 B23')")
+  await read("field.value+='并继续';field.dispatchEvent(new Event('input'));field.focus();field.blur()")
+  await until("!projectDrafts.get($('projectJump').dataset.project).unsaved")
+}

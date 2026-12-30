@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto'
-import {practiceGuide,checkedSample,taskKey} from './project-practice.mjs'
+import {practiceGuide,checkedSample,taskKey,proposedCourse} from './project-practice.mjs'
 import {z} from 'zod'
 import {likelySensitive,recordingIntent} from '../core/privacy.mjs'
 
@@ -21,7 +21,7 @@ export const projectNote=z.object({project:uid,revision:z.number().int().positiv
   text:z.string().trim().min(1).max(2000).refine(safe),requestId:uid}).strict()
 export const withdrawNote=z.object({project:uid,requestId:uid}).strict()
 
-export function projectMemory({sql,view,transaction},policy,directory,bridge){
+export function projectMemory({sql,view,transaction},policy,directory,bridge,study){
   function active(id){
     if(policy.guard.paused())return
     return sql("SELECT p.id,p.uid,p.name,p.purpose,p.revision,p.priority,w.name AS workspace,w.revision AS parentRevision "+
@@ -59,8 +59,9 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge){
     return view(()=>{
       const p=active(q.project)
       if(!p)return skipped
-      const rows=sql("SELECT id,uid,created,kind,prompt,answer,json_extract(practice,'$.part.node') AS skill FROM project_log WHERE project=? AND id<? ORDER BY id DESC LIMIT 9")
+      const rows=sql("SELECT id,uid,created,kind,prompt,answer,route,json_extract(practice,'$.part.node') AS skill FROM project_log WHERE project=? AND id<? ORDER BY id DESC LIMIT 9")
         .all(p.id,q.before??Number.MAX_SAFE_INTEGER)
+      for(const row of rows)if(row.route)row.route=JSON.parse(row.route)
       return {head:latest(p.id),revision:p.revision,priority:!!p.priority,...(!q.before?{draft:draft(p.id),name:p.name,workspace:p.workspace}:{}),
         exploration:q.before?undefined:directory.explorationFor(p.id),
         decision:decision(p.id)?.prompt??'',items:rows.slice(0,8),before:rows.length>8?rows[7].id:null}
@@ -93,7 +94,9 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge){
           data.exploration={question:exploration.question,reply:exploration.reply}
         }
         const practice=policy.canUse('learning',p.uid,'external')&&practiceGuide(sql,p.id,epoch,Math.max(q.since,rule?.id??0),q.text)
-        if(practice)data.practice=practice
+        const lesson=study.plan(p,epoch,Math.max(q.since,rule?.id??0),q.text)
+        if(lesson)data.lesson=lesson
+        if(practice&&(!lesson||lesson.node===practice.node))data.practice=practice
         if(rule?.prompt&&safe(rule.prompt))data.decision=rule.prompt
         // Previous exchanges are hints, never confirmed decisions. Never
         // revive evidence from before a correction or a permission change.
@@ -128,6 +131,7 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge){
       return !!p&&ticket.epoch===policy.guard.epoch()&&p.revision===ticket.revision&&
         (!ticket.source||directory.explorationFor(p.id)?.uid===ticket.source)&&
         (!ticket.data.practice||policy.canUse('learning',p.uid,'external'))&&
+        study.valid(p,ticket.data.lesson)&&
         (!ticket.citation||!!bridge.read({project:p.uid,uid:ticket.citation},'assistant').ref)&&
         p.parentRevision===ticket.parentRevision&&latest(p.id)===ticket.head
     })
@@ -138,11 +142,16 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge){
       .run(p.id,randomUUID(),Date.now(),policy.guard.epoch(),kind,prompt,answer)
     return {status:'saved',head:row.lastInsertRowid}
   }
-  function commit(ticket,prompt,answer,evidence){
+  function commit(ticket,prompt,answer,evidence,route){
     return transaction(()=>{
       if(!valid(ticket))return conflict
       if(!safe(prompt)||!safe(answer)||!answer.trim())return skipped
       const p=active(ticket.project),result=append(p,'dialogue',prompt,answer)
+      if(route&&result.status==='saved'&&policy.canStore('learning',p.uid)&&proposedCourse(route)){
+        sql('UPDATE project_log SET route=? WHERE id=?').run(JSON.stringify(route),result.head)
+        result.route=route
+        result.uid=sql('SELECT uid FROM project_log WHERE id=?').get(result.head).uid
+      }
       if(evidence&&result.status==='saved'&&policy.canStore('learning',p.uid)){
         const exercise=taskKey(ticket.data.recent?.at(-1)?.reply)
         const part=checkedSample(evidence,prompt,exercise)
