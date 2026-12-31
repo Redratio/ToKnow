@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import {validPractice,proposedCourse} from '../modules/project-practice.mjs'
 import {validReady} from '../modules/project-ready.mjs'
 import {validKit} from '../modules/project-kit.mjs'
+import {titleOK} from '../modules/project-outputs.mjs'
 import {limitsSchema} from '../modules/project-plan.mjs'
 import { lstatSync } from 'node:fs'
 import { applicationId,schemaVersion,wrapDatabase } from '../db/database.mjs'
@@ -54,6 +55,12 @@ export function checkConnection(db) {
   const get=sql=>db.prepare(sql).get()
   if (get('PRAGMA integrity_check').integrity_check!=='ok') throw Error('SQLITE_INTEGRITY')
   if (get('PRAGMA foreign_key_check')) throw Error('BROKEN_REFERENCE')
+  if(get(`SELECT 1 FROM project_log l LEFT JOIN project_log s ON s.id=l.output_source
+    WHERE (l.output_title IS NULL)<>(l.output_source IS NULL) OR (l.output_title IS NULL)<>(l.output_state IS NULL)
+    OR (l.output_title IS NOT NULL AND (l.kind<>'dialogue' OR s.kind<>'dialogue' OR s.project<>l.project
+      OR s.epoch<>l.epoch OR s.id>l.id OR s.practice IS NOT NULL OR s.route IS NOT NULL)) LIMIT 1`))throw Error('INVALID_PROJECT_OUTPUT')
+  for(const r of db.prepare('SELECT output_title FROM project_log WHERE output_title IS NOT NULL').iterate())
+    if(!titleOK(r.output_title))throw Error('INVALID_OUTPUT_TITLE')
   for(const r of db.prepare('SELECT k.*,p.kind,c.project AS course FROM project_kits k JOIN project_nodes p ON p.id=k.project LEFT JOIN project_courses c ON c.project=k.project').iterate()){
     if(r.kind!=='project'||r.course||!validKit(r))throw Error('INVALID_PROJECT_KIT')
   }

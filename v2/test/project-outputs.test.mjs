@@ -1,0 +1,98 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {trial} from './project-flow.mjs'
+import {openStore} from '../src/store.mjs'
+
+function setup(t){
+  const f=trial()
+  t.after(()=>f.close())
+  let head=0
+  const ask=async(text,reply,title,opts={})=>{
+    f.control.reply=(reply??'模拟普通回复')+(title?'\nTK_OUTPUT '+JSON.stringify({title}):'')
+    const r=await f.call('projectAsk',{project:f.a,head,since:0,text,...opts})
+    assert.equal(r.archive,'saved',r.error)
+    head=r.head
+    return r
+  }
+  const data=(text,opts={})=>f.db.projectMemory.snapshot({project:f.a,head,text,since:head,...opts}).data
+  return {...f,ask,data,head:()=>head}
+}
+
+test('work product is recalled by name, never silently adopted, original version can still be inspected',async t=>{
+  const f=setup(t)
+  const a=await f.ask('起草交接单','第一版 W17 双签','交接单')
+  assert.equal(a.text,'第一版 W17 双签')
+  assert.equal(a.outputState,'draft')
+  assert.equal((await f.ask('采用这版')).outputState,'accepted')
+  assert.equal(f.calls.length,1)
+  await f.ask('把双签改成单签','第二版 W18 单签','交接单')
+  assert.match(f.calls.at(-1).context,/W17/)
+  for(let i=0;i<5;i++)await f.ask('另外的话题'+i)
+  assert.equal(f.data('再改一下交接单').output.body,'第二版 W18 单签')
+  assert.equal(f.data('复核已采用的交接单').output.body,'第一版 W17 双签')
+  assert.equal(f.data('现在聊摄影').output,undefined)
+  assert.equal(f.data('重新写交接单').output,undefined)
+  assert.equal(f.data('接着写交接单',{fresh:true}).output,undefined)
+  const other=openStore(f.root,'learning')
+  try{
+    const rows=other.projectMemory.results(f.a,'交接单')
+    assert.deepEqual(rows.map(r=>r.answer),['第二版 W18 单签','第一版 W17 双签'])
+    assert.equal(rows[1].prompt,'起草交接单')
+    assert.deepEqual(other.projectMemory.results(f.b),[])
+  }finally{other.close()}
+  assert.equal((await f.ask('停用「交接单」')).outputState,'retired')
+  assert.equal(f.data('接着写交接单').output,undefined)
+  assert.deepEqual(f.db.projectMemory.results(f.a),[])
+})
+
+test('manual save and withdrawal do not expose old originals through recent context',async t=>{
+  const f=setup(t)
+  await f.ask('帮我整理','一份清单 K29')
+  await f.ask('把这版保存为「采购清单」')
+  assert.equal(f.data('再看采购清单').output.body,'一份清单 K29')
+  await f.ask('停用这版')
+  assert.doesNotMatch(JSON.stringify(f.data('查看采购清单',{since:0})),/K29/)
+  assert.equal(f.calls.length,1)
+  assert.deepEqual(f.db.projectMemory.results(f.a,'采购清单'),[])
+  await f.ask('另做一份','新的 K30')
+  await f.ask('把这版保存为「采购清单」')
+  assert.equal(f.data('上一版采购清单').output,undefined)
+  assert.deepEqual(f.db.projectMemory.results(f.a,'采购清单').map(r=>r.answer),['新的 K30'])
+})
+
+test('previous version skips adoption events and differs from the accepted version',async t=>{
+  const f=setup(t)
+  await f.ask('写交接单','A','交接单')
+  await f.ask('采用这版')
+  assert.equal(f.data('上一版交接单').output,undefined)
+  await f.ask('改成交接单简版','B','交接单')
+  await f.ask('再改交接单','C','交接单')
+  assert.equal(f.data('用上一版交接单').output.body,'B')
+  assert.equal(f.data('用已采用的交接单').output.body,'A')
+  assert.equal(f.data('用交接单').output.body,'C')
+})
+
+test('short names only recall unique results, never authorize changes',async t=>{
+  const f=setup(t)
+  await f.ask('起草样机交接单','样机 W17','样机交接单')
+  assert.equal(f.data('接着改交接单').output.body,'样机 W17')
+  assert.equal(f.data('改物料交接单').output,undefined)
+  assert.equal((await f.ask('采用「交接单」')).outputState,undefined)
+  await f.ask('另起物料交接单','物料 W18','物料交接单')
+  assert.equal(f.data('接着改交接单').output,undefined)
+  assert.equal(f.data('接着改样机交接单').output.body,'样机 W17')
+})
+
+test('ambiguous pronouns, stale decisions and a model claiming confirmation do not overwrite versions',async t=>{
+  const f=setup(t)
+  await f.ask('起草报告','原稿 P01','验收报告')
+  await f.ask('另一项','另一份 P02','核对表')
+  assert.equal(f.data('对比验收报告和核对表').output,undefined)
+  assert.equal((await f.ask('采用这版',undefined,undefined,{since:f.head()})).outputState,undefined)
+  await f.ask('无关话题','误判\nTK_OUTPUT {"title":"验收报告","state":"accepted"}')
+  assert.equal(f.data('验收报告').output.body,'原稿 P01')
+  await f.ask('举例说明','样例','临时样例')
+  assert.equal(f.data('看临时样例').output,undefined)
+  await f.call('projectDecision',{project:f.a,head:f.head(),text:'改用新的交付要求'})
+  assert.deepEqual(f.db.projectMemory.results(f.a),[])
+})

@@ -344,7 +344,11 @@ async function showProject(item,resume=false,action){
   const origin=node('details')
   origin.hidden=true
   const shelf=node('details'),caption=node('summary','课程与资料'),resources=node('div',null,'hits')
-  shelf.ontoggle=()=>{if(shelf.open&&!working)refreshShelf()}
+  let openOutputs=false
+  shelf.ontoggle=()=>{
+    if(shelf.open&&!working)refreshShelf(undefined,openOutputs)
+    openOutputs=false
+  }
   shelf.append(caption,resources)
   open(projectLabel(item),rule,origin,shelf,ideas,pins.el,earlier,box,focus,input,comparison,status,actions)
   const live=()=>box.isConnected&&modal.open
@@ -432,7 +436,33 @@ async function showProject(item,resume=false,action){
     if(p.enabled)details.append(button('停止并清除准备结果',()=>changeStudy('projectPrepare',{revision:r.revision,enabled:false})))
     resources.append(details)
   }
-  async function refreshShelf(topic){
+  function outputView(rows){
+    if(!rows?.length)return
+    const group=node('details')
+    group.append(node('summary','项目成果 · '+rows[0].title))
+    for(const r of rows){
+      const item=node('details')
+      item.append(node('summary',r.title+(r.state==='accepted'?' · 已采用':' · 草稿')))
+      item.ontoggle=async()=>{
+        if(!item.open||item.children.length>1)return
+        try{
+          const result=await api('projectOutput',{project,title:r.title})
+          if(!live()||paused||!item.isConnected||item.children.length>1)return
+          if(!result.items?.length)throw Error()
+          for(const [i,v] of result.items.entries()){
+            const part=i?node('details'):node('div')
+            if(i)part.append(node('summary','较早版本 · '+(v.state==='accepted'?'当时采用':'草稿')+' · '+new Date(v.created).toLocaleString()))
+            part.append(node('small','当时的要求 · '+v.prompt),node('div',v.answer,'plain'))
+            item.append(part)
+          }
+          item.append(node('small','可说“采用「'+r.title+'」”或“停用「'+r.title+'」”。'))
+        }catch{item.append(node('small','成果已变化，请重开项目核对。'))}
+      }
+      group.append(item)
+    }
+    resources.append(group)
+  }
+  async function refreshShelf(topic,showOutputs=false){
     const turn=++shelfTurn
     try{
       const r=await api('projectShelf',{project,topic})
@@ -443,6 +473,11 @@ async function showProject(item,resume=false,action){
         (plan.due?'到期复习 · ':'接下来 · ')+plan.node:date?'下次复习 · '+date:
         (r.loose.length||r.candidate?'有可关联的课程或资料':'课程与资料')
       resources.replaceChildren()
+      outputView(r.outputs)
+      if(showOutputs){
+        if(r.outputs?.length)resources.firstElementChild.open=true
+        else resources.append(node('small','暂无可复用成果，可在回答后说“把这版保存为「名称」”。'))
+      }
       if(r.kit)kitView(r)
       if(r.selected||r.stale){
         resources.append(node('small',r.selected??'旧课程当前不可用'),button('解除课程关联',()=>changeStudy('projectCourse',{revision:r.revision,confirmed:true})))
@@ -546,6 +581,7 @@ async function showProject(item,resume=false,action){
     const line=node('article')
     if(r.kind==='decision')line.append(node('small',r.prompt?'已确认约定 · '+r.prompt:'已清除约定'))
     else line.append(node('div',r.prompt,'mine'),node('div',r.answer,'plain'))
+    if(r.outputTitle)line.append(node('small',({draft:'草稿',accepted:'当时采用',retired:'已停用'})[r.outputState]+' · '+r.outputTitle))
     if(r.route){
       const route=node('details')
       route.append(node('summary','查看课程路线 · '+r.route.scope))
@@ -648,6 +684,14 @@ async function showProject(item,resume=false,action){
       return
     }
     const intent=!editing&&projectCommand(prompt,jumping)
+    if(!editing&&/^(?:打开|看看|查看)?项目成果[。！!]?$/u.test(prompt)){
+      if(jumping)toggleJump()
+      else{input.value='';remember()}
+      if(shelf.open)return refreshShelf(undefined,true)
+      openOutputs=true
+      shelf.open=true
+      return
+    }
     if(!editing&&/^(?:(?:打开|查看)?(?:项目资料库?|课程与资料|复习安排|项目准备)|看看准备|准备得怎么样了?)[。！!？?]?$/u.test(prompt)){
       if(jumping)toggleJump()
       else{input.value='';remember()}
@@ -705,8 +749,8 @@ async function showProject(item,resume=false,action){
         refreshShelf()
       }else{
         pins.clear()
-        box.append(render({prompt,answer:r.text,skill:r.skill,uid:r.uid,route:r.route}))
-        if(r.skill||r.prepared||r.planned)refreshShelf()
+        box.append(render({prompt,answer:r.text,skill:r.skill,uid:r.uid,route:r.route,outputTitle:r.outputTitle,outputState:r.outputState}))
+        if(r.skill||r.prepared||r.planned||r.outputTitle)refreshShelf()
         input.value=''
         writer.sent(r.draftRevision)
         status.textContent=r.part==='primer'?'可说“继续练习”':r.part==='solution'?'已查看解析':r.prepared?'已使用预备题 · 可说“提示”或“查看解析”':r.archive==='saved'?'已保存到本项目':'本轮未保存'

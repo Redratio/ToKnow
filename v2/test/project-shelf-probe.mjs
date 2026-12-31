@@ -14,9 +14,10 @@ try{
   assert.equal(result.status,'saved')
   f.db.library.put({key:'demo',title:'模拟教材',source:'隔离测试',format:'markdown',
     body:'# 串联电阻\n本机标记 K17\n# 求电流\n后续标记 B23',topics:[topic],share:false})
+  f.control.reply='模拟交接记录 T38\nTK_OUTPUT {"title":"交接记录"}'
   server=await serve(f.app)
   await checkWindow(f.root,server.url,check,null)
-  assert.equal(f.calls.length,0)
+  assert.equal(f.calls.length,1)
   assert.equal(f.db.projectStudy.forProject(f.a).node,'串联电阻')
   assert.equal(f.db.projectStudy.forProject(f.b),undefined)
   assert.equal(f.db.projectMemory.history({project:f.a}).draft.value,'保留草稿并继续')
@@ -43,7 +44,19 @@ async function check(wc){
   await until("ready&&!restoring&&!$('projects').hidden")
   await read("$('projects').click()")
   await click('模拟备考 / 电路')
-  await click('有可关联的课程或资料')
+  await until("content.innerText.includes('有可关联的课程或资料')")
+  async function send(value){
+    await read("var entry=content.querySelector('textarea');entry.value="+JSON.stringify(value)+";entry.dispatchEvent(new Event('input'))")
+    await read("Array.from(content.querySelectorAll('button')).find(b=>b.textContent==='发送').click()")
+    await until("!entry.value&&!entry.disabled")
+  }
+  await send('起草交接记录')
+  await until("content.innerText.includes('草稿 · 交接记录')")
+  await send('采用这版')
+  await send('项目成果')
+  await until("content.innerText.includes('交接记录 · 已采用')")
+  await click('交接记录 · 已采用')
+  await until("content.innerText.includes('当时的要求 · 起草交接记录')")
   await click('闲时准备')
   await click('开启项目准备')
   await until("content.innerText.includes('等待空闲')")

@@ -66,6 +66,7 @@ const schema={
   lastProject:z.object({}).strict(),
   ignorePractice:z.object({project:uid,uid}).strict(),
   projectShelf:z.object({project:uid,topic:line.max(120).refine(allowed).optional()}).strict(),
+  projectOutput:z.object({project:uid,title:line.max(42).refine(allowed)}).strict(),
   projectKit:z.object({project:uid,revision:version,grant:uid.optional(),enabled:z.boolean(),topic:line.max(60).refine(allowed).optional()}).strict(),
   projectPrepare:z.object({project:uid,revision:version,enabled:z.boolean(),year:z.string().regex(/^20\d\d$/).optional(),
     degree:z.enum(['本科','硕士','博士','专科','研究生']).optional()}).strict(),
@@ -274,8 +275,10 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
     }
     if(action==='lastProject')return store.projectMemory.lastProject()
     if(action==='ignorePractice')return store.projectMemory.ignorePractice(q)
+    if(action==='projectOutput')return {items:store.projectMemory.results(q.project,q.title)}
     if(action==='projectShelf'){
       const shelf=store.projectStudy.shelf(q)
+      if(shelf.books)shelf.outputs=store.projectMemory.results(q.project)
       if(!shelf.selected)return shelf.books?{...shelf,kit:store.projectKit.summary(q.project)}:shelf
       const preparation=store.projectReady.summary(q.project)
       return {...shelf,preparation,audit:store.projectReady.audit(q.project,preparation.exam)}

@@ -1,7 +1,8 @@
 import {randomUUID} from 'node:crypto'
+import {projectOutputs,titleOK} from './project-outputs.mjs'
 import {practiceGuide,checkedSample,taskKey,proposedCourse} from './project-practice.mjs'
 import {z} from 'zod'
-import {likelySensitive,recordingIntent} from '../core/privacy.mjs'
+import {containsSecret,likelySensitive,recordingIntent} from '../core/privacy.mjs'
 
 const skipped={status:'skipped'},conflict={status:'conflict'}
 const uid=z.string().uuid()
@@ -22,6 +23,7 @@ export const projectNote=z.object({project:uid,revision:z.number().int().positiv
 export const withdrawNote=z.object({project:uid,requestId:uid}).strict()
 
 export function projectMemory({sql,view,transaction},policy,directory,bridge,study,ready,kits){
+  const outputs=projectOutputs(sql)
   function active(id){
     if(policy.guard.paused())return
     return sql("SELECT p.id,p.uid,p.name,p.purpose,p.revision,p.priority,w.name AS workspace,w.revision AS parentRevision "+
@@ -54,12 +56,20 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
     })
   }
   const decision=id=>sql("SELECT id,uid,prompt FROM project_log WHERE project=? AND kind='decision' ORDER BY id DESC LIMIT 1").get(id)
+  function results(project,title){
+    return view(()=>{
+      const p=active(project)
+      if(!p||!policy.receiptAllowed(p.uid,'local'))return []
+      const epoch=policy.guard.epoch(),after=decision(p.id)?.id??0
+      return title?outputs.versions(p.id,epoch,after,title):outputs.list(p.id,epoch,after)
+    })
+  }
   function history(input){
     const q=projectHistory.parse(input)
     return view(()=>{
       const p=active(q.project)
       if(!p)return skipped
-      const rows=sql("SELECT id,uid,created,kind,prompt,answer,route,json_extract(practice,'$.part.node') AS skill FROM project_log WHERE project=? AND id<? ORDER BY id DESC LIMIT 9")
+      const rows=sql("SELECT id,uid,created,kind,prompt,answer,route,output_title AS outputTitle,output_state AS outputState,json_extract(practice,'$.part.node') AS skill FROM project_log WHERE project=? AND id<? ORDER BY id DESC LIMIT 9")
         .all(p.id,q.before??Number.MAX_SAFE_INTEGER)
       for(const row of rows)if(row.route)row.route=JSON.parse(row.route)
       return {head:latest(p.id),revision:p.revision,priority:!!p.priority,...(!q.before?{draft:draft(p.id),name:p.name,workspace:p.workspace}:{}),
@@ -86,7 +96,7 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
       const epoch=policy.guard.epoch(),rule=decision(p.id)
       const allowed=policy.receiptAllowed(p.uid,'external')
       const data={project:p.name,workspace:p.workspace,goal:clip(p.purpose,480)}
-      let source,kitKey
+      let source,kitKey,event,collect=false
       if(!q.fresh&&allowed){
         const exploration=!rule&&directory.explorationFor(p.id)
         if(exploration){
@@ -97,7 +107,14 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
         // Chat carry-over is optional. Adopted course evidence survives reopening.
         const lesson=study.plan(p,epoch,rule?.id??0,q.text)
         if(lesson)data.lesson=lesson
-        if(!lesson&&!q.citation&&/下一步|准备好|准备的|继续推进|还缺|接着做|用草稿|按草稿|用这份|从哪开始/.test(q.text)){
+        if(!lesson&&!q.citation){
+          const after=rule?.id??0
+          const ref=outputs.select(p.id,epoch,after,q)
+          event=outputs.command(p.id,epoch,after,q,ref)
+          collect=!event&&!/不保留|别保留|不要保存|仅这次|不用保存|不留存|临时回答|假设|举例/.test(q.text)
+          if(ref&&!event)data.output={title:ref.title,state:ref.state,body:ref.answer}
+        }
+        if(!lesson&&!data.output&&!event&&!q.citation&&/下一步|准备好|准备的|继续推进|还缺|接着做|用草稿|按草稿|用这份|从哪开始/.test(q.text)){
           const kit=kits.context(p.uid)
           if(kit){kitKey=kit.key;data.proposal=kit.body}
         }
@@ -110,11 +127,12 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
         if(rule?.prompt&&safe(rule.prompt))data.decision=rule.prompt
         // Previous exchanges are hints, never confirmed decisions. Never
         // revive evidence from before a correction or a permission change.
-        const rows=sql("SELECT prompt,answer,epoch,practice FROM project_log WHERE project=? AND id>? ORDER BY id DESC LIMIT 3")
+        const rows=sql("SELECT id,prompt,answer,epoch,practice,output_title FROM project_log WHERE project=? AND id>? ORDER BY id DESC LIMIT 3")
           .all(p.id,Math.max(q.since,rule?.id??0))
         const recent=[]
         for(const row of rows){
           if(row.practice==='{}')continue
+          if(row.output_title||sql('SELECT 1 FROM project_log WHERE output_source=? LIMIT 1').get(row.id))continue
           if(row.epoch!==epoch||!safe(row.prompt)||!safe(row.answer))break
           recent.unshift({question:clip(row.prompt,240),reply:clip(row.answer,400)})
         }
@@ -132,7 +150,7 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
           if(directory.forAssistant(p.uid).read(ref).quote)data.reading=ref
         }
       }
-      return {project:p.uid,head:q.head,epoch,revision:p.revision,parentRevision:p.parentRevision,data,source,kitKey,citation:q.citation,draftRevision:q.draftRevision}
+      return {project:p.uid,head:q.head,epoch,revision:p.revision,parentRevision:p.parentRevision,data,source,kitKey,event,collect,citation:q.citation,draftRevision:q.draftRevision}
     })
   }
   function valid(ticket){
@@ -153,11 +171,23 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
       .run(p.id,randomUUID(),Date.now(),policy.guard.epoch(),kind,prompt,answer)
     return {status:'saved',head:row.lastInsertRowid}
   }
-  function commit(ticket,prompt,answer,evidence,route,prepared,limits){
+  function commit(ticket,prompt,answer,evidence,route,prepared,limits,title){
     return transaction(()=>{
       if(!valid(ticket))return conflict
       if(!safe(prompt)||!safe(answer)||!answer.trim())return skipped
       const p=active(ticket.project),result=append(p,'dialogue',prompt,answer)
+      if(result.status==='saved'&&!evidence&&!route&&!prepared&&!limits){
+        let event=ticket.event
+        if(ticket.collect&&titleOK(title)&&!containsSecret(prompt)&&!containsSecret(answer)&&answer.length<=12000){
+          const prior=outputs.current(p.id,ticket.epoch,decision(p.id)?.id??0,title)
+          if(!prior||ticket.data.output?.title===title)event={title,state:'draft'}
+        }
+        if(event?.state){
+          outputs.record(result.head,event)
+          result.outputTitle=event.title
+          result.outputState=event.state
+        }
+      }
       if(limits&&result.status==='saved'){
         study.saveLimits(p,limits)
         ready.wake(p.uid)
@@ -279,6 +309,6 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
       return result
     })
   }
-  return {snapshot,valid,commit,ignorePractice,history,saveDraft,decide,overview,lastProject,note,notes,withdraw,prioritize,
+  return {snapshot,valid,commit,ignorePractice,history,results,saveDraft,decide,overview,lastProject,note,notes,withdraw,prioritize,
     exists:()=>!policy.guard.paused()&&!!sql("SELECT 1 FROM project_nodes WHERE kind='project' LIMIT 1").get()}
 }
