@@ -89,7 +89,7 @@ export function projectStudy({sql,view,transaction},policy,directory,progress,da
     if(!policy.canStore('learning',p.uid))throw Error('PROJECT_CHANGED')
     if(!sql('UPDATE project_courses SET limits=? WHERE project=?').run(JSON.stringify(next),p.id).changes)throw Error('PROJECT_CHANGED')
   }
-  function plan(p,epoch,after,text,now=Date.now(),withMaterial=true,settings=limits(p.id)){
+  function plan(p,epoch,after,text,now=Date.now(),withMaterial=true,settings=limits(p.id),sessionUntil){
     if(!policy.canUse('learning',p.uid,'external'))return
     const choice=selected(p.id)
     if(!choice)return
@@ -117,6 +117,13 @@ export function projectStudy({sql,view,transaction},policy,directory,progress,da
         const ref={topic,uid,version,section,offset}
         if(reader.read(ref).quote)return ref
       }
+    }
+    // The accepted slot is local to this visit. Never write it back as today's limit.
+    const left=Math.ceil((sessionUntil-now)/60000)
+    if(left>0&&left<=10){
+      const day=localDay(now)
+      const normal=settings.today?.day===day?settings.today.minutes:settings.daily
+      settings={...settings,today:{day,minutes:Math.min(normal??25,left)}}
     }
     const {focus,prompt,reason,schedule,upcoming,material}=arrange(report,settings,now,daily,locate,text,withMaterial)
     const showReview=!settings.exam||report.nextReview&&localDay(Date.parse(report.nextReview))<settings.exam&&schedule.left>0

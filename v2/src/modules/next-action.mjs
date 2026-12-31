@@ -1,6 +1,7 @@
 import {z} from 'zod'
 import {hash} from './chapters.mjs'
 import {reserve,tradeoffs} from './coordination.mjs'
+import {studyStep} from './project-plan.mjs'
 
 export const nextInput=z.object({
   minutes:z.number().int().min(0).max(1440).optional(),
@@ -89,7 +90,9 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
         const cap=first?Math.min(available,Math.max(1,window.first.left)):budget
         const fit=estimate&&estimate<=cap
         const urgency=urgent?210:first&&imminent&&(!estimate||fit)?145:imminent?98:day<today?86:day===today?80:day===tomorrow?56:day?29:21
-        const overload=estimate&&!fit&&!urgent&&low?35:0
+        // A short gap can fit a whole review. Avoid repeatedly recommending
+        // the opening minutes of a long task unless the deadline is close.
+        const overload=estimate&&!fit&&!urgent?(low?35:!imminent&&cap<=10&&estimate>=cap*2?12:0):0
         const when=t.due?'截止 '+t.due.replace('T',' '):'尚未定日期'
         const span=Math.min(cap,estimate||10)
         const step=urgent&&window.conflict?'截止前余量不足，先确认能否按时完成，必要时缩小范围或协调延期。':
@@ -118,7 +121,7 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
           const minutes=budget<3?0:Math.min(budget,lesson.schedule.minutes,low?5:10)
           const reason=lesson.due?'项目课程已到复核时间':'距约定考试还有 '+lesson.schedule.left+' 天'
           add(p.uid,(lesson.due?'复习 · ':'考前练习 · ')+lesson.node,[p],lesson.due?68:61,reason,minutes,
-            lesson.prompt??'独立检查上次的解法。',{kind:'course',revision:p.revision,lesson})
+            external&&lesson.prompt?lesson.prompt:studyStep(lesson.schedule.mode,minutes),{kind:'course',revision:p.revision,lesson})
         }
       }
       const candidates=sql(`WITH pool(id) AS (
@@ -179,12 +182,12 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
         if(ticket!==request.ticket)return {status:'changed'}
         const project=pick.projects.find(p=>p.uid===request.project)
         if(pick.projects.length&&!project||!pick.projects.length&&request.project)return {status:'changed'}
-        return restore({...pick,step,fresh:q.fresh},target,project)
+        return restore({...pick,step,fresh:q.fresh},target,project,now)
       }
       return {tasks:[pick],ticket,...(coordination.length?{coordination}:{}),...(external?{issued,constraints:q}:{}),more:actionable.length>1&&ignored.size<8}
     })
   }
-  function restore(pick,target,project){
+  function restore(pick,target,project,now){
     const changed={status:'changed'}
     const result={status:'ready',project,title:pick.title,step:pick.step,kind:target.kind}
     if(target.kind==='task'){
@@ -219,6 +222,8 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
     if(target.kind==='course'){
       const lesson=study.forProject(project.uid)
       if(!lesson?.node||!lesson.due&&lesson.schedule.phase!=='final'||lesson.node!==target.lesson.node)return changed
+      result.minutes=pick.minutes
+      if(!external)result.sessionUntil=now+pick.minutes*60000
       if(lesson.material)result.passage=passage(lesson.material)
     }else if(target.kind==='reading'||target.kind==='task'){
       const r=directory.open({uid:project.uid}).resume

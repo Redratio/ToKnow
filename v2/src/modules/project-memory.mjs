@@ -14,6 +14,7 @@ const counter=z.number().int().nonnegative().safe()
 export const projectDraft=z.object({project:uid,revision:counter,epoch:counter,value:z.string().max(16000),
   start:counter,end:counter}).strict().refine(q=>q.start<=q.end&&q.end<=q.value.length)
 export const projectAsk=scope.extend({text:z.string().trim().min(1).max(16000),
+  sessionUntil:counter.optional(),
   draftRevision:counter.optional(),
   citation:uid.optional(),
   since:z.number().int().nonnegative().safe(),fresh:z.boolean().default(false)})
@@ -125,7 +126,7 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
         }
         const practice=policy.canUse('learning',p.uid,'external')&&practiceGuide(sql,p.id,epoch,Math.max(q.since,rule?.id??0),q.text)
         // Chat carry-over is optional. Adopted course evidence survives reopening.
-        const lesson=study.plan(p,epoch,rule?.id??0,q.text)
+        const lesson=study.plan(p,epoch,rule?.id??0,q.text,Date.now(),true,undefined,q.sessionUntil)
         if(lesson)data.lesson=lesson
         if(!lesson&&!q.citation){
           const after=rule?.id??0

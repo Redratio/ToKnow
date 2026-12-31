@@ -134,6 +134,9 @@ export function arrange(report,limits,now,daily,locate,text,forecast=true){
 }
 
 const labels={review:'独立回忆',repair:'复核薄弱点',probe:'做一道诊断题',learn:'学习',isolate:'只辨别一个关键条件',fade:'撤掉提示再试',transfer:'换个情境独立应用'}
+export function studyStep(mode,minutes){
+  return '用 '+minutes+' 分钟'+(labels[mode]??'复习一个知识点')+'。'
+}
 export function describePlan(lesson){
   const {schedule:s,upcoming}=lesson
   if(s.phase==='ended')return '已过约定考试日，暂停备考安排。可说“清除考试日期”或告诉我新的考试日期。'

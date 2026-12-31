@@ -251,7 +251,14 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
     if(action==='createProject')return store.projects.start(q.name,q.exploration)
     const bridge=store.projectBridge
     if(action==='nextAction')return store.nextActions.choose(q)
-    if(action==='startAction')return store.nextActions.start(q)
+    if(action==='startAction'){
+      const result=store.nextActions.start(q)
+      if(result.project&&result.task&&!q.constraints.fresh){
+        const matches=store.projectMemory.reviews(result.project.uid).filter(r=>result.task.title.includes(r.title))
+        if(matches.length===1)result.review=matches[0]
+      }
+      return result
+    }
     if(action==='advanceReading')return store.projects.advance(q)
     if(action==='projectPriority')return store.projectMemory.prioritize(q)
     if(action==='projectHints')return projectHints(store,q.text,busy||runner.active()?null:expand,budget,()=>closed)

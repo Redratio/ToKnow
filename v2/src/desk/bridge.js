@@ -68,8 +68,30 @@ function globalDay(value){
 function acceptsSuggestion(value){
   return /^(?:(?:好(?:的|啊)?|行|可以|嗯)[,，、\s]*)?(?:就做这个|就这个|做这个|开始吧|开始做吧|就做这件事|按这个来)[。!！]*$/.test(value.trim())
 }
+// Keep transient constraints in the open dialog only. A follow-up is never
+// interpreted as a completion, a calendar change or a long-term preference.
+function followUp(value,last,now){
+  if(!last)return
+  const s=value.trim().normalize('NFKC').replace(/[。!?]+$/u,'')
+  const swap=/^(?:换一个|换一件|换个建议|还有别的吗)$/u.test(s)
+  const more=/^(?:接下来呢|然后呢|下一件|下一步呢|现在呢|接下来做什么)$/u.test(s)
+  const adjust=/^(?:我)?(?:现在|临时有事,?)?(?:还剩下?|只剩下?|剩下|只有|还有|有了?|改成|就剩)[\d.零一二两三四五六七八九十百千万个半小时分钟到至~\s-]+$/u.test(s)
+  const state=/^(?:我)?(?:现在)?(?:有点累|太累了|没空了?|没时间了?|想休息了?|不想做事了?|不累了|状态不错|精力一般)$/u.test(s)
+  if(!swap&&!more&&!adjust&&!state)return
+  const patch=adjust||state?nextRequest(s+'，现在先做什么？'):{}
+  if(!patch||patch.unclearTime)return {unclearTime:true}
+  const next={...last.next,...patch}
+  const until=patch.minutes===undefined?last.until:now+patch.minutes*60000
+  if(until!==undefined)next.minutes=Math.max(0,Math.ceil((until-now)/60000))
+  const skip=swap&&last.uid?[...(last.skip??[]),last.uid]:undefined
+  return {next,until,skip}
+}
 function globalHelper(query=''){
-  if(paused||review||$('globalHelper'))return
+  const prior=$('globalHelper')
+  if(paused||review||prior?.open)return
+  // close() clears the open flag immediately, but the close event can arrive
+  // after the next project question. Don't let the old element eat that turn.
+  prior?.remove()
   const dialog=node('dialog'),row=node('div',null,'modalHead'),input=node('textarea')
   const out=node('div',null,'hits'),submit=button('查看',run,'primary')
   dialog.id='globalHelper'
@@ -97,7 +119,7 @@ function globalHelper(query=''){
   input.onkeydown=e=>{
     if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();run()}
   }
-  let turn=0,accept
+  let turn=0,accept,last
   async function run(event,again){
     const s=again?.query??input.value.trim()
     if(!again&&accept&&acceptsSuggestion(s))return accept()
@@ -105,23 +127,31 @@ function globalHelper(query=''){
     const id=++turn
     const intent=projectCommand(s)
     const current=()=>dialog.open&&!paused&&turn===id
-    if(intent?.note!==undefined)return sendIdea(intent,input,out)
-    const next=nextRequest(s)
+    if(intent?.note!==undefined){last=undefined;return sendIdea(intent,input,out)}
+    const now=Date.now()
+    const follow=again??followUp(s,last,now)
+    const next=follow?.next??(follow?.unclearTime?follow:nextRequest(s))
+    const skip=follow?.skip
+    if(skip?.length>8){out.textContent='暂时没有其他合适的候选。';return}
     if(next?.unclearTime){
       out.textContent='请给出一个明确的可用时长，例如“我有十五分钟，现在先做什么？”。没有发送到模型。'
       return
     }
+    const until=follow?.until??(next?.minutes===undefined?undefined:now+next.minutes*60000)
+    if(next&&until!==undefined)next.minutes=Math.max(0,Math.ceil((until-now)/60000))
     const date=next?iso():globalDay(s)
+    last=undefined
     if(!date){
       out.textContent='可以问“明天有什么安排”“先做什么”，或把想法记到指定项目。没有发送到模型。'
       return
     }
     out.textContent='正在查日程…'
     try{
-      const result=next?await api('nextAction',{...next,skip:again?.skip}):await api('globalAgenda',{day:date})
+      const result=next?await api('nextAction',{...next,skip}):await api('globalAgenda',{day:date})
       if(!current())return
       if(!result.tasks){dialog.close();return}
       const tasks=result.tasks
+      if(next)last={next,until,skip,uid:tasks[0]?.uid}
       out.replaceChildren(node('strong',next?(tasks.length?'现在建议做这一件':result.message):date+' · '+(tasks.length?tasks.length+' 项':'暂无记录')))
       if(result.evidence?.length)out.append(node('small',result.evidence.join(' · ')))
       for(const t of tasks){
@@ -142,7 +172,8 @@ function globalHelper(query=''){
               return
             }
             const selected=project??t.projects[0]
-            const request={ticket:result.ticket,constraints:{...next,skip:again?.skip},project:selected?.uid}
+            const remaining=until===undefined?undefined:Math.max(0,Math.ceil((until-Date.now())/60000))
+            const request={ticket:result.ticket,constraints:{...next,minutes:remaining,skip},project:selected?.uid}
             const requestId=++turn
             accept=undefined
             input.value=''
@@ -151,10 +182,16 @@ function globalHelper(query=''){
               const r=await api('startAction',request)
               if(!dialog.open||paused||turn!==requestId)return
               if(r.status!=='ready'){
-                out.replaceChildren(node('small','建议或进度已变化，未切换。'),button('重新看看',()=>run(null,{query:s})))
+                out.replaceChildren(node('small','建议或可用时间已变化，未切换。'),button('重新看看',()=>run(null,{query:s,next,until,skip})))
                 return
               }
-              if(!r.project){out.replaceChildren(actionView(r));return}
+              if(!r.project){
+                out.replaceChildren(actionView(r,()=>{
+                  if(dialog.open&&turn===requestId){input.placeholder='可以说“接下来呢”或“还剩五分钟”';input.focus()}
+                }))
+                input.focus()
+                return
+              }
               if(busy||jump!==$('projectJump')||jump?.disabled||jump?.dataset.switching||modal.open&&!jump){
                 out.textContent='当前操作已变化，未切换。'
                 return
@@ -192,7 +229,7 @@ function globalHelper(query=''){
         for(const reason of result.coordination)why.append(node('small',reason))
         out.append(why)
       }
-      if(next&&result.more)out.append(button('换一个',()=>run(null,{query:s,skip:[...(again?.skip??[]),tasks[0].uid]})))
+      if(next&&result.more)out.append(button('换一个',()=>run(null,{query:s,next,until,skip:[...(skip??[]),tasks[0].uid]})))
       if(!next&&/空|时间/.test(s))out.append(node('small','截止和提醒时间不代表占用时长，无法据此算出空闲小时数。'))
       if(input.value.trim()===s)input.value=''
       input.focus()
@@ -200,10 +237,16 @@ function globalHelper(query=''){
   }
   if(query){input.value=query;run()}
 }
-function actionView(r){
+function actionView(r,onFinished){
   const panel=node('div',null,'hits')
+  if(r.kind==='course'&&r.minutes){
+    const slot=node('small','本次 '+r.minutes+' 分钟 · 不改平时安排')
+    slot.dataset.slot='yes'
+    panel.append(slot)
+  }
   if(r.kind!=='reading')panel.append(node('strong',r.title))
-  if(r.task||r.kind==='review'||r.kind==='course')panel.append(node('small',r.step))
+  if(r.kind==='course')panel.append(node('small','说“继续练习”就能开始。'))
+  else if(r.task||r.kind==='review')panel.append(node('small',r.step))
   if(r.task){
     if(r.task.detail)panel.append(node('div',r.task.detail,'plain'))
     let confirmed=false
@@ -220,6 +263,7 @@ function actionView(r){
           return
         }
         panel.replaceChildren(node('small','已完成 · '+r.title))
+        onFinished?.()
       }catch{panel.replaceChildren(node('small','未能确认完成结果，请查看日程。'))}
     })
     panel.append(done)
@@ -260,7 +304,7 @@ window.addEventListener('keydown',e=>{
   if(!e.altKey||e.ctrlKey||e.metaKey||e.isComposing||e.code!=='KeyG')return
   e.preventDefault()
   const helper=$('globalHelper')
-  if(helper)helper.close()
+  if(helper?.open)helper.close()
   else globalHelper()
 })
 

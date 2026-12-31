@@ -332,8 +332,20 @@ async function showProject(item,resume=false,action){
   const pins=sourcePanel(project,input)
   const focus=node('div')
   focus.hidden=true
+  let sessionUntil
   jump.resumeAction=r=>{
-    focus.replaceChildren(actionView(r))
+    sessionUntil=r.sessionUntil
+    focus.replaceChildren(actionView(r,()=>{if(live())focus.replaceChildren(node('small','已完成 · '+r.title))}))
+    if(r.review){
+      const hint=node('div',r.review.hint,'plain')
+      hint.dataset.review=r.review.title
+      hint.append(button('查看变更',()=>{
+        if(shelf.open)refreshShelf(undefined,true)
+        else{openOutputs=true;shelf.open=true}
+        shelf.scrollIntoView({block:'nearest'})
+      }))
+      focus.append(hint)
+    }
     focus.hidden=false
     if(r.showKit){
       if(shelf.open)refreshShelf()
@@ -467,6 +479,8 @@ async function showProject(item,resume=false,action){
     try{
       const r=await api('projectShelf',{project,topic})
       if(turn!==shelfTurn||!live()||!r.books)return
+      const hint=focus.querySelector('[data-review]')
+      if(hint&&!r.reviews?.some(row=>row.title===hint.dataset.review&&hint.firstChild?.textContent===row.hint))hint.remove()
       const plan=r.lesson
       const date=plan?.reviewAt?new Date(plan.reviewAt).toLocaleDateString():null
       caption.textContent=r.stale?'课程版本已变化，点此核对':plan?.node?
@@ -499,7 +513,8 @@ async function showProject(item,resume=false,action){
         resources.append(node('small',r.selected??'旧课程当前不可用'),button('解除课程关联',()=>changeStudy('projectCourse',{revision:r.revision,confirmed:true})))
         if(plan?.schedule){
           const s=plan.schedule
-          const time=s.minutes?'本次约 '+s.minutes+' 分钟':s.phase==='ended'?'考试日期已过':s.phase==='exam'?'今天考试':s.paused?'当前暂停':'等待复核'
+          const left=Math.ceil((sessionUntil-Date.now())/60000)
+          const time=s.minutes?'本次约 '+(left>0?Math.min(s.minutes,left):s.minutes)+' 分钟':s.phase==='ended'?'考试日期已过':s.phase==='exam'?'今天考试':s.paused?'当前暂停':'等待复核'
           resources.append(node('small',time+(s.left>0?' · 距考试 '+s.left+' 天':'')+' · 可说“这几天怎么安排”'))
           if(s.left==null)resources.append(node('small','可直接说“考试定在某年某月某日，每天20分钟”'))
         }
@@ -751,7 +766,7 @@ async function showProject(item,resume=false,action){
     try{
       if(!editing)await writer.flush()
       if(!live()||paused)return
-      const r=await api(editing?'projectDecision':'projectAsk',{project,head,text:prompt,...(editing?{}:{since,citation:pins.selected(),draftRevision:writer.revision})})
+      const r=await api(editing?'projectDecision':'projectAsk',{project,head,text:prompt,...(editing?{}:{since,sessionUntil,citation:pins.selected(),draftRevision:writer.revision})})
       if(!live())return
       if(r.paused){modal.close();await refresh();return}
       if(r.status==='conflict'){status.textContent=editing?'项目已变更，请重新打开并核对约定。':'项目已变更，重新打开后可继续编辑草稿。';return}
@@ -765,6 +780,10 @@ async function showProject(item,resume=false,action){
         refreshShelf()
       }else{
         pins.clear()
+        if(r.limitsChanged||sessionUntil<=Date.now()){
+          sessionUntil=undefined
+          focus.querySelector('[data-slot]')?.remove()
+        }
         box.append(render({prompt,answer:r.text,skill:r.skill,uid:r.uid,route:r.route,outputTitle:r.outputTitle,outputState:r.outputState}))
         if(r.skill||r.prepared||r.planned||r.outputTitle||r.checked)refreshShelf()
         input.value=''

@@ -27,7 +27,7 @@ export function projectRunner(store,dataDir,transport=connect){
     if(plan){
       const saved=memory.commit(ticket,q.text,plan.text,undefined,undefined,undefined,plan.limits)
       if(saved.status!=='saved')return saved
-      return {text:plan.text,archive:saved.status,head:saved.head,draftRevision:saved.draftRevision,planned:true}
+      return {text:plan.text,archive:saved.status,head:saved.head,draftRevision:saved.draftRevision,planned:true,limitsChanged:!!plan.limits}
     }
     const accept=/^(?:行[，, ]*)?就做这个[。！!]?$/u.test(q.text.trim())&&
       ticket.data.recent?.at(-1)?.reply.endsWith('说“继续练习”就能开始。')
