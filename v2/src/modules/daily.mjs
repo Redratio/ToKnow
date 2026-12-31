@@ -3,6 +3,9 @@ import {z} from 'zod'
 import {recordingIntent,likelySensitive} from '../core/privacy.mjs'
 import {phraseMatch} from '../core/index.mjs'
 
+// Calendar day as entered, timed deadlines first. Matches daily_priority.
+export const deadlineOrder='substr(d.due,1,10),length(d.due)=10,julianday(d.due)'
+
 const safe=s=>recordingIntent(s)==='normal' && !likelySensitive(s)
 const line=z.string().trim().min(1).max(180).refine(safe)
 const category=z.enum(['note','task'])
@@ -140,7 +143,7 @@ export function daily({sql,transaction,view,agendaChanged},catalog,policy,channe
         CROSS JOIN available o ON o.id=d.object_id AND o.version=d.version
         WHERE d.category='task' AND d.current=1 AND d.done=0 AND d.due IS NOT NULL
         AND substr(d.due,1,10)<=? AND o.kind='daily'
-        ORDER BY substr(d.due,1,10),length(d.due)=10,julianday(d.due),d.object_id`).iterate(date)
+        ORDER BY ${deadlineOrder},d.object_id`).iterate(date)
       for(const r of rows)if(readable(r.origin)&&safe(r.title)&&safe(r.detail)){
         items.push({uid:r.uid,title:r.title,due:r.due,version:r.version})
         if(items.length>=limit)break

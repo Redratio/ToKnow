@@ -1,3 +1,4 @@
+import {activeProject,projectTasks} from './project-state.mjs'
 import {randomUUID} from 'node:crypto'
 import {projectOutputs,titleOK} from './project-outputs.mjs'
 import {projectImpact} from './project-impact.mjs'
@@ -27,14 +28,13 @@ export const projectNote=z.object({project:uid,revision:z.number().int().positiv
   text:z.string().trim().min(1).max(2000).refine(safe),requestId:uid}).strict()
 export const withdrawNote=z.object({project:uid,requestId:uid}).strict()
 
-export function projectMemory({sql,view,transaction},policy,directory,bridge,study,ready,kits,feedback){
+export function projectMemory({sql,view,transaction},policy,directory,bridge,study,ready,kits,feedback,localDaily){
   const outputs=projectOutputs(sql)
   const inspect=projectImpact(sql,outputs)
   function active(id){
     if(policy.guard.paused())return
     return sql("SELECT p.id,p.uid,p.name,p.purpose,p.revision,p.priority,w.name AS workspace,w.revision AS parentRevision "+
-      "FROM project_nodes p LEFT JOIN project_nodes w ON w.id=p.parent WHERE p.uid=? AND p.kind='project' "+
-      "AND p.state='active' AND (p.parent IS NULL OR (w.kind='workspace' AND w.state='active'))").get(id)
+      "FROM project_nodes p LEFT JOIN project_nodes w ON w.id=p.parent WHERE p.uid=? AND "+activeProject()).get(id)
   }
   const latest=id=>sql('SELECT id FROM project_log WHERE project=? ORDER BY id DESC LIMIT 1').get(id)?.id??0
   const canStore=()=>policy.kindRules().find(r=>r.kind==='turn').allow.store
@@ -381,15 +381,10 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
       for(const item of result.items??[]){
         const p=active(item.uid)
         if(!p)continue
-        const dates=sql("SELECT o.id,o.origin,d.due FROM "+
-          "(SELECT object_id FROM project_items WHERE project=? AND enabled=1 ORDER BY id DESC LIMIT 24) i "+
-          "CROSS JOIN available o ON o.id=i.object_id "+
-          "CROSS JOIN daily_entries d ON d.object_id=o.id AND d.version=o.version "+
-          "WHERE o.kind='daily' AND d.category='task' AND d.done=0 AND d.due IS NOT NULL").all(p.id)
-        const time=s=>Date.parse(s.length===10?s+'T00:00:00':s)
-        const due=dates.filter(r=>policy.guard.permitted(r.id,undefined,'reference')&&policy.canUse('daily',r.origin,'local'))
-          .map(r=>r.due).sort((a,b)=>time(a)-time(b))[0]
-        if(due)item.linkedDue=due
+        for(const task of projectTasks(sql,policy,localDaily,p.id,'dated')){
+          item.linkedDue=task.due
+          break
+        }
       }
       return result
     })

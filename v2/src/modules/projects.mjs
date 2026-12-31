@@ -1,3 +1,4 @@
+import {activeProject} from './project-state.mjs'
 import {randomUUID} from 'node:crypto'
 import {z} from 'zod'
 import {nameKey} from '../core/index.mjs'
@@ -26,7 +27,7 @@ export const projectQuery=materialQuery.extend({bookBefore:pos.optional()})
 const skipped={status:'skipped'},conflict={status:'conflict'}
 const fields='n.uid,n.kind,n.name,n.purpose,n.state,n.revision,n.priority,w.uid AS parent,w.name AS workspace,w.state AS workspaceState'
 const nodes='project_nodes n LEFT JOIN project_nodes w ON w.id=n.parent'
-const projectSQL="SELECT n.id FROM "+nodes+" WHERE n.uid=? AND n.kind='project' AND n.state='active' AND (n.parent IS NULL OR (w.kind='workspace' AND w.state='active'))"
+const projectSQL="SELECT n.id FROM "+nodes+" WHERE n.uid=? AND "+activeProject('n')
 
 // Only the local owner receives mutation capabilities. A reader captures a
 // stable project UUID, never a mutable active-tab pointer or a model argument.

@@ -1,3 +1,4 @@
+import {activeProject,projectTasks,sharedTask} from './project-state.mjs'
 import {containsSecret,likelySensitive,recordingIntent} from '../core/privacy.mjs'
 import {localDay} from './project-plan.mjs'
 import {nameKey} from '../core/index.mjs'
@@ -66,11 +67,12 @@ export function projectFeedback({sql},policy,daily,editor){
     const {name,state}=event
     if(!q.project&&implicit)return
     const where=q.project?'p.uid=?':'p.name_key=?'
-    const rows=sql("SELECT p.id,p.uid,p.name FROM project_nodes p LEFT JOIN project_nodes w ON w.id=p.parent WHERE "+where+" AND p.kind='project' AND p.state='active' AND (p.parent IS NULL OR w.state='active') AND NOT EXISTS(SELECT 1 FROM project_courses WHERE project=p.id) LIMIT 2").all(q.project??nameKey(name))
+    const rows=sql("SELECT p.id,p.uid,p.name FROM project_nodes p LEFT JOIN project_nodes w ON w.id=p.parent WHERE "+where+" AND "+activeProject()+" AND NOT EXISTS(SELECT 1 FROM project_courses WHERE project=p.id) LIMIT 2").all(q.project??nameKey(name))
     if(rows.length!==1)return rows.length?{error:'有同名项目，请进入对应项目更新。'}:undefined
     const p=rows[0]
     if(!policy.receiptAllowed(p.uid,'local'))return
-    if(q.project&&!implicit&&nameKey(name)!==nameKey(p.name)&&sql("SELECT 1 FROM project_nodes WHERE kind='project' AND name_key=? AND state='active' LIMIT 1").get(nameKey(name)))
+    if(q.project&&!implicit&&nameKey(name)!==nameKey(p.name)&&sql(`SELECT 1 FROM project_nodes p LEFT JOIN project_nodes w ON w.id=p.parent
+      WHERE p.name_key=? AND ${activeProject()} LIMIT 1`).get(nameKey(name)))
       return {error:'这条反馈可能属于另一个项目。请在对应项目中更新，当前进度未改。'}
     const old=checkpoint(p,'local')
     if(state==='confirm'&&!old?.unverified)return {error:'没有待核实的项目进度。'}
@@ -84,14 +86,12 @@ export function projectFeedback({sql},policy,daily,editor){
     return {p,label,remaining,state,text:'「'+label+'」'+summary}
   }
   function summary(project,channel,now=Date.now()){
-    const p=sql('SELECT id,uid FROM project_nodes WHERE uid=?').get(project)
+    const p=sql('SELECT p.id,p.uid FROM project_nodes p LEFT JOIN project_nodes w ON w.id=p.parent WHERE p.uid=? AND '+activeProject()).get(project)
     if(!p)return
     const own=checkpoint(p,channel,now)
     const result=own?[own]:[]
-    const links=sql("SELECT o.uid FROM project_items i JOIN available o ON o.id=i.object_id WHERE i.project=? AND i.enabled=1 AND o.kind='daily' ORDER BY i.id DESC LIMIT 16").all(p.id)
-    for(const item of links){
-      const t=daily.lookup(item.uid)
-      if(!t||t.done||!safe(t.title))continue
+    for(const t of projectTasks(sql,policy,daily,p.id,'feedback')){
+      if(!safe(t.title))continue
       const s=read(project,t,channel,now)
       if(s?.remaining||s?.deferred)result.push({subject:t.title,remaining:s.remaining,deferred:s.deferred})
       if(result.length===4)break
@@ -128,11 +128,11 @@ export function projectFeedback({sql},policy,daily,editor){
     const matches=[]
     for(const task of tasks){
       if(task.category!=='task'||!safe(task.title)||task.done&&state!=='reopen')continue
-      const links=sql("SELECT p.uid,p.name FROM available o JOIN project_items i ON i.object_id=o.id JOIN project_nodes p ON p.id=i.project LEFT JOIN project_nodes w ON w.id=p.parent WHERE o.uid=? AND i.enabled=1 AND p.state='active' AND (p.parent IS NULL OR w.state='active') LIMIT 3").all(task.uid)
+      const links=sql("SELECT p.uid,p.name FROM available o JOIN project_items i ON i.object_id=o.id JOIN project_nodes p ON p.id=i.project LEFT JOIN project_nodes w ON w.id=p.parent WHERE o.uid=? AND i.enabled=1 AND "+activeProject()+(q.project?" AND p.uid=?":"")+" LIMIT 2").all(task.uid,...(q.project?[q.project]:[]))
       for(const p of links){
         if(q.project&&q.project!==p.uid)continue
         const row=link(p.uid,task,'local')
-        if(row)matches.push({p,task,row,shared:links.length>1})
+        if(row)matches.push({p,task,row,shared:sharedTask(sql,row)})
       }
     }
     if(!matches.length)return !tasks.length&&!implicit?standalone(q,event,false):undefined

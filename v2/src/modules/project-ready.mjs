@@ -1,3 +1,4 @@
+import {activeProject} from './project-state.mjs'
 import {randomUUID} from 'node:crypto'
 import {hash} from './chapters.mjs'
 import {course,rank} from './course.mjs'
@@ -124,7 +125,8 @@ export function projectReady({sql,transaction,view},policy,study,directory){
   function claim(now=Date.now()){
     return transaction(()=>{
       if(policy.guard.paused())return
-      const pool=sql('SELECT p.uid,p.priority FROM project_ready r JOIN project_nodes p ON p.id=r.project WHERE r.retry<=? ORDER BY r.retry LIMIT 8').all(now)
+      const pool=sql(`SELECT p.uid,p.priority FROM project_ready r JOIN project_nodes p ON p.id=r.project
+        LEFT JOIN project_nodes w ON w.id=p.parent WHERE r.retry<=? AND ${activeProject()} ORDER BY r.retry LIMIT 8`).all(now)
       let winner
       for(const {uid,priority} of pool){
         const row=get(uid),c=context(row,now)

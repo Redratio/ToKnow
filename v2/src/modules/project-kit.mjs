@@ -1,3 +1,4 @@
+import {activeProject,projectTasks} from './project-state.mjs'
 import {randomUUID} from 'node:crypto'
 import {z} from 'zod'
 import {containsSecret,likelySensitive,recordingIntent} from '../core/privacy.mjs'
@@ -30,7 +31,7 @@ export function projectKit({sql,view,transaction},policy,directory,localDaily,ex
   function active(uid){
     if(policy.guard.paused())return
     return sql("SELECT p.id,p.uid,p.name,p.purpose,p.revision,p.priority FROM project_nodes p LEFT JOIN project_nodes w ON w.id=p.parent "+
-      "WHERE p.uid=? AND p.kind='project' AND p.state='active' AND (p.parent IS NULL OR w.state='active') "+
+      "WHERE p.uid=? AND "+activeProject()+" "+
       "AND NOT EXISTS(SELECT 1 FROM project_courses c WHERE c.project=p.id)").get(uid)
   }
   function allowed(p){
@@ -50,21 +51,23 @@ export function projectKit({sql,view,transaction},policy,directory,localDaily,ex
   }
   function progress(p,external){
     const decision=sql("SELECT prompt FROM project_log WHERE project=? AND kind='decision' ORDER BY id DESC LIMIT 1").get(p.id)?.prompt
-    const items=directory.items({project:p.uid,limit:24}).items??[]
-    const tasks=[]
-    for(const link of items){
-      if(link.kind!=='daily')continue
-      const t=(external?externalDaily:localDaily).lookup(link.uid)
-      if(t?.category==='task'&&safe(t.title)){
-        const status=!t.done&&feedback.read(p.uid,t,external?'external':'local')
-        tasks.push({uid:link.uid,title:t.title,done:t.done,due:t.due,
-          ...(status?.remaining?{remaining:status.remaining}:{}),...(status?.deferred?{deferred:true}:{})})
-      }
+    const daily=external?externalDaily:localDaily
+    const open=[],deferred=[],done=[]
+    for(const t of projectTasks(sql,policy,daily,p.id)){
+      if(!safe(t.title))continue
+      const status=feedback.read(p.uid,t,external?'external':'local')
+      const list=status?.deferred?deferred:open
+      if(list.length<4)list.push({uid:t.uid,title:t.title,done:false,due:t.due,
+        ...(status?.remaining?{remaining:status.remaining}:{}),...(status?.deferred?{deferred:true}:{})})
+      if(open.length===4)break
     }
-    tasks.sort((a,b)=>Number(a.done)-Number(b.done)||Number(!!a.deferred)-Number(!!b.deferred)||(a.due??'z').localeCompare(b.due??'z'))
+    for(const t of projectTasks(sql,policy,daily,p.id,'done')){
+      if(safe(t.title))done.push(t.title)
+      if(done.length===3)break
+    }
     const handoff=feedback.checkpoint(p,external?'external':'local')
     return {...(handoff&&!handoff.unverified?{handoff}:{}),goal:safe(p.purpose)?p.purpose.slice(0,400):'',decision:safe(decision)?decision.slice(0,400):'',
-      open:tasks.filter(t=>!t.done).slice(0,4),done:tasks.filter(t=>t.done).slice(0,3).map(t=>t.title)}
+      open:open.concat(deferred).slice(0,4),done}
   }
   function snapshot(p,r){
     if(!p||!r||!allowed(p)||!safe(p.name)||!validKit(r))return
@@ -113,7 +116,7 @@ export function projectKit({sql,view,transaction},policy,directory,localDaily,ex
       return {grant:r?.grant_id,topic:r?.topic,goal:data.decision||data.goal,next:next&&next.title+(next.remaining?' · 还差'+next.remaining:'')+(next.deferred?' · 今天暂缓':''),candidates,
         done:data.done[0],hits,missing,outdated:books.filter(b=>b.version!==b.latest).map(b=>b.title),
         draft:current,refs:c&&r.refs?JSON.parse(r.refs).map(s=>({...s,host:new URL(s.url).hostname})):[],
-        state:!r?'off':!c?'blocked':c.complete?'complete':!c.grounded?'goal':current?'ready':r.state==='ready'?'waiting':r.state}
+        state:!r?'off':!c?'blocked':c.complete?(next?'blocked':'complete'):!c.grounded?'goal':current?'ready':r.state==='ready'?'waiting':r.state}
     })
   }
   function context(uid,task){
@@ -127,7 +130,8 @@ export function projectKit({sql,view,transaction},policy,directory,localDaily,ex
   function claim(now=Date.now()){
     return transaction(()=>{
       if(policy.guard.paused())return
-      const pool=sql('SELECT p.uid FROM project_kits k JOIN project_nodes p ON p.id=k.project WHERE k.retry<=? ORDER BY k.retry LIMIT 8').all(now)
+      const pool=sql(`SELECT p.uid FROM project_kits k JOIN project_nodes p ON p.id=k.project
+        LEFT JOIN project_nodes w ON w.id=p.parent WHERE k.retry<=? AND ${activeProject()} ORDER BY k.retry LIMIT 8`).all(now)
       let selected
       for(const {uid} of pool){
         const p=active(uid),r=row(uid),c=snapshot(p,r)

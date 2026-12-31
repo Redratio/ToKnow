@@ -1,9 +1,10 @@
+import {activeProject} from './project-state.mjs'
 import {randomUUID} from 'node:crypto'
 import {nameKey} from '../core/index.mjs'
 import {materialRef} from './library.mjs'
 
 const skipped={status:'skipped'}
-const active="p.kind='project' AND p.state='active' AND (p.parent IS NULL OR w.state='active')"
+const active=activeProject()
 const joins='project_nodes p LEFT JOIN project_nodes w ON w.id=p.parent'
 const label='p.uid,p.name,p.revision,p.state,p.priority,w.name AS workspace'
 const pairs=text=>{

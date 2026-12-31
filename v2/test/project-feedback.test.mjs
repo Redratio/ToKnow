@@ -9,6 +9,45 @@ import {databaseName} from '../src/db/database.mjs'
 import {readDatabase,checkConnection} from '../src/maintenance/check.mjs'
 import {annotations} from '../src/maintenance/records.mjs'
 
+test('a paused, archived or hidden sibling still shares the task until explicitly detached',async t=>{
+  const f=setup(t),dir=f.db.projects
+  const parent=dir.create({kind:'workspace',name:'交付'}).uid
+  const other=dir.create({kind:'project',name:'搬家',parent}).uid
+  const uid=f.task('交还门卡')
+  const link={project:other,uid,version:1}
+  assert.equal(dir.link({...link,enabled:true,expectedRevision:0}).status,'saved')
+  const finish=()=>f.ask('交还门卡完成了')
+  for(const [id,state,revision] of [[other,'paused',1],[other,'archived',2],[other,'active',3],[parent,'paused',1]]){
+    assert.equal(dir.edit({uid:id,state,expectedRevision:revision}).status,'saved')
+    assert.match((await finish()).error,/核对/)
+    assert.equal(f.db.daily.lookup(uid).version,1)
+  }
+  assert.equal(dir.edit({uid:parent,state:'active',expectedRevision:2}).status,'saved')
+  assert.equal(dir.link({...link,enabled:false,expectedRevision:1}).status,'saved')
+  assert.equal((await finish()).feedback.done,true)
+})
+
+test('old deadlines and partial work survive later links and completed tasks',async t=>{
+  const f=setup(t),project=f.b,day='2031-07-03'
+  const uid=f.task('撰写报告',project,{due:day})
+  await f.ask('报告基本写完了，就差附件')
+  const newer=Array.from({length:25},(_,i)=>f.task('清点物品'+i))
+  const kit=()=>f.db.projectKit.summary(project)
+  const overview=async()=> (await f.call('projectList',{})).items.find(p=>p.uid===project)
+  assert.equal((await overview()).linkedDue,day)
+  assert.match(kit().next,/附件/)
+  assert.match(JSON.stringify(f.db.projectMemory.snapshot({project,head:f.db.projectMemory.history({project}).head,since:0,text:'继续'}).data.progress),/附件/)
+  assert.equal(f.db.projectKit.enable({project,revision:1,enabled:true}).status,'saved')
+  for(const id of newer)f.db.daily.edit({uid:id,expectedVersion:1,done:true})
+  assert.notEqual(kit().state,'complete')
+  assert.ok(JSON.stringify(f.db.nextActions.choose({minutes:30})).includes('撰写报告'))
+  const at=day+'T11:00:00+08:00'
+  f.task('提交清单',project,{due:at})
+  assert.equal((await overview()).linkedDue,at)
+  assert.equal(kit().next,'提交清单')
+  assert.equal(f.db.daily.lookup(uid).done,false)
+})
+
 function exported(f){
   const db=readDatabase(join(f.root,'learning',databaseName))
   try{

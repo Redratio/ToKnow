@@ -1,3 +1,4 @@
+import {activeProject,projectTasks} from './project-state.mjs'
 import {z} from 'zod'
 import {hash} from './chapters.mjs'
 import {reserve,tradeoffs} from './coordination.mjs'
@@ -118,7 +119,7 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
           UNION SELECT project FROM (SELECT project FROM project_courses ORDER BY project DESC LIMIT 8)
         ) SELECT p.uid,p.name,p.priority,p.revision,w.name AS workspace FROM candidates c
           CROSS JOIN project_nodes p ON p.id=c.project LEFT JOIN project_nodes w ON w.id=p.parent
-          WHERE p.state='active' AND (p.parent IS NULL OR w.state='active')`).all(today,plus(now,3))
+          WHERE ${activeProject()}`).all(today,plus(now,3))
         for(const p of courses){
           const lesson=study.forProject(p.uid,now,false)
           if(!lesson?.node||!lesson.due&&lesson.schedule.phase!=='final')continue
@@ -131,7 +132,8 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
       const candidates=sql(`WITH pool(id) AS (
           SELECT project FROM (SELECT project FROM project_log WHERE progress_subject IS NOT NULL ORDER BY id DESC LIMIT 16)
           UNION
-          SELECT id FROM (SELECT id FROM project_nodes WHERE priority=1 AND state='active' ORDER BY id DESC LIMIT 12)
+          SELECT id FROM (SELECT p.id FROM project_nodes p LEFT JOIN project_nodes w ON w.id=p.parent
+            WHERE p.priority=1 AND ${activeProject()} ORDER BY p.id DESC LIMIT 12)
           UNION SELECT project FROM (SELECT project FROM project_reading ORDER BY touched DESC LIMIT 24)
           UNION SELECT project FROM (SELECT project FROM project_items WHERE enabled=1 ORDER BY id DESC LIMIT 32)
           UNION SELECT project FROM (SELECT i.project FROM (SELECT topic FROM study_plans WHERE due<=? AND pending IS NULL ORDER BY due LIMIT 12) s
@@ -139,14 +141,19 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
           LIMIT 80)
         SELECT p.id,p.uid,p.name,p.priority,w.name AS workspace FROM pool
         CROSS JOIN project_nodes p ON p.id=pool.id LEFT JOIN project_nodes w ON w.id=p.parent
-        WHERE p.kind='project' AND p.state='active' AND (p.parent IS NULL OR w.state='active')`).all(now)
+        WHERE ${activeProject()}`).all(now)
       for(const p of candidates){
+        let count=0
+        for(const t of projectTasks(sql,policy,daily,p.id)){
+          task(t)
+          if(++count===16)break
+        }
+        if(q.fresh)continue
         const links=sql(`SELECT o.id,o.uid,o.origin,o.kind,o.version,i.version AS linked FROM project_items i
-          CROSS JOIN available o ON o.id=i.object_id WHERE i.project=? AND i.enabled=1 ORDER BY i.id DESC LIMIT 16`).all(p.id)
+          CROSS JOIN available o ON o.id=i.object_id WHERE i.project=? AND i.enabled=1 AND o.kind='learning' ORDER BY i.id DESC LIMIT 16`).all(p.id)
         for(const link of links){
           if(!policy.guard.permitted(link.id,undefined,'reference'))continue
-          if(link.kind==='daily'){task(daily.lookup(link.uid));continue}
-          if(q.fresh||link.kind!=='learning'||link.version!==link.linked||
+          if(link.version!==link.linked||
               !progress.accessible(link.origin,channel,undefined,link.version))continue
           const study=sql(`SELECT coalesce(json_extract(r.payload,'$.inProgress'),json_extract(r.payload,'$.returnToDraft')) AS draft,
             (s.due<=? AND s.pending IS NULL AND s.source_version=r.version) AS review
@@ -161,7 +168,6 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
               {kind:study.review?'review':'draft',version:link.version})
           }
         }
-        if(q.fresh)continue
         const handoff=feedback.checkpoint(p,channel,now)
         if(handoff&&!handoff.unverified&&!handoff.deferred){
           const m=Math.min(budget,low?5:12)

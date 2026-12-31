@@ -1,3 +1,4 @@
+import {activeProject} from './project-state.mjs'
 import {guidance,latestCourse} from './course.mjs'
 import {historyReader} from './steps.mjs'
 import {taskKey} from './project-practice.mjs'
@@ -6,8 +7,7 @@ import {arrange,changeLimits,describePlan,planQuery,localDay} from './project-pl
 const skipped={status:'skipped'}
 export function projectStudy({sql,view,transaction},policy,directory,progress,daily){
   const active=uid=>!policy.guard.paused()&&sql(`SELECT p.id,p.name,p.uid,p.revision FROM project_nodes p
-    LEFT JOIN project_nodes w ON w.id=p.parent WHERE p.uid=? AND p.kind='project' AND p.state='active'
-    AND (p.parent IS NULL OR w.state='active')`).get(uid)
+    LEFT JOIN project_nodes w ON w.id=p.parent WHERE p.uid=? AND ${activeProject()}`).get(uid)
   function candidate(topic){
     const obj=sql("SELECT id,uid,version FROM available WHERE kind='learning' AND origin=?").get(topic)
     if(!obj||!policy.guard.permitted(obj.id,undefined,'reference')||!progress.accessible(topic,'external',undefined,obj.version))return

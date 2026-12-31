@@ -90,7 +90,7 @@ export function services(db,{merging=false}={}) {
     conversation:conversations,prep,deskState:deskState(db,policy),visual:visualIndex(db,policy),
     objects:registry.public,relations:relations(db,registry,policy),
     resources:resources(db,registry,policy),documents:documents(db,registry),...queries(db),
-    library:books,projects:directory,projectBridge:bridge,projectStudy:study,projectReady:ready,projectKit:kits,projectMemory:projectMemory(db,policy,directory,bridge,study,ready,kits,feedback),
+    library:books,projects:directory,projectBridge:bridge,projectStudy:study,projectReady:ready,projectKit:kits,projectMemory:projectMemory(db,policy,directory,bridge,study,ready,kits,feedback,localDaily),
     memory:claims,context,
     profile:persona,
     retention:retention(db,registry,policy.guard),time,
