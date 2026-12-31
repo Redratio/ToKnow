@@ -55,6 +55,14 @@ export function checkConnection(db) {
   const get=sql=>db.prepare(sql).get()
   if (get('PRAGMA integrity_check').integrity_check!=='ok') throw Error('SQLITE_INTEGRITY')
   if (get('PRAGMA foreign_key_check')) throw Error('BROKEN_REFERENCE')
+  if(get(`SELECT 1 FROM project_log WHERE (progress_subject IS NOT NULL AND kind<>'dialogue')
+    OR (progress_guess=1 AND instr(prompt,progress_left)=0)
+    OR (progress_left IS NOT NULL AND progress_subject IS NULL)
+    OR (progress_skip IS NOT NULL AND (progress_left IS NULL OR length(progress_skip)<>10)) LIMIT 1`))throw Error('INVALID_PROJECT_HANDOFF')
+  if(get(`SELECT 1 FROM project_feedback f JOIN project_log l ON l.id=f.turn JOIN project_items i ON i.id=f.link
+    LEFT JOIN daily_entries d ON d.object_id=i.object_id AND d.version=f.version
+    WHERE l.kind<>'dialogue' OR i.project<>l.project OR i.revision<f.revision OR d.category IS NOT 'task'
+      OR (f.state='done')<>d.done LIMIT 1`))throw Error('INVALID_PROJECT_FEEDBACK')
   if(get(`SELECT 1 FROM project_log l JOIN project_log c ON c.id=l.output_checked
     WHERE c.project<>l.project OR c.epoch<>l.epoch OR c.id>=l.id OR c.output_title IS NULL
     OR l.kind<>'dialogue' OR l.output_title IS NOT NULL LIMIT 1`))throw Error('INVALID_OUTPUT_CHECK')

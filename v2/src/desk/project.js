@@ -332,8 +332,9 @@ async function showProject(item,resume=false,action){
   const pins=sourcePanel(project,input)
   const focus=node('div')
   focus.hidden=true
-  let sessionUntil
+  let sessionUntil,focusTask
   jump.resumeAction=r=>{
+    focusTask=r.task?{uid:r.task.uid,version:r.task.version}:undefined
     sessionUntil=r.sessionUntil
     focus.replaceChildren(actionView(r,()=>{if(live())focus.replaceChildren(node('small','已完成 · '+r.title))}))
     if(r.review){
@@ -613,6 +614,7 @@ async function showProject(item,resume=false,action){
     if(r.kind==='decision')line.append(node('small',r.prompt?'已确认约定 · '+r.prompt:'已清除约定'))
     else line.append(node('div',r.prompt,'mine'),node('div',r.answer,'plain'))
     if(r.outputTitle)line.append(node('small',({draft:'草稿',accepted:'当时采用',retired:'已停用'})[r.outputState]+' · '+r.outputTitle))
+    if(r.proposed)line.append(node('small','当时提取的线索 · '+r.proposed))
     if(r.route){
       const route=node('details')
       route.append(node('summary','查看课程路线 · '+r.route.scope))
@@ -766,7 +768,7 @@ async function showProject(item,resume=false,action){
     try{
       if(!editing)await writer.flush()
       if(!live()||paused)return
-      const r=await api(editing?'projectDecision':'projectAsk',{project,head,text:prompt,...(editing?{}:{since,sessionUntil,citation:pins.selected(),draftRevision:writer.revision})})
+      const r=await api(editing?'projectDecision':'projectAsk',{project,head,text:prompt,...(editing?{}:{since,sessionUntil,focusTask,citation:pins.selected(),draftRevision:writer.revision})})
       if(!live())return
       if(r.paused){modal.close();await refresh();return}
       if(r.status==='conflict'){status.textContent=editing?'项目已变更，请重新打开并核对约定。':'项目已变更，重新打开后可继续编辑草稿。';return}
@@ -785,7 +787,12 @@ async function showProject(item,resume=false,action){
           focus.querySelector('[data-slot]')?.remove()
         }
         box.append(render({prompt,answer:r.text,skill:r.skill,uid:r.uid,route:r.route,outputTitle:r.outputTitle,outputState:r.outputState}))
-        if(r.skill||r.prepared||r.planned||r.outputTitle||r.checked)refreshShelf()
+        if(r.feedback?.quote)box.lastElementChild.append(node('small','待核实 · '+r.feedback.quote+'。可说“确认进度”或“撤销进度”。'))
+        if(r.feedback?.uid&&r.feedback.uid===focusTask?.uid){
+          focusTask={uid:r.feedback.uid,version:r.feedback.version}
+          focus.replaceChildren(node('small',r.text))
+        }else focusTask=undefined
+        if(r.skill||r.prepared||r.planned||r.outputTitle||r.checked||r.feedback)refreshShelf()
         input.value=''
         writer.sent(r.draftRevision)
         status.textContent=r.part==='primer'?'可说“继续练习”':r.part==='solution'?'已查看解析':r.prepared?'已使用预备题 · 可说“提示”或“查看解析”':r.archive==='saved'?'已保存到本项目':'本轮未保存'

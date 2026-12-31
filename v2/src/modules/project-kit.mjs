@@ -25,7 +25,7 @@ const terms=s=>s.split(/[，,、。；;：:\s《》「」（）()]+/u)
   .map(x=>x.replace(/^(?:准备|核对|整理|完成|提交|收集|确认|查找|制作|编写|检查|需要)/u,''))
   .filter(x=>x.length>=2&&x.length<=30&&!/^\d+分钟$/u.test(x)&&safe(x))
 
-export function projectKit({sql,view,transaction},policy,directory,localDaily,externalDaily){
+export function projectKit({sql,view,transaction},policy,directory,localDaily,externalDaily,feedback){
   const row=uid=>sql('SELECT k.* FROM project_kits k JOIN project_nodes p ON p.id=k.project WHERE p.uid=?').get(uid)
   function active(uid){
     if(policy.guard.paused())return
@@ -55,10 +55,15 @@ export function projectKit({sql,view,transaction},policy,directory,localDaily,ex
     for(const link of items){
       if(link.kind!=='daily')continue
       const t=(external?externalDaily:localDaily).lookup(link.uid)
-      if(t?.category==='task'&&safe(t.title))tasks.push({uid:link.uid,title:t.title,done:t.done,due:t.due})
+      if(t?.category==='task'&&safe(t.title)){
+        const status=!t.done&&feedback.read(p.uid,t,external?'external':'local')
+        tasks.push({uid:link.uid,title:t.title,done:t.done,due:t.due,
+          ...(status?.remaining?{remaining:status.remaining}:{}),...(status?.deferred?{deferred:true}:{})})
+      }
     }
-    tasks.sort((a,b)=>Number(a.done)-Number(b.done)||(a.due??'z').localeCompare(b.due??'z'))
-    return {goal:safe(p.purpose)?p.purpose.slice(0,400):'',decision:safe(decision)?decision.slice(0,400):'',
+    tasks.sort((a,b)=>Number(a.done)-Number(b.done)||Number(!!a.deferred)-Number(!!b.deferred)||(a.due??'z').localeCompare(b.due??'z'))
+    const handoff=feedback.checkpoint(p,external?'external':'local')
+    return {...(handoff&&!handoff.unverified?{handoff}:{}),goal:safe(p.purpose)?p.purpose.slice(0,400):'',decision:safe(decision)?decision.slice(0,400):'',
       open:tasks.filter(t=>!t.done).slice(0,4),done:tasks.filter(t=>t.done).slice(0,3).map(t=>t.title)}
   }
   function snapshot(p,r){
@@ -70,8 +75,8 @@ export function projectKit({sql,view,transaction},policy,directory,localDaily,ex
     const packet={project:p.name,...data,subject:r.topic??undefined,open:data.open.map(({uid,...task})=>task),titles:current.map(b=>b.title),
       leads:refs.filter(s=>s.opened&&!s.issue&&s.locator).map(({title,locator,finding,checked})=>({title,locator,finding,checked}))}
     const key=hash(JSON.stringify([r.grant_id,policy.guard.epoch(),packet,data.open.map(t=>t.uid),current.map(b=>[b.uid,b.version])]))
-    return {packet,key,first:data.open[0]?.uid,complete:!data.open.length&&!!data.done.length,
-      grounded:!!(data.goal||data.decision||data.open.length||r.topic)}
+    return {packet,key,first:data.open[0]?.uid,complete:!data.handoff&&!data.open.length&&!!data.done.length,
+      grounded:!!(data.handoff||data.goal||data.decision||data.open.length||r.topic)}
   }
   function summary(uid){
     return view(()=>{
@@ -83,7 +88,7 @@ export function projectKit({sql,view,transaction},policy,directory,localDaily,ex
       const books=directory.materials({project:uid,limit:12}).items??[]
       const reader=directory.local(uid)
       const topics=[...new Set(books.filter(b=>b.version===b.latest).map(b=>b.topic))].slice(0,3)
-      const queries=[...new Set([...terms(data.open[0]?.title??'').slice(0,1),...(current?.terms??[]),...terms([data.decision,data.goal].join(' '))])].slice(0,5)
+      const queries=[...new Set([...terms(data.open[0]?.remaining??data.handoff?.remaining??''),...terms(data.open[0]?.title??'').slice(0,1),...(current?.terms??[]),...terms([data.decision,data.goal].join(' '))])].slice(0,5)
       const hits=[],missing=[]
       for(const text of queries){
         let hit
@@ -104,7 +109,8 @@ export function projectKit({sql,view,transaction},policy,directory,localDaily,ex
             candidates.push({...b,revision:0})
         }
       }
-      return {grant:r?.grant_id,topic:r?.topic,goal:data.decision||data.goal,next:data.open[0]?.title,candidates,
+      const next=data.open[0]??(data.handoff&&{...data.handoff,title:data.handoff.subject})
+      return {grant:r?.grant_id,topic:r?.topic,goal:data.decision||data.goal,next:next&&next.title+(next.remaining?' · 还差'+next.remaining:'')+(next.deferred?' · 今天暂缓':''),candidates,
         done:data.done[0],hits,missing,outdated:books.filter(b=>b.version!==b.latest).map(b=>b.title),
         draft:current,refs:c&&r.refs?JSON.parse(r.refs).map(s=>({...s,host:new URL(s.url).hostname})):[],
         state:!r?'off':!c?'blocked':c.complete?'complete':!c.grounded?'goal':current?'ready':r.state==='ready'?'waiting':r.state}

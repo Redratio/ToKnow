@@ -74,6 +74,8 @@ export function projectStudy({sql,view,transaction},policy,directory,progress,da
     const p=active(q.project)
     if(!p)return
     if(planQuery(q.text))return {text:describePlan(lesson)}
+    if(lesson.node&&/^(?:这部分|这个知识点|这里|这块|这题)(?:我)?(?:已经)?(?:会了|懂了|学会了|掌握了)[。！!]?$/u.test(q.text.trim()))
+      return {text:'那就跳过重复讲解。关于「'+lesson.node+'」，你能用自己的话说说关键一步为什么成立，以及换什么条件就不适用吗？'}
     const change=changeLimits(q.text,limits(p.id),now)
     if(!change)return
     if(change.error)return {text:change.error}

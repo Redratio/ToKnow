@@ -32,6 +32,7 @@ import { projectMemory } from './modules/project-memory.mjs'
 import {projectStudy} from './modules/project-study.mjs'
 import {projectReady} from './modules/project-ready.mjs'
 import {projectKit} from './modules/project-kit.mjs'
+import {projectFeedback} from './modules/project-feedback.mjs'
 import { projectBridge } from './modules/project-bridge.mjs'
 import { nextActions } from './modules/next-action.mjs'
 export { change,query } from './modules/contracts.mjs'
@@ -75,18 +76,21 @@ export function services(db,{merging=false}={}) {
   const ready=projectReady(db,policy,study,directory)
   const bridge=projectBridge(db,policy,directory)
   const localDaily=daily(db,registry,policy,'local')
-  const kits=projectKit(db,policy,directory,localDaily,agenda)
+  // This editor is private to the feedback transaction; task and source commit together.
+  const editor=daily({...db,transaction:db.withinWrite},registry,policy,'local')
+  const feedback=projectFeedback(db,policy,localDaily,editor)
+  const kits=projectKit(db,policy,directory,localDaily,agenda,feedback)
   return {
     ...progress.public,...messages.public,access:policy.public,
     ...(merging?{replay:progress.replay}:{}),
     daily:agenda,localDaily,
-    nextActions:nextActions(db,policy,{daily:localDaily,profile:persona,directory,progress,bridge,study,ready,kits}),
-    codexActions:nextActions(db,policy,{daily:agenda,profile:persona,directory,progress,bridge,study,ready,kits,external:true}),
+    nextActions:nextActions(db,policy,{daily:localDaily,profile:persona,directory,progress,bridge,study,ready,kits,feedback}),
+    codexActions:nextActions(db,policy,{daily:agenda,profile:persona,directory,progress,bridge,study,ready,kits,feedback,external:true}),
     attention:attention(db,policy,progress,{daily:agenda,profile:persona}),
     conversation:conversations,prep,deskState:deskState(db,policy),visual:visualIndex(db,policy),
     objects:registry.public,relations:relations(db,registry,policy),
     resources:resources(db,registry,policy),documents:documents(db,registry),...queries(db),
-    library:books,projects:directory,projectBridge:bridge,projectStudy:study,projectReady:ready,projectKit:kits,projectMemory:projectMemory(db,policy,directory,bridge,study,ready,kits),
+    library:books,projects:directory,projectBridge:bridge,projectStudy:study,projectReady:ready,projectKit:kits,projectMemory:projectMemory(db,policy,directory,bridge,study,ready,kits,feedback),
     memory:claims,context,
     profile:persona,
     retention:retention(db,registry,policy.guard),time,

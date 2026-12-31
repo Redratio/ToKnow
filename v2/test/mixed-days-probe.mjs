@@ -21,6 +21,7 @@ try{
   await checkWindow(f.root,server.url,check,null)
   assert.equal(f.db.daily.lookup(key.uid).done,true)
   assert.equal(f.db.daily.lookup(report.uid).done,false)
+  assert.match(f.db.projectKit.summary(work).next,/附件目录/)
   assert.equal(f.calls.length,2)
   assert.equal((await f.call('projectHistory',{project:work})).draft.value,'核实附件')
   console.log('Errand to short lesson to changed work draft passed')
@@ -41,6 +42,8 @@ async function check(wc){
   }
   const helper=s=>until("$('globalHelper')?.innerText.includes('"+s+"')")
   await until("ready&&!restoring&&!busy&&document.activeElement===text")
+  await enter('核对交接单就差附件目录')
+  await until("!busy&&document.activeElement===text&&$('messages').innerText.includes('下次从这里接着做')")
   await enter('我有40分钟，现在先做什么？')
   await helper('交接钥匙')
   await enter('行，就做这个')
@@ -60,4 +63,5 @@ async function check(wc){
   await until("modal.innerText.includes('查看变更')&&document.activeElement.value==='核实附件'")
   await read("Array.from(modal.querySelectorAll('button')).find(b=>b.textContent==='查看变更').click()")
   await until("modal.innerText.includes('按新要求修订「交接单」')")
+  assert.ok(await read("modal.innerText.includes('上次还差附件目录')"))
 }

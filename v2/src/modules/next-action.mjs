@@ -46,7 +46,7 @@ function windowNow(profile,q,now){
 
 // Collect only verified, actionable signals. No dialogue excerpts or inferred
 // importance from usage frequency. Each call rechecks visibility and revisions.
-export function nextActions({sql,view},policy,{daily,profile,directory,progress,bridge,study,ready,kits,external=false}){
+export function nextActions({sql,view},policy,{daily,profile,directory,progress,bridge,study,ready,kits,feedback,external=false}){
   const channel=external?'external':'local'
   const readerFor=id=>external?directory.forAssistant(id):directory.local(id)
   const refOf=({uid,topic,version,section,offset})=>({uid,topic,version,section,offset})
@@ -86,6 +86,8 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
         const imminent=at!==null&&at>=now&&at-now<=3600000
         const first=window.first?.uid===t.uid
         const urgent=first&&window.urgent
+        const update=!q.fresh&&projects.length===1&&feedback.read(projects[0].uid,t,channel,now)
+        if(update?.deferred&&!urgent&&!imminent)return
         const estimate=effort(t.title)
         const cap=first?Math.min(available,Math.max(1,window.first.left)):budget
         const fit=estimate&&estimate<=cap
@@ -96,11 +98,13 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
         const when=t.due?'截止 '+t.due.replace('T',' '):'尚未定日期'
         const span=Math.min(cap,estimate||10)
         const step=urgent&&window.conflict?'截止前余量不足，先确认能否按时完成，必要时缩小范围或协调延期。':
+          update?.deferred?'今天原本暂缓，但已临近截止，请先核对时间。':
+          update?.remaining?'上次还差'+update.remaining+'，先从这里继续。':
           fit?'留出 '+estimate+' 分钟处理这件事。':
           estimate?'预计需要 '+estimate+' 分钟，先用 '+Math.min(span,5)+' 分钟核对要交付的内容和缺少的材料。':
           '先用 '+span+' 分钟推进一步，不预设能做完。'
         add(t.uid,t.title,projects,urgency+(fit?20:estimate?-17:0)-overload,
-          when,fit?estimate:estimate?Math.min(span,5):span,step,{kind:'task',version:t.version},{estimate,urgent})
+          when,fit?estimate:estimate?Math.min(span,5):span,step,{kind:'task',version:t.version,...(update?{update}:{})},{estimate,urgent})
       }
       // A large overdue backlog must not crowd the next hour out of the pool.
       for(const t of timed)task(t)
@@ -125,6 +129,8 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
         }
       }
       const candidates=sql(`WITH pool(id) AS (
+          SELECT project FROM (SELECT project FROM project_log WHERE progress_subject IS NOT NULL ORDER BY id DESC LIMIT 16)
+          UNION
           SELECT id FROM (SELECT id FROM project_nodes WHERE priority=1 AND state='active' ORDER BY id DESC LIMIT 12)
           UNION SELECT project FROM (SELECT project FROM project_reading ORDER BY touched DESC LIMIT 24)
           UNION SELECT project FROM (SELECT project FROM project_items WHERE enabled=1 ORDER BY id DESC LIMIT 32)
@@ -156,6 +162,12 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
           }
         }
         if(q.fresh)continue
+        const handoff=feedback.checkpoint(p,channel,now)
+        if(handoff&&!handoff.unverified&&!handoff.deferred){
+          const m=Math.min(budget,low?5:12)
+          add(p.uid,'继续 · '+handoff.subject,[p],42,'有未完成的部分',m,
+            '上次进度 · '+handoff.remaining+'。先从这里继续。',{kind:'progress',handoff})
+        }
         const last=sql('SELECT touched FROM project_reading WHERE project=? ORDER BY touched DESC LIMIT 1').get(p.id)
         if(!last||!p.priority&&now-last.touched>14*86400000)continue
         const r=directory.open({uid:p.uid}).resume
@@ -210,6 +222,7 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
       if(row?.purpose)result.goal=row.purpose.slice(0,480)
       if(row?.decision)result.decision=row.decision
     }
+    if(target.kind==='progress')return result
     const reader=readerFor(project.uid)
     function passage({uid,topic,version,section,offset,note,revision,linkRevision}){
       const r=reader.read({uid,topic,version,section,offset})

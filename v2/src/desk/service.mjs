@@ -593,6 +593,10 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
       return result
     }
     if(action==='ask'){
+      if(!paused&&!demo&&!q.skipRecall&&!q.pick&&!q.topic&&!q.previous&&!q.material&&!q.images.length&&!wantsFresh(q.text)){
+        const r=store.projectMemory.report({text:q.text})
+        if(r)return r.text?{local:true,privateMode:false,keepLesson:true,text:r.text,archive:r.archive}:{error:r.error??'进度未更新，请核对项目。'}
+      }
       const check=profileQuestion(q.text)
       if(check){
         if(paused)return {error:'停记期间不读取档案。'}

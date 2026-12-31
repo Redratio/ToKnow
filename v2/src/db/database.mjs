@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync, readFileSync, existsSync, utimesSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 
-export const schemaVersion=45
+export const schemaVersion=46
 export const applicationId=0x544b5031
 export const databaseName='toknow-probe.sqlite'
 export function migrationSQL(n) {
@@ -76,11 +76,15 @@ export function wrapDatabase(db) {
     }
   }
   const transaction=fn=>atomic(fn,'BEGIN IMMEDIATE')
+  const withinWrite=fn=>{
+    if(!db.isTransaction)throw Error('WRITE_TRANSACTION_REQUIRED')
+    return fn()
+  }
   // Compose synchronous read services on the same snapshot.
   const view=fn=>db.isTransaction?fn():atomic(fn,'BEGIN')
   function agendaChanged(){
     const now=new Date()
     try{utimesSync(db.location()+'.agenda',now,now)}catch{ /* Optional local listener. */ }
   }
-  return {sql,transaction,view,agendaChanged,location:()=>db.location(),close:()=>db.close()}
+  return {sql,transaction,withinWrite,view,agendaChanged,location:()=>db.location(),close:()=>db.close()}
 }

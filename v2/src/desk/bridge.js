@@ -246,7 +246,7 @@ function actionView(r,onFinished){
   }
   if(r.kind!=='reading')panel.append(node('strong',r.title))
   if(r.kind==='course')panel.append(node('small','说“继续练习”就能开始。'))
-  else if(r.task||r.kind==='review')panel.append(node('small',r.step))
+  else if(r.task||r.kind==='review'||r.kind==='progress')panel.append(node('small',r.step))
   if(r.task){
     if(r.task.detail)panel.append(node('div',r.task.detail,'plain'))
     let confirmed=false
