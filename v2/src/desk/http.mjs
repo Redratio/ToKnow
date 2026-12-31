@@ -2,6 +2,7 @@ import {createServer} from 'node:http'
 import {randomBytes} from 'node:crypto'
 import {readFileSync,readdirSync} from 'node:fs'
 import {readFile} from 'node:fs/promises'
+import {projectRequest} from './project-protocol.mjs'
 
 export async function serve(service,{onIdle,graceMs=15000,initialMs=90000}={}){
   const key=randomBytes(32).toString('base64url')
@@ -15,6 +16,7 @@ export async function serve(service,{onIdle,graceMs=15000,initialMs=90000}={}){
     '/media.js':'media.js',
     '/profile.js':'profile.js',
     '/project.js':'project.js',
+    '/sessions.js':'sessions.js',
     '/bridge.js':'bridge.js',
     '/resume.js':'resume.js',
     '/md.js':'../../node_modules/markdown-it/dist/browser/markdown-it.umd.min.js'
@@ -79,7 +81,7 @@ export async function serve(service,{onIdle,graceMs=15000,initialMs=90000}={}){
       }
       const body=book?{...JSON.parse(decodeURIComponent(req.headers['x-book'])),bytes:Buffer.concat(chunks)}:
         JSON.parse(Buffer.concat(chunks).toString())
-      const result=await service.handle(req.url.slice(1),body)
+      const result=req.url==='/projectRequest'?await projectRequest(service,body):await service.handle(req.url.slice(1),body)
       if(req.url==='/original'){
         if(result.status==='offline')return send(503,'{}')
         if(result.status==='damaged')return send(422,'{}')

@@ -73,6 +73,7 @@ const schema={
   projectPrepare:z.object({project:uid,revision:version,enabled:z.boolean(),year:z.string().regex(/^20\d\d$/).optional(),
     degree:z.enum(['本科','硕士','博士','专科','研究生']).optional()}).strict(),
   projectPassage:materialRef.extend({project:uid,linkRevision:version,expectedRevision:z.number().int().nonnegative()}),
+  projectPreview:materialRef.extend({project:uid}),
   projectCourse:z.object({project:uid,revision:version,confirmed:z.literal(true)}).strict().or(
     z.object({project:uid,revision:version,confirmed:z.literal(true),proposal:uid}).strict()).or(
     z.object({project:uid,revision:version,confirmed:z.literal(true),source:uid,topic:line.max(120).refine(allowed),edition:version}).strict()),
@@ -288,10 +289,11 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
       planning?.touch()
       return result
     }
-    if(action==='projectPassage'){
+    if(action==='projectPassage'||action==='projectPreview'){
       const {project,linkRevision,expectedRevision,...ref}=q
       const hit=store.projects.local(project).read(ref)
       if(!hit.quote)return {status:'skipped'}
+      if(action==='projectPreview')return {section:hit.section,heading:hit.heading,quote:hit.quote,nextOffset:hit.nextOffset,nextSection:hit.nextSection}
       const result=store.projects.checkpoint(q)
       if(result.revision)return {...result,section:hit.section,heading:hit.heading,quote:hit.quote,nextOffset:hit.nextOffset,nextSection:hit.nextSection}
       return result

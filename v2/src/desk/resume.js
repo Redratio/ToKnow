@@ -8,6 +8,7 @@ function savedLabel(label,action){
   if(action)checkpoint.append(action)
 }
 function changePrivacy(){
+  projectWindow.reset(true)
   projectDrafts.clear()
   $('globalHelper')?.close()
   omitRecall=false;previewed=undefined

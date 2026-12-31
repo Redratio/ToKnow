@@ -1,8 +1,7 @@
 let projectHint=''
 let projectOrigin
-let currentProjectId,previousProjectId
 function forgetProjectNavigation(){
-  currentProjectId=previousProjectId=undefined
+  projectWindow.reset()
 }
 function subjectHint(value){
   return /^(?:我)?(?:最近|以后)?(?:可能|打算|想|准备)?(?:要)?(?:准备|备考|学习|学)([\p{L}\d +#.-]{2,60})(?:[，,。！？?!]|$)/u.exec(value.trim())?.[1]?.trim()??''
@@ -30,81 +29,6 @@ function projectCommand(value,projectAction=false){
 const projectLabel=item=>(item.workspace??'独立项目')+' / '+item.name
 const isActiveProject=item=>item.state==='active'&&(!item.workspaceState||item.workspaceState==='active')
 const pendingIdeas=new WeakSet()
-const projectDrafts=new Map()
-// Serialize writes per project. The database revision also protects against
-// a different window editing while this one is waiting for a response.
-function draftWriter(project,initial,warn){
-  let {revision,epoch}=initial
-  let saved={value:initial.value??'',start:initial.start??0,end:initial.end??0}
-  let local=saved,timer,pending,blocked=false,conflict=false
-  const writer={
-    get data(){return local},
-    matches(draft){return revision===draft.revision&&epoch===draft.epoch},
-    bookChanged(result){
-      if(epoch===result.previous&&result.epoch===epoch+1&&!writer.unsaved)epoch=result.epoch
-    },
-    onWarning(handler){warn=handler},
-    get revision(){return conflict||blocked||saved!==local?undefined:revision},
-    change(next,immediate){
-      if(local.value!==next.value||local.start!==next.start||local.end!==next.end){
-        local=next
-        clearTimeout(timer)
-        timer=setTimeout(flush,350)
-      }
-      if(immediate)return flush()
-    },
-    sent(version){
-      if(version!==undefined){
-        revision=version
-        saved=local={value:'',start:0,end:0}
-      }else writer.change({value:'',start:0,end:0},true)
-    },
-    flush,
-    get unsaved(){return conflict||blocked||saved!==local}
-  }
-  function flush(){
-    clearTimeout(timer)
-    if(pending)return pending
-    if(conflict||saved===local||paused||projectDrafts.get(project)!==writer)return
-    pending=(async()=>{
-      while(local!==saved&&!paused&&projectDrafts.get(project)===writer){
-        const data=local
-        const r=await api('projectDraft',{project,revision,epoch,...data})
-        if(r.status==='conflict'){
-          conflict=true
-          warn('草稿或权限已变化，已暂停保存。',true)
-          break
-        }
-        if(r.revision==null)throw Error()
-        revision=r.revision
-        saved=data
-        blocked=r.status==='blocked'
-        if(blocked)warn('这段输入仅保留在当前窗口。')
-      }
-    })().catch(()=>warn('草稿尚未保存到本机，请在关闭前保留文字。')).finally(()=>{pending=null})
-    return pending
-  }
-  return writer
-}
-// The same dialog can host many project views before it closes. Register a
-// single listener and release each saved writer without retaining those views.
-function releaseProjectDrafts(){
-  if(modal.open){
-    modal.addEventListener('close',releaseProjectDrafts,{once:true})
-    return
-  }
-  forgetProjectNavigation()
-  for(const [project,writer] of projectDrafts){
-    writer.onWarning(()=>{})
-    Promise.resolve(writer.flush()).then(()=>{
-      if(!writer.unsaved&&projectDrafts.get(project)===writer)projectDrafts.delete(project)
-    })
-  }
-}
-window.addEventListener('pagehide',()=>{for(const writer of projectDrafts.values())writer.flush()})
-window.addEventListener('visibilitychange',()=>{
-  if(document.hidden)for(const writer of projectDrafts.values())writer.flush()
-})
 async function sendIdea(intent,field,out,restoreDraft){
   if(pendingIdeas.has(field)||paused||review)return
   const original=field.value,main=field===text
@@ -118,7 +42,7 @@ async function sendIdea(intent,field,out,restoreDraft){
     try{
       message('正在记录…')
       const project=item.uid
-      const r=await api('projectNote',{project,revision:item.revision,text:intent.note,requestId})
+      const r=await projectChannel(project)('projectNote',{revision:item.revision,text:intent.note,requestId})
       if(!valid())return
       if(r.status!=='saved'){message('项目或权限已变化，未写入。');return}
       if(main){put('');flushDesk()}else{field.value='';field.dispatchEvent(new Event('input'))}
@@ -128,7 +52,7 @@ async function sendIdea(intent,field,out,restoreDraft){
       const undo=button('撤回',async()=>{
         undo.disabled=true
         try{
-          const r=await api('withdrawNote',{project,requestId})
+          const r=await projectChannel(project)('withdrawNote',{requestId})
           if(!undo.isConnected)return
           if(r.status!=='withdrawn'){message('请到目标项目核对记录。');return}
           reopen?.()
@@ -246,10 +170,19 @@ async function showProjects({name,last,resume}={},command=false,switching=false)
       const active=isActiveProject(item)
       const title=projectLabel(item)+(item.priority?' · 重点':'')
       const date=item.linkedDue
-      const label=!active?'已暂停或归档':date?'关联事项截止 '+(date.length===10?date:iso(new Date(date))):''
+      const progress=projectWindow.pending(item.uid)?'正在回答':projectWindow.notice(item.uid)
+      const label=!active?'已暂停或归档':[progress,date?'关联事项截止 '+(date.length===10?date:iso(new Date(date))):''].filter(Boolean).join(' · ')
       const b=button(title+(item.clue?' · 匹配 '+item.clue:'')+(label?'\n'+label:''),()=>choose(item))
       b.disabled=!active
       list.append(b)
+      const pending=projectWindow.pending(item.uid)
+      if(pending&&active){
+        const update=()=>{
+          if(b.isConnected&&!projectWindow.pending(item.uid))
+            b.textContent=b.textContent.replace('正在回答',projectWindow.notice(item.uid)??'已处理')
+        }
+        pending.then(update,update)
+      }
     }
     next=r.before;more.hidden=!next;more.disabled=false
     if(!before)list.querySelector('button:not(:disabled)')?.focus()
@@ -258,6 +191,8 @@ async function showProjects({name,last,resume}={},command=false,switching=false)
 }
 async function showProject(item,resume=false,action){
   const project=item.uid,box=node('div',null,'projectLog'),status=node('small')
+  const view=projectWindow.enter(project),call=view.call
+  view.connected=()=>box.isConnected
   const input=node('textarea'),send=button('发送',submit,'primary')
   const decision=button('修改约定',edit)
   const carry=button('带上近期对话',()=>{resume=!resume;setCarry()})
@@ -285,7 +220,7 @@ async function showProject(item,resume=false,action){
   const comparison=node('div')
   comparison.setAttribute('role','status')
   comparison.hidden=true
-  let jumping=false,writer,composing=false
+  let jumping=false,writer,composing=false,tools
   function remember(event){
     if(composing||!writer||editing||jumping||paused||!live())return
     writer.view={direction:input.selectionDirection,top:input.scrollTop,left:input.scrollLeft}
@@ -303,9 +238,10 @@ async function showProject(item,resume=false,action){
     }
   }
   function toggleJump(){
+    if(working&&view.answering)return showProjects({},false,true)
     if(working||editing)return
     remember()
-    jumping=!jumping
+    view.switching=jumping=!jumping
     comparison.hidden=jumping||!comparison.childNodes.length
     jump.dataset.switching=jumping?'yes':''
     jump.textContent=jumping?'返回原稿':'项目'
@@ -314,16 +250,27 @@ async function showProject(item,resume=false,action){
     input.placeholder=jumping?'记到选材，比较线材 · 引用「选材」的波形 · 明天有什么安排？':'在本项目中交流，Enter 发送'
     if(jumping)input.value=''
     else{restore();listIdeas()}
-    status.textContent=jumping?(previousProjectId?'原稿已保留。说“切回去”返回上一个项目。':'原稿已保留。可说“新建项目”或“设为重点项目”。'):''
+    status.textContent=jumping?(projectWindow.previous?'原稿已保留。说“切回去”返回上一个项目。':'原稿已保留。可说“新建项目”或“设为重点项目”。'):''
     input.focus()
   }
-  function lock(v){working=v;for(const b of [earlier,decision,send,carry,input,jump])b.disabled=v}
+  function lock(v){
+    view.busy=working=v
+    view.answering=false
+    for(const b of [earlier,decision,send,carry,input,jump])b.disabled=v
+    if(!jumping)jump.textContent='项目'
+  }
+  function waiting(){
+    view.answering=true
+    jump.disabled=false
+    jump.textContent='切换项目'
+    status.textContent='正在回答，切换项目后仍会继续。'
+  }
   lock(true)
   const ideas=node('details'),ideaList=node('div',null,'hits')
   ideas.hidden=true
   ideas.append(node('summary','项目想法 · 仅本机'),ideaList)
   async function listIdeas(before){
-    const r=await api('projectNotes',{project,before})
+    const r=await call('projectNotes',{before})
     if(!live()||!r.items)return
     ideas.hidden=!r.items.length&&!before
     if(!before)ideaList.replaceChildren()
@@ -337,7 +284,7 @@ async function showProject(item,resume=false,action){
   const focus=node('div')
   focus.hidden=true
   let sessionUntil,focusTask
-  jump.resumeAction=r=>{
+  view.resumeAction=r=>{
     focusTask=r.task?{uid:r.task.uid,version:r.task.version}:undefined
     sessionUntil=r.sessionUntil
     focus.replaceChildren(actionView(r,()=>{if(live())focus.replaceChildren(node('small','已完成 · '+r.title))}))
@@ -363,12 +310,13 @@ async function showProject(item,resume=false,action){
   const shelf=node('details'),caption=node('summary','课程与资料'),resources=node('div',null,'hits')
   let openOutputs=false
   shelf.ontoggle=()=>{
-    if(shelf.open&&!working)refreshShelf(undefined,openOutputs)
+    if(tools)tools.open=shelf.open
+    if(shelf.open&&!working)refreshShelf(tools?.topic,openOutputs)
     openOutputs=false
   }
   shelf.append(caption,resources)
   open(projectLabel(item),rule,origin,shelf,ideas,pins.el,earlier,box,focus,input,comparison,status,actions)
-  const live=()=>box.isConnected&&modal.open
+  const live=view.live
   let shelfTurn=0
   async function changeStudy(action,data){
     if(working||paused||!live())return
@@ -376,7 +324,7 @@ async function showProject(item,resume=false,action){
     try{
       await writer.flush()
       if(!live()||paused)return
-      const result=await api(action,{project,...data})
+      const result=await call(action,{...data})
       if(!live())return
       if(result.status!=='saved'){
         status.textContent=result.status==='conflict'?'内容已变更，请重开项目核对。':action==='projectKit'?'请核对权限，检索词只填简短公开主题。':'未更新。请核对教材摘录授权或课程版本。'
@@ -464,7 +412,7 @@ async function showProject(item,resume=false,action){
       item.ontoggle=async()=>{
         if(!item.open||item.children.length>1)return
         try{
-          const result=await api('projectOutput',{project,title:r.title})
+          const result=await call('projectOutput',{title:r.title})
           if(!live()||paused||!item.isConnected||item.children.length>1)return
           if(!result.items?.length)throw Error()
           for(const [i,v] of result.items.entries()){
@@ -483,7 +431,7 @@ async function showProject(item,resume=false,action){
   async function refreshShelf(topic,showOutputs=false,retry=true){
     const turn=++shelfTurn
     try{
-      const r=await api('projectShelf',{project,topic})
+      const r=await call('projectShelf',{topic})
       if(turn!==shelfTurn||!live())return
       if(!r.books){
         resources.replaceChildren()
@@ -496,6 +444,7 @@ async function showProject(item,resume=false,action){
         return
       }
       const hint=focus.querySelector('[data-review]')
+      if(tools)tools.topic=topic
       if(hint&&!r.reviews?.some(row=>row.title===hint.dataset.review&&hint.firstChild?.textContent===row.hint))hint.remove()
       const plan=r.lesson
       const date=plan?.reviewAt?new Date(plan.reviewAt).toLocaleDateString():null
@@ -553,12 +502,18 @@ async function showProject(item,resume=false,action){
         if(b.latest){
           const passage=node('div')
           let position=b.reading?.revision??0
-          async function read(section,offset){
+          async function read(section,offset,preview=false){
             if(!live()||paused)return
             try{
-              const hit=await api('projectPassage',{project,uid,topic,version,section,offset,expectedRevision:position,linkRevision:expectedRevision})
+              const ref={uid,topic,version,section,offset}
+              const hit=preview?await call('projectPreview',ref):
+                await call('projectPassage',{...ref,expectedRevision:position,linkRevision:expectedRevision})
+              if(!live()||turn!==shelfTurn||!passage.isConnected)return
               if(!hit.quote)throw Error()
-              position=hit.revision
+              if(!preview){
+                position=hit.revision
+                tools.reading={uid,topic,version}
+              }
               passage.replaceChildren(node('small',hit.heading||'第 '+section+' 节'),node('pre',hit.quote))
               if(hit.nextOffset!=null||hit.nextSection)passage.append(button('下一段',()=>hit.nextOffset!=null?
                 read(section,hit.nextOffset):read(hit.nextSection)))
@@ -567,6 +522,9 @@ async function showProject(item,resume=false,action){
           for(const hit of r.kit?.hits??[])if(hit.uid===uid&&hit.topic===topic)
             row.append(button('定位 · '+hit.text,()=>read(hit.section,hit.offset)))
           row.append(button('阅读',()=>read(b.reading?.section??1,b.reading?.offset)),passage)
+          const last=tools?.reading
+          if(shelf.open&&b.reading&&last?.uid===uid&&last.topic===topic&&last.version===version)
+            read(b.reading.section,b.reading.offset,true)
           row.append(button('移出项目',()=>changeStudy('removeProjectBook',{uid,topic,expectedRevision})))
           row.append(button(b.excerpts?'停止模型摘录':'允许本项目模型摘录',()=>add(!b.excerpts)))
         }else row.append(button('加入 · 仅本机',()=>add(false)),button('加入并允许模型摘录',()=>add(true)))
@@ -588,7 +546,7 @@ async function showProject(item,resume=false,action){
       const controls=comparison.querySelectorAll('button')
       for(const b of controls)b.disabled=true
       let result
-      try{result=await api('projectHistory',{project})}
+      try{result=await call('projectHistory')}
       catch{ /* Preserve local text on a failed or unreadable comparison. */ }
       finally{for(const b of controls)b.disabled=false}
       if(!available()||!control.isConnected)return
@@ -642,7 +600,7 @@ async function showProject(item,resume=false,action){
       const ignore=button('不计入学习',async()=>{
         ignore.disabled=true
         try{
-          const result=await api('ignorePractice',{project,uid:r.uid})
+          const result=await call('ignorePractice',{uid:r.uid})
           if(result.status!=='saved')throw Error()
           note.textContent='已从学习判断中移除，保留原文。'
           revision=result.revision
@@ -658,16 +616,14 @@ async function showProject(item,resume=false,action){
     lock(true)
     const prior=projectDrafts.get(project)
     if(!cursor)await prior?.flush()
-    const r=await api('projectHistory',{project,before:cursor})
+    const pending=!cursor&&projectWindow.pending(project)
+    const r=await call('projectHistory',{before:cursor})
     if(!live())return
     if(!r.items){box.replaceChildren();status.textContent='当前项目不可用，请重新打开。';return}
     if(!cursor){
-      if(currentProjectId!==project){
-        previousProjectId=currentProjectId
-        currentProjectId=project
-      }
       item={uid:project,name:r.name,workspace:r.workspace}
       head=since=initial=r.head
+      tools=projectWindow.state(project,r.draft.epoch)
       revision=r.revision
       showPriority(r.priority)
       rule.textContent=r.decision?'当前约定 · '+r.decision:'仅使用本项目资料'
@@ -676,7 +632,7 @@ async function showProject(item,resume=false,action){
         origin.hidden=false
         origin.append(node('summary','建项前的讨论'),node('pre',question+'\n'+reply),button('停止引用',async()=>{
           try{
-            const result=await api('detachExploration',{project,uid,expectedRevision,version})
+            const result=await call('detachExploration',{uid,expectedRevision,version})
             if(result.status!=='saved')throw Error()
             origin.replaceChildren()
             origin.hidden=true
@@ -687,6 +643,10 @@ async function showProject(item,resume=false,action){
       carry.hidden=!r.items.length
       status.textContent='原文保存在项目内。旧对话默认仅供你查看。'
       if(resume&&r.items.length)setCarry()
+      if(!pending&&tools.notice){
+        status.textContent=tools.notice
+        delete tools.notice
+      }
       writer=prior?.unsaved?prior:draftWriter(project,r.draft,warnDraft)
       // Never apply an earlier viewport to another window's revised draft.
       if(writer===prior)writer.onWarning(warnDraft)
@@ -699,12 +659,25 @@ async function showProject(item,resume=false,action){
     for(const row of r.items)box.prepend(render(row))
     before=r.before;earlier.hidden=!before
     box.scrollTop=box.scrollHeight-height
-    lock(false);input.focus()
-    if(!cursor)refreshShelf()
+    if(pending){
+      waiting()
+      // Returning to a running turn does not resend it. Reload the committed
+      // history and current draft instead of replaying the old view's response.
+      const reopen=()=>{if(live())return showProject(item,resume,action)}
+      pending.then(reopen,reopen)
+      return
+    }
+    lock(false)
+    if(!$('globalHelper')?.open)input.focus()
+    if(!cursor){
+      if(tools.open)shelf.open=true
+      else refreshShelf(tools.topic)
+    }
   }
   function edit(){
     if(input.value.trim()&&!editing){status.textContent='请先发送或清空输入，再修改约定。';return}
     editing=!editing
+    view.busy=editing
     jump.disabled=editing
     decision.textContent=editing?'取消修改':'修改约定'
     send.textContent=editing?'确认替换':'发送'
@@ -719,7 +692,7 @@ async function showProject(item,resume=false,action){
       const priority=prompt.includes('设为')
       lock(true)
       try{
-        const r=await api('projectPriority',{project,revision,priority})
+        const r=await call('projectPriority',{revision,priority})
         if(!live())return
         if(!r.revision){status.textContent='项目已变更，请重新打开核对。';return}
         revision=r.revision
@@ -747,9 +720,9 @@ async function showProject(item,resume=false,action){
       return refreshShelf()
     }
     if(intent?.back){
-      if(!previousProjectId){status.textContent='这个窗口还没有可返回的项目。未发送。';return}
+      if(!projectWindow.previous){status.textContent='这个窗口还没有可返回的项目。未发送。';return}
       if(!jumping){input.value='';await remember()}
-      if(live()&&previousProjectId&&!paused)return showProject({uid:previousProjectId,name:'正在返回…'},true)
+      if(live()&&projectWindow.previous&&!paused)return showProject({uid:projectWindow.previous,name:'正在返回…'},true)
       return
     }
     if(intent?.create!==undefined){
@@ -778,12 +751,15 @@ async function showProject(item,resume=false,action){
       return showProjects(intent,false,true)
     }
     if(jumping){status.textContent='例如“记到选材，比较线材”或“继续选材项目”。未发送。';return}
+    if(!editing)remember()
     lock(true)
     status.textContent=editing?'正在保存…':'正在处理本项目的问题…'
     try{
       if(!editing)await writer.flush()
       if(!live()||paused)return
-      const r=await api(editing?'projectDecision':'projectAsk',{project,head,text:prompt,...(editing?{}:{since,sessionUntil,focusTask,citation:pins.selected(),draftRevision:writer.revision})})
+      if(!editing)waiting()
+      const r=editing?await call('projectDecision',{head,text:prompt}):
+        await projectWindow.submit(view,{head,text:prompt,since,sessionUntil,focusTask,citation:pins.selected(),draftRevision:writer.revision})
       if(!live())return
       if(r.paused){modal.close();await refresh();return}
       if(r.status==='conflict'){status.textContent=editing?'项目已变更，请重新打开并核对约定。':'项目已变更，重新打开后可继续编辑草稿。';return}
@@ -814,7 +790,7 @@ async function showProject(item,resume=false,action){
       }
       box.scrollTop=box.scrollHeight
     }catch{status.textContent='处理未完成，请重新打开核对，输入已保留。'}
-    finally{if(live()){lock(false);input.focus()}}
+    finally{if(live()){lock(false);if(!$('globalHelper')?.open)input.focus()}}
   }
   // Selection changes during composition also contain the unconfirmed candidate.
   input.addEventListener('compositionstart',()=>{composing=true})
@@ -823,7 +799,7 @@ async function showProject(item,resume=false,action){
   input.onscroll=input.onselectionchange=remember
   input.onkeydown=e=>{if(!editing&&e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();submit()}}
   await Promise.all([load(),listIdeas(),pins.load()])
-  if(action&&live()&&!working)jump.resumeAction(action)
+  if(action&&live()&&!working)view.resumeAction(action)
 }
 $('projects').onclick=()=>showProjects()
 window.addEventListener('keydown',e=>{

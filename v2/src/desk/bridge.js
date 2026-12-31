@@ -160,8 +160,8 @@ function globalHelper(query=''){
         if(next){
           const start=async project=>{
             if(!current())return
-            const jump=$('projectJump')
-            if(busy||modal.open&&(!jump||jump.disabled||jump.dataset.switching)){
+            const jump=projectWindow.active
+            if(busy||!projectWindow.canLeave(jump,project?.uid)){
               line.append(node('small','请先结束当前操作，再开始。'))
               return
             }
@@ -192,12 +192,12 @@ function globalHelper(query=''){
                 input.focus()
                 return
               }
-              if(busy||jump!==$('projectJump')||jump?.disabled||jump?.dataset.switching||modal.open&&!jump){
+              if(busy||jump!==projectWindow.active||!projectWindow.canLeave(jump,r.project.uid)){
                 out.textContent='当前操作已变化，未切换。'
                 return
               }
               dialog.close()
-              if(jump?.dataset.project===r.project.uid)jump.resumeAction(r)
+              if(jump?.project===r.project.uid)jump.resumeAction(r)
               else await showProject(r.project,true,r)
             }catch{if(turn===requestId)out.textContent='恢复未完成，请重新查看建议。'}
           }
@@ -207,17 +207,17 @@ function globalHelper(query=''){
           continue
         }
         for(const p of t.projects){
-          const jump=$('projectJump')
-          if(busy||modal.open&&(!jump||jump.disabled)){
+          const jump=projectWindow.active
+          if(busy||!projectWindow.canLeave(jump,p.uid)){
             line.append(node('small',projectLabel(p)))
             continue
           }
           const go=button(projectLabel(p),()=>{
-            if(busy||paused||jump?.disabled||!current())return
+            if(busy||paused||!projectWindow.canLeave(jump,p.uid)||!current())return
             dialog.close()
-            if(jump?.dataset.project!==p.uid)showProject(p,true)
+            if(jump?.project!==p.uid)showProject(p,true)
           })
-          go.title=jump?.dataset.project===p.uid?'回到原稿':'进入这个项目并接续最近对话'
+          go.title=jump?.project===p.uid?'回到原稿':'进入这个项目并接续最近对话'
           line.append(go)
         }
         out.append(line)
@@ -288,7 +288,7 @@ function actionView(r,onFinished){
       const more=button('继续往下读',async()=>{
         more.disabled=true
         try{
-          const next=await api('advanceReading',p.cursor)
+          const next=await projectChannel(p.cursor.project)('advanceReading',p.cursor)
           if(!book.isConnected)return
           if(next.passage)return render(next.passage)
           book.replaceChildren(node('small','资料或进度已变化，请重新打开。'))
@@ -309,6 +309,7 @@ window.addEventListener('keydown',e=>{
 })
 
 function sourcePanel(project,input){
+  const call=projectChannel(project)
   const el=node('div',null,'referencePanel'),links=node('details'),results=node('div',null,'hits'),selected=node('small')
   const entries=node('div',null,'hits')
   links.append(node('summary','跨项目引用'),entries)
@@ -328,7 +329,7 @@ function sourcePanel(project,input){
     })
   }
   async function load(before){
-    const page=await api('projectPins',{project,before})
+    const page=await call('projectPins',{before})
     if(!el.isConnected||!page.items)return
     if(!before)entries.replaceChildren()
     links.hidden=!before&&!page.items.length
@@ -338,7 +339,7 @@ function sourcePanel(project,input){
       if(r.stale)row.append(node('small','来源变更或不可用，请重新选择。'))
       else row.append(action((r.workspace??'独立项目')+' / '+r.source+' · '+label(r),()=>read(key)))
       row.append(action('移除引用',async()=>{
-        const result=await api('removePin',key)
+        const result=await call('removePin',key)
         if(result.status!=='removed')return show('引用已变更。')
         if(citation===r.uid)clear()
         ++seq;results.replaceChildren();await load()
@@ -352,7 +353,7 @@ function sourcePanel(project,input){
   }
   async function read(key){
     const id=++seq
-    const r=await api('readPin',key)
+    const r=await call('readPin',key)
     if(!live(id))return
     if(!r.quote)return show('来源变更或不可用。')
     links.open=false
@@ -360,7 +361,7 @@ function sourcePanel(project,input){
     show(origin)
     results.append(node('div',r.quote,'plain'))
     if(r.figure)results.append(action('查看原图',async()=>{
-      const img=await api('pinFigure',key)
+      const img=await call('pinFigure',key)
       if(!live(id))return
       if(!img.url)return show('原图不可用。')
       const image=node('img')
@@ -391,11 +392,11 @@ function sourcePanel(project,input){
       for(const p of choices)results.append(action(projectLabel(p),()=>books(p)))
     }catch{if(live(id))show('无法定位来源，未写入。')}
     async function books(p,before){
-      const r=await api('projectSources',{project,source:p.uid,text:keyword,before})
+      const r=await call('projectSources',{source:p.uid,text:keyword,before})
       if(!live(id))return
       show(projectLabel(p)+(r.items?.length?' · 选择原文位置，仅保存引用':' · 这批资料没有匹配'))
       for(const hit of r.items??[])results.append(action(label({...hit,...hit.ref})+' · '+(hit.heading??''),async()=>{
-        const pin=await api('pinSource',{project,source:p.uid,revision:hit.revision,ref:hit.ref})
+        const pin=await call('pinSource',{source:p.uid,revision:hit.revision,ref:hit.ref})
         if(!live(id))return
         if(!pin.uid)return show('来源已变化，请重新查找。')
         await load()

@@ -57,7 +57,8 @@ async function check(wc,project){
   await a.until("modal.innerText.includes('第三版')")
   // A connectivity failure while confirming must also leave the local writer intact.
   await a.read(`window.originalFetch=window.fetch
-    window.fetch=(url,...args)=>url==='/projectHistory'?Promise.reject(Error('offline')):originalFetch(url,...args);true`)
+    window.isHistory=(url,options)=>url==='/projectRequest'&&JSON.parse(options.body).action==='projectHistory'
+    window.fetch=(url,...args)=>isHistory(url,args[0])?Promise.reject(Error('offline')):originalFetch(url,...args);true`)
   await a.click('用当前输入覆盖已存版')
   await a.until("modal.innerText.includes('无法核对已存草稿')")
   assert.equal(await a.read("field.value"),'尚未同步的本窗原稿')
@@ -68,7 +69,7 @@ async function check(wc,project){
   await a.read(`window.gate=Promise.withResolvers()
     window.fetch=async(url,...args)=>{
       const result=await originalFetch(url,...args)
-      if(url==='/projectHistory')await gate.promise
+      if(isHistory(url,args[0]))await gate.promise
       return result
     };true`)
   await a.click('用已存版替换输入')
