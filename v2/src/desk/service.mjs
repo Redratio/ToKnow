@@ -278,7 +278,10 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
     if(action==='projectOutput')return {items:store.projectMemory.results(q.project,q.title)}
     if(action==='projectShelf'){
       const shelf=store.projectStudy.shelf(q)
-      if(shelf.books)shelf.outputs=store.projectMemory.results(q.project)
+      if(shelf.books){
+        shelf.outputs=store.projectMemory.results(q.project)
+        shelf.reviews=store.projectMemory.reviews(q.project)
+      }
       if(!shelf.selected)return shelf.books?{...shelf,kit:store.projectKit.summary(q.project)}:shelf
       const preparation=store.projectReady.summary(q.project)
       return {...shelf,preparation,audit:store.projectReady.audit(q.project,preparation.exam)}

@@ -123,8 +123,9 @@ export function* annotations(db) {
     LEFT JOIN objects o ON o.id=c.source ORDER BY c.project`).iterate())
     yield {type:'project_course',...row}
   for(const row of db.prepare(`SELECT p.uid AS project,l.uid,l.created,l.epoch,l.kind,l.prompt,l.answer,l.practice,l.route
-    ,l.output_title,l.output_state,s.uid AS output_source FROM project_log l JOIN project_nodes p ON p.id=l.project
-    LEFT JOIN project_log s ON s.id=l.output_source ORDER BY l.id`).iterate())
+    ,l.output_title,l.output_state,s.uid AS output_source,b.uid AS output_base,c.uid AS output_checked FROM project_log l JOIN project_nodes p ON p.id=l.project
+    LEFT JOIN project_log s ON s.id=l.output_source LEFT JOIN project_log b ON b.id=l.output_base
+    LEFT JOIN project_log c ON c.id=l.output_checked ORDER BY l.id`).iterate())
     yield {type:'project_log',...row}
   for(const row of db.prepare(`SELECT p.uid AS project,o.uid AS object,l.version,l.revision,l.enabled,l.exploration
     FROM project_items l JOIN project_nodes p ON p.id=l.project JOIN objects o ON o.id=l.object_id ORDER BY l.id`).iterate())

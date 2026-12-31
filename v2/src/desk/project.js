@@ -476,7 +476,23 @@ async function showProject(item,resume=false,action){
       outputView(r.outputs)
       if(showOutputs){
         if(r.outputs?.length)resources.firstElementChild.open=true
-        else resources.append(node('small','暂无可复用成果，可在回答后说“把这版保存为「名称」”。'))
+        else if(!r.reviews?.length)resources.append(node('small','暂无可复用成果，可在回答后说“把这版保存为「名称」”。'))
+      }
+      if(r.reviews?.length){
+        caption.textContent+=' · 待核对「'+r.reviews[0].title+'」'
+        const group=node('details')
+        group.append(node('summary','可能需要修改的成果'))
+        for(const row of r.reviews){
+          group.append(node('div',row.title+' · '+row.hint,'plain'))
+          if(!row.wait)for(const action of ['按新要求修订','本次保留原样'])group.append(button(action+'「'+row.title+'」',()=>{
+            if(working||editing||jumping||paused||!live())return
+            if(input.value||pins.selected()){status.textContent='请先处理当前输入和引用，已保留草稿。';return}
+            input.value=action+'「'+row.title+'」'
+            submit()
+          }))
+        }
+        group.open=showOutputs
+        resources.prepend(group)
       }
       if(r.kit)kitView(r)
       if(r.selected||r.stale){
@@ -750,7 +766,7 @@ async function showProject(item,resume=false,action){
       }else{
         pins.clear()
         box.append(render({prompt,answer:r.text,skill:r.skill,uid:r.uid,route:r.route,outputTitle:r.outputTitle,outputState:r.outputState}))
-        if(r.skill||r.prepared||r.planned||r.outputTitle)refreshShelf()
+        if(r.skill||r.prepared||r.planned||r.outputTitle||r.checked)refreshShelf()
         input.value=''
         writer.sent(r.draftRevision)
         status.textContent=r.part==='primer'?'可说“继续练习”':r.part==='solution'?'已查看解析':r.prepared?'已使用预备题 · 可说“提示”或“查看解析”':r.archive==='saved'?'已保存到本项目':'本轮未保存'

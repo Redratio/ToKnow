@@ -15,8 +15,88 @@ function setup(t){
     return r
   }
   const data=(text,opts={})=>f.db.projectMemory.snapshot({project:f.a,head,text,since:head,...opts}).data
-  return {...f,ask,data,head:()=>head}
+  const decide=async text=>{
+    const r=await f.call('projectDecision',{project:f.a,head,text})
+    assert.equal(r.status,'saved')
+    head=r.head
+  }
+  return {...f,ask,data,decide,head:()=>head,reviews:()=>f.db.projectMemory.reviews(f.a)}
 }
+
+test('changed requirement prepares targeted local edits and follows the actual version chain',async t=>{
+  const f=setup(t)
+  await f.ask('起草交接单','要求双人签名 W17','交接单')
+  await f.ask('采用这版')
+  await f.ask('根据交接单生成验收清单','核对栏位 B20','验收清单')
+  await f.ask('根据验收清单生成执行表','逐条落实 C30','执行表')
+  await f.ask('写一下出行','出发时间 D40','行程表')
+  await f.decide('改为单人签名')
+  const reviews=f.reviews()
+  assert.equal(reviews.length,3)
+  assert.match(reviews[0].hint,/双人签名.*单人签名/)
+  assert.ok(reviews.slice(1).every(r=>r.wait))
+  assert.equal(f.calls.length,4)
+  assert.deepEqual(f.db.projectMemory.reviews(f.b),[])
+  assert.equal(f.data('继续交接单').output,undefined)
+  assert.equal(f.data('按新要求修订「交接单」',{fresh:true}).output,undefined)
+  await f.ask('按新要求修订「执行表」')
+  assert.equal(f.calls.length,4)
+  await f.ask('按新要求修订「交接单」','单人签名 W18','交接单')
+  assert.match(f.calls.at(-1).context,/W17/)
+  assert.doesNotMatch(f.calls.at(-1).context,/B20|C30|D40/)
+  await f.ask('采用这版')
+  assert.equal(f.reviews()[0].title,'验收清单')
+  assert.match(f.reviews()[0].hint,/W17.*W18/)
+  await f.ask('按新要求修订「验收清单」','新版 B21','验收清单')
+  assert.match(f.calls.at(-1).context,/W18/)
+  assert.match(f.calls.at(-1).context,/B20/)
+  assert.doesNotMatch(f.calls.at(-1).context,/W17/)
+  await f.ask('采用这版')
+  assert.deepEqual(f.reviews().map(r=>r.title),['执行表'])
+})
+
+test('a local no-change decision lasts through reopen but not a subsequent upstream change',async t=>{
+  const f=setup(t)
+  await f.ask('写交接单','W17 双签','交接单')
+  await f.ask('根据交接单归档','编号 W17','归档表')
+  await f.ask('改交接单','W17 单签','交接单')
+  await f.ask('采用这版')
+  assert.equal(f.reviews().length,1)
+  await f.ask('本次保留原样「归档表」')
+  assert.equal(f.calls.length,3)
+  assert.deepEqual(f.reviews(),[])
+  const other=openStore(f.root,'learning')
+  try{assert.deepEqual(other.projectMemory.reviews(f.a),[])}finally{other.close()}
+  await f.ask('改交接单','W18 单签','交接单')
+  await f.ask('采用这版')
+  assert.match(f.reviews()[0].hint,/W18/)
+})
+
+test('copied form fields stay quiet when only unrelated signatures change',async t=>{
+  const f=setup(t)
+  await f.ask('写交接单','**样机交接单**\n编号：W17\n双人签名：___','W17样机交接单')
+  await f.ask('根据交接单归档','**归档清单**\n存放位置：____\n编号：W17','W17样机归档清单')
+  assert.match(f.calls.at(-1).context,/双人签名/)
+  await f.ask('改交接单','**W17样机交接单**\n编号：W17\n单人签名：___','W17样机交接单')
+  await f.ask('采用这版')
+  assert.deepEqual(f.reviews(),[])
+  await f.ask('改交接单','编号：W18\n单人签名：___','W17样机交接单')
+  await f.ask('采用这版')
+  assert.match(f.reviews()[0].hint,/W17.*W18/)
+})
+
+test('unaccepted upstream edits stay quiet and withdrawn sources never return as suggested text',async t=>{
+  const f=setup(t)
+  await f.ask('写交接单','原稿 W17','交接单')
+  await f.ask('根据交接单写检查表','核查 B20','检查表')
+  await f.ask('改交接单','待定 W18','交接单')
+  assert.deepEqual(f.reviews(),[])
+  await f.ask('停用这版')
+  assert.match(f.reviews()[0].hint,/已停用/)
+  await f.ask('按新要求修订「检查表」','独立检查 B21','检查表')
+  assert.doesNotMatch(f.calls.at(-1).context,/W17|W18/)
+  assert.deepEqual(f.reviews(),[])
+})
 
 test('work product is recalled by name, never silently adopted, original version can still be inspected',async t=>{
   const f=setup(t)

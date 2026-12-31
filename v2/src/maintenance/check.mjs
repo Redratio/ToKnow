@@ -55,6 +55,12 @@ export function checkConnection(db) {
   const get=sql=>db.prepare(sql).get()
   if (get('PRAGMA integrity_check').integrity_check!=='ok') throw Error('SQLITE_INTEGRITY')
   if (get('PRAGMA foreign_key_check')) throw Error('BROKEN_REFERENCE')
+  if(get(`SELECT 1 FROM project_log l JOIN project_log c ON c.id=l.output_checked
+    WHERE c.project<>l.project OR c.epoch<>l.epoch OR c.id>=l.id OR c.output_title IS NULL
+    OR l.kind<>'dialogue' OR l.output_title IS NOT NULL LIMIT 1`))throw Error('INVALID_OUTPUT_CHECK')
+  if(get(`SELECT 1 FROM project_log l JOIN project_log b ON b.id=l.output_base
+    WHERE b.project<>l.project OR b.epoch<>l.epoch OR b.id>=l.id OR b.output_title IS NULL
+    OR l.output_title IS NULL OR b.output_title=l.output_title OR b.output_state='retired' LIMIT 1`))throw Error('INVALID_OUTPUT_BASE')
   if(get(`SELECT 1 FROM project_log l LEFT JOIN project_log s ON s.id=l.output_source
     WHERE (l.output_title IS NULL)<>(l.output_source IS NULL) OR (l.output_title IS NULL)<>(l.output_state IS NULL)
     OR (l.output_title IS NOT NULL AND (l.kind<>'dialogue' OR s.kind<>'dialogue' OR s.project<>l.project

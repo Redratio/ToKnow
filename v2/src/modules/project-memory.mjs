@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto'
 import {projectOutputs,titleOK} from './project-outputs.mjs'
+import {projectImpact} from './project-impact.mjs'
 import {practiceGuide,checkedSample,taskKey,proposedCourse} from './project-practice.mjs'
 import {z} from 'zod'
 import {containsSecret,likelySensitive,recordingIntent} from '../core/privacy.mjs'
@@ -24,6 +25,7 @@ export const withdrawNote=z.object({project:uid,requestId:uid}).strict()
 
 export function projectMemory({sql,view,transaction},policy,directory,bridge,study,ready,kits){
   const outputs=projectOutputs(sql)
+  const inspect=projectImpact(sql,outputs)
   function active(id){
     if(policy.guard.paused())return
     return sql("SELECT p.id,p.uid,p.name,p.purpose,p.revision,p.priority,w.name AS workspace,w.revision AS parentRevision "+
@@ -55,7 +57,16 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
       return {status:blocked?'blocked':'saved',revision:q.revision+1}
     })
   }
-  const decision=id=>sql("SELECT id,uid,prompt FROM project_log WHERE project=? AND kind='decision' ORDER BY id DESC LIMIT 1").get(id)
+  const decision=id=>sql("SELECT id,uid,prompt,epoch FROM project_log WHERE project=? AND kind='decision' ORDER BY id DESC LIMIT 1").get(id)
+  const impacts=(id,epoch,rule)=>inspect(id,epoch,rule?.epoch===epoch&&!containsSecret(rule.prompt)?rule:null)
+  function reviews(project){
+    return view(()=>{
+      const p=active(project)
+      if(!p||!policy.receiptAllowed(p.uid,'local'))return []
+      return impacts(p.id,policy.guard.epoch(),decision(p.id)).slice(0,5)
+        .map(({ref,hint,wait})=>({title:ref.title,hint,wait:!!wait}))
+    })
+  }
   function results(project,title){
     return view(()=>{
       const p=active(project)
@@ -96,7 +107,16 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
       const epoch=policy.guard.epoch(),rule=decision(p.id)
       const allowed=policy.receiptAllowed(p.uid,'external')
       const data={project:p.name,workspace:p.workspace,goal:clip(p.purpose,480)}
-      let source,kitKey,event,collect=false
+      let source,kitKey,event,collect=false,reference
+      const keep=/^(?:本次保留原样|这次不用改)「([^」]+)」[。！!]?$/u.exec(q.text)
+      if(keep){
+        const hit=!q.fresh&&!q.citation&&policy.receiptAllowed(p.uid,'local')&&
+          impacts(p.id,epoch,rule).find(r=>!r.wait&&r.ref.title===keep[1])
+        event=hit?{checked:hit.ref.id,title:keep[1]}:{error:'未找到可核对的成果，请重新查看项目成果。'}
+        return {project:p.uid,head:q.head,epoch,revision:p.revision,parentRevision:p.parentRevision,data,event,draftRevision:q.draftRevision}
+      }
+      const revise=/^按新要求修订「([^」]+)」[。！!]?$/u.exec(q.text)
+      if(revise)event={error:'当前无法修订，请在项目成果中核对待核对项和资料权限。'}
       if(!q.fresh&&allowed){
         const exploration=!rule&&directory.explorationFor(p.id)
         if(exploration){
@@ -109,10 +129,29 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
         if(lesson)data.lesson=lesson
         if(!lesson&&!q.citation){
           const after=rule?.id??0
-          const ref=outputs.select(p.id,epoch,after,q)
-          event=outputs.command(p.id,epoch,after,q,ref)
+          let ref=outputs.select(p.id,epoch,after,q)
+          if(!revise)event=outputs.command(p.id,epoch,after,q,ref)
+          if(revise||ref&&!event){
+            const hit=impacts(p.id,epoch,rule).find(r=>r.ref.title===(revise?.[1]??ref?.title))
+            if(revise&&hit&&!hit.wait){
+              ref=outputs.read(p.id,epoch,0,hit.ref)
+              if(ref)event=undefined
+            }
+            if(hit&&ref&&!event){
+              data.review={hint:hit.upstream?'依据「'+hit.upstream.title+'」已换版，请核对沿用内容。':hit.hint}
+              const base=outputs.read(p.id,epoch,after,hit.upstream)
+              if(base&&revise){
+                data.review.updated={title:base.title,body:base.answer}
+                ref.base=base.id
+              }
+              if(hit.upstream===null&&revise)ref.base=null
+            }
+          }
           collect=!event&&!/不保留|别保留|不要保存|仅这次|不用保存|不留存|临时回答|假设|举例/.test(q.text)
-          if(ref&&!event)data.output={title:ref.title,state:ref.state,body:ref.answer}
+          if(ref&&!event){
+            reference={id:ref.id,title:ref.title,base:ref.base}
+            data.output={title:ref.title,state:ref.state,body:ref.answer}
+          }
         }
         if(!lesson&&!data.output&&!event&&!q.citation&&/下一步|准备好|准备的|继续推进|还缺|接着做|用草稿|按草稿|用这份|从哪开始/.test(q.text)){
           const kit=kits.context(p.uid)
@@ -127,11 +166,11 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
         if(rule?.prompt&&safe(rule.prompt))data.decision=rule.prompt
         // Previous exchanges are hints, never confirmed decisions. Never
         // revive evidence from before a correction or a permission change.
-        const rows=sql("SELECT id,prompt,answer,epoch,practice,output_title FROM project_log WHERE project=? AND id>? ORDER BY id DESC LIMIT 3")
+        const rows=sql("SELECT id,prompt,answer,epoch,practice,output_title,output_checked FROM project_log WHERE project=? AND id>? ORDER BY id DESC LIMIT 3")
           .all(p.id,Math.max(q.since,rule?.id??0))
         const recent=[]
         for(const row of rows){
-          if(row.practice==='{}')continue
+          if(row.practice==='{}'||row.output_checked)continue
           if(row.output_title||sql('SELECT 1 FROM project_log WHERE output_source=? LIMIT 1').get(row.id))continue
           if(row.epoch!==epoch||!safe(row.prompt)||!safe(row.answer))break
           recent.unshift({question:clip(row.prompt,240),reply:clip(row.answer,400)})
@@ -150,7 +189,7 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
           if(directory.forAssistant(p.uid).read(ref).quote)data.reading=ref
         }
       }
-      return {project:p.uid,head:q.head,epoch,revision:p.revision,parentRevision:p.parentRevision,data,source,kitKey,event,collect,citation:q.citation,draftRevision:q.draftRevision}
+      return {project:p.uid,head:q.head,epoch,revision:p.revision,parentRevision:p.parentRevision,data,source,kitKey,event,collect,reference,citation:q.citation,draftRevision:q.draftRevision}
     })
   }
   function valid(ticket){
@@ -178,11 +217,14 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
       const p=active(ticket.project),result=append(p,'dialogue',prompt,answer)
       if(result.status==='saved'&&!evidence&&!route&&!prepared&&!limits){
         let event=ticket.event
+        if(event?.checked)sql('UPDATE project_log SET output_checked=? WHERE id=?').run(event.checked,result.head)
         if(ticket.collect&&titleOK(title)&&!containsSecret(prompt)&&!containsSecret(answer)&&answer.length<=12000){
           const prior=outputs.current(p.id,ticket.epoch,decision(p.id)?.id??0,title)
           if(!prior||ticket.data.output?.title===title)event={title,state:'draft'}
         }
         if(event?.state){
+          const ref=ticket.reference
+          if(ref)event.base=ref.title===event.title?ref.base:ref.id
           outputs.record(result.head,event)
           result.outputTitle=event.title
           result.outputState=event.state
@@ -309,6 +351,6 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
       return result
     })
   }
-  return {snapshot,valid,commit,ignorePractice,history,results,saveDraft,decide,overview,lastProject,note,notes,withdraw,prioritize,
+  return {snapshot,valid,commit,ignorePractice,history,results,reviews,saveDraft,decide,overview,lastProject,note,notes,withdraw,prioritize,
     exists:()=>!policy.guard.paused()&&!!sql("SELECT 1 FROM project_nodes WHERE kind='project' LIMIT 1").get()}
 }

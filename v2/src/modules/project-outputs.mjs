@@ -16,7 +16,7 @@ export function splitOutput(raw){
 }
 
 export function projectOutputs(sql){
-  const fields='l.id,l.output_title AS title,l.output_state AS state,l.output_source AS source'
+  const fields='l.id,l.output_title AS title,l.output_state AS state,l.output_source AS source,l.output_base AS base'
   const current=(id,epoch,after,title)=>sql('SELECT '+fields+' FROM project_log l WHERE project=? AND epoch=? AND id>? AND output_title=? ORDER BY id DESC LIMIT 1').get(id,epoch,after,title)
   const latest=(id,epoch,after)=>sql('SELECT '+fields+' FROM project_log l WHERE project=? AND epoch=? AND id>? AND output_title IS NOT NULL ORDER BY id DESC LIMIT 48').all(id,epoch,after)
   function read(id,epoch,after,ref){
@@ -47,7 +47,7 @@ export function projectOutputs(sql){
       let matches=titles.filter(title=>text.includes(title))
       // Prefer the full name. A shared short name must not pick the latest by accident.
       if(!matches.length){
-        const short=new Set(Array.from(text.matchAll(/(?:用|改|继续|接着|补|看|核对|版|完善|调整|更新|把|那份|一下|上次的)(?=(\p{Script=Han}{3}))/gu),m=>m[1]))
+        const short=new Set(Array.from(text.matchAll(/(?:根据|依据|参照|按照|用|改|继续|接着|补|看|核对|版|完善|调整|更新|把|那份|一下|上次的)(?=(\p{Script=Han}{3}))/gu),m=>m[1]))
         matches=titles.filter(title=>short.has(title.slice(-3)))
       }
       if(matches.length>1)return
@@ -77,7 +77,7 @@ export function projectOutputs(sql){
     if(save||act)return {error:'未找到唯一可用的版本，请在项目成果中核对名称。'}
   }
   function record(head,event){
-    sql('UPDATE project_log SET output_title=?,output_source=?,output_state=? WHERE id=?').run(event.title,event.source??head,event.state,head)
+    sql('UPDATE project_log SET output_title=?,output_source=?,output_state=?,output_base=? WHERE id=?').run(event.title,event.source??head,event.state,event.base??null,head)
   }
   function versions(id,epoch,after,title){
     const rows=sql('SELECT '+fields+' FROM project_log l WHERE project=? AND epoch=? AND id>? AND output_title=? ORDER BY id DESC LIMIT 10').all(id,epoch,after,title)
@@ -91,5 +91,5 @@ export function projectOutputs(sql){
     }
     return result
   }
-  return {select,command,record,list,current,versions}
+  return {select,command,record,list,current,versions,read,latest}
 }
