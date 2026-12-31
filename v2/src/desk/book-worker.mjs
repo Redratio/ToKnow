@@ -1,10 +1,27 @@
 import {parentPort,workerData} from 'node:worker_threads'
 import {desktopBook} from '../book-file.mjs'
+import {prepareIndex} from '../modules/chapters.mjs'
+import {openStore} from '../store.mjs'
+import {workspace} from '../paths.mjs'
+import {bookTarget} from './book-target.mjs'
 
-const {name,bytes,topic,share}=workerData
+const {request,root,epoch}=workerData
+const {name,bytes,topic,share}=request
 try{
-  const book=await desktopBook(name,Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength),{topics:[topic],share})
-  parentPort.postMessage({book})
+  const original=Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength)
+  const book=await desktopBook(name,original,{topics:[topic],share})
+  const index=prepareIndex(book.body,book.format==='pdf')
+  // The desk may cancel parsing. Once authorized, finish or roll back the
+  // entire write before shutdown. Only a small receipt crosses threads.
+  const allowed=new Promise(resolve=>parentPort.once('message',resolve))
+  parentPort.postMessage({ready:true})
+  if(await allowed){
+    const store=openStore(root,workspace)
+    try{
+      const valid=()=>bookTarget(store,request,epoch)
+      parentPort.postMessage(store.library.put(book,original,index,valid))
+    }finally{store.close()}
+  }else parentPort.postMessage({status:'stale'})
 }catch(e){
   const known=['PDF_READER_MISSING','PDF_EXTRACTION_FAILED','NO_TEXT_LAYER']
   parentPort.postMessage({status:known.includes(e.message)?e.message:'invalid_file'})

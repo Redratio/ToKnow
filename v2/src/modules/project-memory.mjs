@@ -102,7 +102,7 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
       return {status:'saved',priority,revision:revision+1}
     })
   }
-  function snapshot(input){
+  function snapshot(input,deferImpact=false){
     const q=projectAsk.parse(input)
     return view(()=>{
       const p=active(q.project)
@@ -114,6 +114,7 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
       let source,kitKey,event,collect=false,reference
       const keep=/^(?:本次保留原样|这次不用改)「([^」]+)」[。！!]?$/u.exec(q.text)
       if(keep){
+        if(deferImpact)return {deferred:true}
         const hit=!q.fresh&&!q.citation&&policy.receiptAllowed(p.uid,'local')&&
           impacts(p.id,epoch,rule).find(r=>!r.wait&&r.ref.title===keep[1])
         event=hit?{checked:hit.ref.id,title:keep[1]}:{error:'未找到可核对的成果，请重新查看项目成果。'}
@@ -136,6 +137,7 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
           let ref=outputs.select(p.id,epoch,after,q)
           if(!revise)event=outputs.command(p.id,epoch,after,q,ref)
           if(revise||ref&&!event){
+            if(deferImpact)return {deferred:true}
             const hit=impacts(p.id,epoch,rule).find(r=>r.ref.title===(revise?.[1]??ref?.title))
             if(revise&&hit&&!hit.wait){
               ref=outputs.read(p.id,epoch,0,hit.ref)

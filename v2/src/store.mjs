@@ -97,6 +97,8 @@ export function services(db,{merging=false}={}) {
     provenance:provenance(db,registry),
     audit:audit(db,policy.public),
     plans:schedule.public,timeline:dates,passages:excerpts,
+    // data_version detects other connections, total_changes covers ours.
+    readStamp:()=>db.sql('PRAGMA data_version').get().data_version+'/'+db.sql('SELECT total_changes() AS n').get().n,
     close:db.close
   }
 }

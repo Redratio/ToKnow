@@ -239,7 +239,7 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
         more:!!(revision&&(r.nextOffset!=null||r.nextSection))}
     }
     if(target.kind==='course'){
-      const lesson=study.forProject(project.uid)
+      const lesson=study.forProject(project.uid,now)
       if(!lesson?.node||!lesson.due&&lesson.schedule.phase!=='final'||lesson.node!==target.lesson.node)return changed
       result.minutes=pick.minutes
       if(!external)result.sessionUntil=now+pick.minutes*60000
@@ -262,8 +262,7 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
     }
     return result
   }
-  function start(request){
-    const now=Date.now()
+  function start(request,now=Date.now()){
     if(external){
       request=resumeInput.parse(request)
       if(request.issued>now||now-request.issued>900000)return {status:'changed'}

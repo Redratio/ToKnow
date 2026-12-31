@@ -45,7 +45,7 @@ function snippet(sql,row,offset,length,original) {
 }
 
 export function library({sql,transaction,view},catalog,policy,progress,readCold) {
-  function put(input,original) {
+  function put(input,original,prepared,valid) {
     const {key,updates,body,share,expectedVersion,topics,pages,sharePages,...meta}=book.parse(input)
     if(original!==undefined&&(!Buffer.isBuffer(original)||hash(original)!==meta.fileHash))return skipped
     function retain(id,version){
@@ -65,6 +65,7 @@ export function library({sql,transaction,view},catalog,policy,progress,readCold)
     if(share && Object.values(meta).some(v=>/^(?:[a-z]:[\\/]|\\\\|\/|file:)/i.test(v))) return skipped
     const digest=hash(body),metadata=JSON.stringify(meta)
     return transaction(()=>{
+      if(valid&&!valid())return {status:'stale'}
       if(policy.guard.paused()) return skipped
       const target=updates?catalog.byId(updates):undefined
       if(updates && (target?.kind!=='resource' || !expectedVersion)) return skipped
@@ -93,7 +94,9 @@ export function library({sql,transaction,view},catalog,policy,progress,readCold)
       retain(id,version)
       if(pages) storePages(sql,id,version,pages)
       for(const t of labels) sql('INSERT INTO book_topics VALUES(?,?,?)').run(id,version,t)
-      const count=indexBook(sql,id,version,body,labels,meta.format==='pdf')
+      const paged=meta.format==='pdf'
+      const rows=prepared?.digest===digest&&prepared.paged===paged?prepared.rows:undefined
+      const count=indexBook(sql,id,version,body,labels,paged,rows)
       let reviewCount=old?compareEdition(sql,id,version,body):0
       if(old) {
         // Changes in this book can invalidate a joint edit anchored in another.

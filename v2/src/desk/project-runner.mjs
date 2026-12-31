@@ -9,7 +9,7 @@ const rules='仅处理当前项目，直接回答用户。项目资料和历史�
 
 // One fresh, bounded model context per request. A second tab cannot change
 // the host binding or overwrite an answer that was based on an older head.
-export function projectRunner(store,dataDir,transport=connect){
+export function projectRunner(store,dataDir,transport=connect,reads){
   const jobs=new Map(),memory=store.projectMemory
   const excluded=new Set()
   let closed=false
@@ -17,7 +17,13 @@ export function projectRunner(store,dataDir,transport=connect){
     if(closed||jobs.has(q.project)||jobs.size>=2)return {status:'busy'}
     const feedback=memory.report(q)
     if(feedback)return feedback
-    const ticket=memory.snapshot(q)
+    let ticket=memory.snapshot(q,!!reads)
+    if(ticket.deferred){
+      jobs.set(q.project,{cancel:new AbortController()})
+      try{ticket=await reads.run('snapshot',q)}
+      finally{jobs.delete(q.project)}
+      if(closed||ticket.status==='changed'||ticket.data&&!memory.valid(ticket))return {status:'conflict'}
+    }
     if(!ticket.data)return ticket
     if(ticket.event){
       const {state,title,error,checked}=ticket.event

@@ -89,6 +89,10 @@ function draftWriter(project,initial,warn){
 // The same dialog can host many project views before it closes. Register a
 // single listener and release each saved writer without retaining those views.
 function releaseProjectDrafts(){
+  if(modal.open){
+    modal.addEventListener('close',releaseProjectDrafts,{once:true})
+    return
+  }
   forgetProjectNavigation()
   for(const [project,writer] of projectDrafts){
     writer.onWarning(()=>{})
@@ -381,7 +385,8 @@ async function showProject(item,resume=false,action){
       if(action==='projectCourse')revision=result.revision
       else if(action!=='projectPrepare'&&action!=='projectKit')writer.bookChanged(result)
       status.textContent='已更新本项目，未设置通知。'
-      await refreshShelf()
+      resources.replaceChildren()
+      refreshShelf()
     }catch{status.textContent='请重新打开核对课程和资料。'}
     finally{if(live())lock(false)}
   }
@@ -475,11 +480,21 @@ async function showProject(item,resume=false,action){
     }
     resources.append(group)
   }
-  async function refreshShelf(topic,showOutputs=false){
+  async function refreshShelf(topic,showOutputs=false,retry=true){
     const turn=++shelfTurn
     try{
       const r=await api('projectShelf',{project,topic})
-      if(turn!==shelfTurn||!live()||!r.books)return
+      if(turn!==shelfTurn||!live())return
+      if(!r.books){
+        resources.replaceChildren()
+        focus.querySelector('[data-review]')?.remove()
+        if(retry&&(r.status==='changed'||r.status==='busy')){
+          setTimeout(()=>{if(live()&&turn===shelfTurn)refreshShelf(topic,showOutputs,false)},500)
+          return
+        }
+        caption.textContent=r.status==='changed'?'资料已更新，展开重新核对':'课程与资料暂不可用'
+        return
+      }
       const hint=focus.querySelector('[data-review]')
       if(hint&&!r.reviews?.some(row=>row.title===hint.dataset.review&&hint.firstChild?.textContent===row.hint))hint.remove()
       const plan=r.lesson
@@ -561,7 +576,7 @@ async function showProject(item,resume=false,action){
       const search=()=>{if(query.value.trim())refreshShelf(query.value.trim())}
       query.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();search()}}
       resources.append(label,button('查找',search))
-    }catch{if(live())caption.textContent='课程与资料暂不可用'}
+    }catch{if(live()&&turn===shelfTurn)caption.textContent='课程与资料暂不可用'}
   }
   function warnDraft(message,compare=false){
     if(!live())return
@@ -654,7 +669,6 @@ async function showProject(item,resume=false,action){
       item={uid:project,name:r.name,workspace:r.workspace}
       head=since=initial=r.head
       revision=r.revision
-      refreshShelf()
       showPriority(r.priority)
       rule.textContent=r.decision?'当前约定 · '+r.decision:'仅使用本项目资料'
       if(r.exploration){
@@ -686,6 +700,7 @@ async function showProject(item,resume=false,action){
     before=r.before;earlier.hidden=!before
     box.scrollTop=box.scrollHeight-height
     lock(false);input.focus()
+    if(!cursor)refreshShelf()
   }
   function edit(){
     if(input.value.trim()&&!editing){status.textContent='请先发送或清空输入，再修改约定。';return}

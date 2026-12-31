@@ -42,7 +42,7 @@ export function projectStudy({sql,view,transaction},policy,directory,progress,da
       return {status:'saved',revision:revision+1}
     })
   }
-  function shelf({project,topic}){
+  function shelf({project,topic},now=Date.now()){
     return view(()=>{
       const p=active(project)
       if(!p)return skipped
@@ -52,7 +52,7 @@ export function projectStudy({sql,view,transaction},policy,directory,progress,da
       const books=directory.materials({project,limit:12}).items
       const loose=directory.unassigned({topic:key,limit:8}).items
       const detached=directory.materials({project,detached:true,topic:key,limit:40}).items
-      const lesson=current&&forProject(project)
+      const lesson=current&&forProject(project,now)
       return {topic:key,revision:p.revision,lesson,books,loose:loose.map(b=>({...b,revision:detached.find(d=>d.uid===b.uid)?.revision??0})),
         candidate:match&&match.uid!==current?.uid?{source:match.uid,edition:match.edition,scope:match.course.scope}:undefined,
         selected:current?.course?.scope,stale:current?.stale}

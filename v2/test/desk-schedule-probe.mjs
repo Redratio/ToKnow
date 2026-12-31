@@ -52,8 +52,11 @@ async function check(wc,day){
   await set('time','02:30')
   await read("modal.querySelector('.primary').click()")
   await until("!modal.open&&$('items').innerText.includes('核对时钟')")
-  await read("$('items').querySelector('.itemText').click()")
+  // The previous dialog's close event can arrive after a new view opens.
+  await read("taskDialog();modal.close();$('items').querySelector('.itemText').click()")
+  await delay(100)
   await until('modal.open')
+  assert.ok(await read("!!modal.querySelector('input[type=text]')"))
   await set('text','核对钟表')
   await read("modal.querySelector('.primary').click()")
   await until("!modal.open&&$('items').innerText.includes('核对钟表')")

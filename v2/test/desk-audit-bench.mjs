@@ -27,7 +27,7 @@ async function count(fn){
     await fn()
   }finally{for(const [name,method] of originals)proto[name]=method}
   const top=[...counts].sort((a,b)=>b[1]-a[1]).slice(0,4).map(([q,n])=>[n,q.slice(0,74)])
-  return {statements:[...counts.values()].reduce((a,b)=>a+b,0),top}
+  return {foregroundStatements:[...counts.values()].reduce((a,b)=>a+b,0),top}
 }
 async function measure(name,fn){
   const result=await fn()
@@ -90,12 +90,21 @@ try{
       sql.sql('UPDATE project_log SET output_source=id WHERE id=?').run(id)
     }
   })
-  const misses=[]
+  const misses=[],otherProject=projects[1]
+  const {draft}=await call('projectHistory',{project:otherProject})
+  assert.equal((await call('projectDraft',{project:otherProject,...draft,value:'上次未写完的思路',start:2,end:4})).revision,1)
   for(let i=0;i<10;i++){
     const {head}=await call('projectHistory',{project})
     assert.equal((await call('projectDecision',{project,head,text:'改为一人签名 '+i})).status,'saved')
     const start=performance.now()
-    const shelf=await call('projectShelf',{project})
+    const pending=call('projectShelf',{project})
+    const other=await call('projectHistory',{project:otherProject})
+    assert.equal(other.draft.value,'上次未写完的思路')
+    assert.equal(other.draft.start,2)
+    assert.equal(other.draft.end,4)
+    const switchMs=fmt(performance.now()-start)
+    const shelf=await pending
+    console.log(JSON.stringify({name:'switch during review',switchMs}))
     misses.push(fmt(performance.now()-start))
     assert.equal(shelf.reviews.length,5)
   }

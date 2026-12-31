@@ -29,8 +29,24 @@ try{
   const link={project:target,topic,uid,version:1,excerpts:true,expectedRevision:0}
   assert.equal(f.db.projects.attach(link).status,'saved')
   f.db.projects.checkpoint({project:target,topic,uid,version:1,expectedRevision:0,linkRevision:1,section:1,note:'模拟标注'})
-  server=await serve(f.app)
+  // Hold the first shelf response until a draft has actually been written.
+  // Opening a project must never make the editor wait behind its resources.
+  let release,held=false,saved=false
+  const gate=new Promise(resolve=>{release=resolve})
+  server=await serve({...f.app,async handle(action,q){
+    if(action==='projectShelf'&&q.project===f.c&&!held){
+      held=true
+      await gate
+    }
+    const result=await f.call(action,q)
+    if(action==='projectDraft'&&q.project===f.c&&result.revision&&held&&!saved){
+      saved=true
+      release()
+    }
+    return result
+  }})
   await checkWindow(f.root,server.url,check,{topic,uid:pdf.uid,section:2,version:1})
+  assert.equal(saved,true)
   assert.equal(f.calls.length,0)
   assert.equal((await f.call('projectNotes',{project:f.c})).items.length,0)
   const notes=await f.call('projectNotes',{project:target})

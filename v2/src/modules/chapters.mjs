@@ -55,15 +55,30 @@ export function* sections(text,paged) {
   yield* flush(base)
 }
 
-export function indexBook(sql,id,version,text,topics,paged) {
+function* postings(text,paged){
+  for(const part of sections(text,paged)){
+    if(part.ordinal>50000)throw Error('TOO_MANY_SECTIONS')
+    const {chunk,...position}=part
+    yield {...position,words:terms(part.heading+'\n'+chunk)}
+  }
+}
+
+// Private desktop import path. Only the parser worker produces this data.
+// Do not accept prepared indexes in the book schema or over HTTP.
+export function prepareIndex(text,paged){
+  if(text.length>8000000)throw Error('INVALID_BOOK_FILE')
+  return {digest:hash(text),paged,rows:Array.from(postings(text,paged))}
+}
+
+export function indexBook(sql,id,version,text,topics,paged,prepared) {
   const scope=[bookToken(id),...topics.map(topicToken)].join(' ')
   const insert=sql('INSERT INTO book_sections(object_id,version,ordinal,heading,page,start,stop,byte_start,bytes,outline) VALUES(?,?,?,?,?,?,?,?,?,?)')
   const posting=sql('INSERT INTO book_fts(rowid,scope,words) VALUES(?,?,?)')
   let count=0
-  for(const part of sections(text,paged)) {
-    const {ordinal,heading,page,start,stop,byteStart,bytes,chunk}=part
+  for(const part of prepared??postings(text,paged)) {
+    const {ordinal,heading,page,start,stop,byteStart,bytes,words}=part
     const row=insert.run(id,version,ordinal,heading,page,start,stop,byteStart,bytes,part.outline)
-    posting.run(row.lastInsertRowid,scope,terms(heading+'\n'+chunk))
+    posting.run(row.lastInsertRowid,scope,words)
     if(++count>50000) throw Error('TOO_MANY_SECTIONS')
   }
   if(!count) throw Error('EMPTY_BOOK')

@@ -204,7 +204,7 @@ async function importBook(file){
       const res=await fetch('/importBook',{method:'POST',body:file,headers:{
         Authorization:'Bearer '+key,'Content-Type':'application/octet-stream','X-Book':encodeURIComponent(JSON.stringify(meta))}})
       const r=await res.json()
-      if(paused||study?.topic!==current)return
+      if(paused||study?.topic!==current||study?.version!==version||modal.open||busy||text.value.trim())return
       if(!['saved','duplicate'].includes(r.status)){
         notice(({private_topic:'请改用简短的公开学习主题，或选择仅本机阅读。',PDF_READER_MISSING:'本机缺少 PDF 读取组件，可先导入 TXT 或 Markdown。',
           NO_TEXT_LAYER:'未找到可读文字，请选择有文字层的 PDF。',conflict:'已有同名教材，保留了原版本。',

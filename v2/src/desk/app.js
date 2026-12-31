@@ -71,7 +71,12 @@ function open(title,...body){
 }
 $('close').onclick=()=>modal.close()
 modal.addEventListener('close',syncAgenda)
-modal.addEventListener('close',()=>{content.replaceChildren();if(!busy)text.focus()})
+// Native close events are queued. A new dialog may already own the content.
+modal.addEventListener('close',()=>{
+  if(modal.open)return
+  content.replaceChildren()
+  if(!busy)text.focus()
+})
 function confirmAction(title,message,label='确认'){
   return new Promise(resolve=>{
     let yes=false

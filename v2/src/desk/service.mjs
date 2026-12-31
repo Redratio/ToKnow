@@ -10,6 +10,8 @@ import {readDatabase} from '../maintenance/check.mjs'
 import {workspace} from '../paths.mjs'
 import {chat} from '../chat.mjs'
 import {projectRunner} from './project-runner.mjs'
+import {backgroundReads} from './background-reads.mjs'
+import {bookTarget} from './book-target.mjs'
 import {projectAsk,projectDecision,projectHistory,projectNote,withdrawNote,projectDraft} from '../modules/project-memory.mjs'
 import {dailyTurn} from '../core/continuity.mjs'
 import {materialQuery,materialRef} from '../modules/library.mjs'
@@ -162,7 +164,8 @@ function turnFailure(e){
 export function desk(dataDir,{demo=false,review=false,transport,backupNotice,classifier=demo||transport?null:inferRecall,researcher=demo||transport?null:investigate,budget=semanticBudget(),expand=demo||transport?null:expandProject}={}){
   const store=review?services(wrapDatabase(readDatabase(join(dataDir,databaseName)))):openStore(dataDir,workspace)
   const api=store.conversation()
-  const runner=projectRunner(store,dataDir,transport)
+  const reads=backgroundReads(join(dataDir,workspace,databaseName),store.readStamp)
+  const runner=projectRunner(store,dataDir,transport,reads)
   let session,pending,deliver,importer,flight,busy=false,closed=false
   const life=q=>session?session.isDaily(q):!q.material&&!q.previous&&dailyTurn(q.text)
   function related(q,daily){
@@ -250,15 +253,7 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
     if(action==='projectList')return store.projectMemory.overview(q)
     if(action==='createProject')return store.projects.start(q.name,q.exploration)
     const bridge=store.projectBridge
-    if(action==='nextAction')return store.nextActions.choose(q)
-    if(action==='startAction'){
-      const result=store.nextActions.start(q)
-      if(result.project&&result.task&&!q.constraints.fresh){
-        const matches=store.projectMemory.reviews(result.project.uid).filter(r=>result.task.title.includes(r.title))
-        if(matches.length===1)result.review=matches[0]
-      }
-      return result
-    }
+    if(action==='nextAction'||action==='startAction'||action==='projectShelf')return reads.run(action,q)
     if(action==='advanceReading')return store.projects.advance(q)
     if(action==='projectPriority')return store.projectMemory.prioritize(q)
     if(action==='projectHints')return projectHints(store,q.text,busy||runner.active()?null:expand,budget,()=>closed)
@@ -283,16 +278,6 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
     if(action==='lastProject')return store.projectMemory.lastProject()
     if(action==='ignorePractice')return store.projectMemory.ignorePractice(q)
     if(action==='projectOutput')return {items:store.projectMemory.results(q.project,q.title)}
-    if(action==='projectShelf'){
-      const shelf=store.projectStudy.shelf(q)
-      if(shelf.books){
-        shelf.outputs=store.projectMemory.results(q.project)
-        shelf.reviews=store.projectMemory.reviews(q.project)
-      }
-      if(!shelf.selected)return shelf.books?{...shelf,kit:store.projectKit.summary(q.project)}:shelf
-      const preparation=store.projectReady.summary(q.project)
-      return {...shelf,preparation,audit:store.projectReady.audit(q.project,preparation.exam)}
-    }
     if(action==='projectKit'){
       const result=store.projectKit.enable(q)
       planning?.touch()
@@ -332,7 +317,10 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
     if(action==='projectNote')return store.projectMemory.note(q)
     if(action==='withdrawNote')return store.projectMemory.withdraw(q)
     if(action==='projectHistory')return store.projectMemory.history(q)
-    if(action==='projectDraft')return store.projectMemory.saveDraft(q)
+    if(action==='projectDraft'){
+      if(importer?.saving)await importer.saving
+      return closed?{status:'closed'}:store.projectMemory.saveDraft(q)
+    }
     if(action==='projectDecision'){
       const result=store.projectMemory.decide(q)
       planning?.touch()
@@ -454,24 +442,25 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
     if(action==='importBook'){
       if(importer||busy)return {status:'busy'}
       if(!q.version&&q.share&&openingSubject('我想学习'+q.topic)!==q.topic)return {status:'private_topic'}
-      const valid=()=>!closed&&!store.access.paused()&&(q.version?
-        store.forAssistant('local').resume({topic:q.topic}).version===q.version:
-        !api.resume({}).version&&!store.objects.locate('learning',q.topic))
-      if(!valid())return {status:'stale'}
       const epoch=store.access.epoch()
+      const valid=()=>!closed&&bookTarget(store,q,epoch)
+      if(!valid())return {status:'stale'}
       try{
-        const parsed=await new Promise((resolve,reject)=>{
-          importer=new Worker(new URL('./book-worker.mjs',import.meta.url),{workerData:q,execArgv:[]})
+        return await new Promise((resolve,reject)=>{
+          importer=new Worker(new URL('./book-worker.mjs',import.meta.url),{workerData:{root:dataDir,request:q,epoch},execArgv:[]})
           const worker=importer
           const timer=setTimeout(()=>{worker.terminate();resolve({status:'invalid_file'})},120000)
-          importer.once('message',value=>{clearTimeout(timer);resolve(value)})
+          worker.once('message',value=>{
+            clearTimeout(timer)
+            if(!value.ready)return resolve(value)
+            worker.saving=new Promise(done=>worker.once('exit',done))
+            worker.once('message',resolve)
+            try{worker.postMessage(valid())}catch{worker.postMessage(false)}
+          })
           importer.once('error',error=>{clearTimeout(timer);reject(error)})
           importer.once('exit',()=>clearTimeout(timer))
           importer.once('exit',()=>resolve({status:'invalid_file'}))
         })
-        if(!parsed.book)return parsed
-        if(!valid()||epoch!==store.access.epoch())return {status:'stale'}
-        return store.library.put(parsed.book,q.bytes)
       }catch{return {status:'invalid_file'}}
       finally{importer=undefined}
     }
@@ -709,7 +698,8 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
     closed=true
     runner.close()
     planning?.close()
-    await importer?.terminate()
+    await reads.close()
+    if(importer)await (importer.saving??importer.terminate())
     await idle.close()
     pending?.accept(false)
     await session?.close()
