@@ -11,6 +11,9 @@ const f=trial()
 let server
 try{
   const target=f.db.projects.create({kind:'project',name:'产品设计'}).uid
+  f.db.daily.create({category:'task',title:'交接钥匙（3分钟）',due:new Date(Date.now()+12*60000).toISOString()})
+  const work=f.db.daily.create({category:'task',title:'整理报告（30分钟）'})
+  f.db.projects.link({project:target,uid:work.uid,version:1,enabled:true,expectedRevision:0})
   const topic='国家电网二批电工类考试'
   const {uid}=f.db.library.put({key:'demo',title:'模拟教材',source:'隔离样本',format:'text',
     topics:[topic],body:'# 采样记录\n示例波形 A17',share:true})
@@ -32,7 +35,7 @@ try{
   assert.equal((await f.call('projectNotes',{project:f.c})).items.length,0)
   const notes=await f.call('projectNotes',{project:target})
   assert.deepEqual(notes.items.map(item=>item.body),['波形图可以点开'])
-  assert.equal(f.db.recent({kind:'daily'}).items.length,0)
+  assert.equal(f.db.recent({kind:'daily'}).items.length,2)
   assert.equal((await f.call('projectHistory',{project:target})).head,0)
   assert.equal((await f.call('projectHistory',{project:f.c})).draft.value,'保留本窗口')
   console.log('Project selection and global helper passed')
@@ -49,7 +52,7 @@ async function check(wc,ref){
       if(await read(condition))return
       await delay(50)
     }
-    assert.fail(condition)
+    assert.fail(condition+' '+await read("$('globalHelper')?.innerText?.slice(-260)??''"))
   }
   async function key(keyCode){
     // Exercise the renderer without relying on native focus in a hidden window.
@@ -100,6 +103,15 @@ async function check(wc,ref){
     field.scrollTop=510`)
   const snapshot=()=>read('[field===document.activeElement,field.value,field.selectionStart,field.selectionEnd,field.selectionDirection,field.scrollTop]')
   const before=await snapshot()
+  await key('G')
+  await until("document.activeElement.getAttribute('aria-label')==='全局助手输入'")
+  await enter('我有十分钟，几个项目怎么安排？')
+  await until("$('globalHelper')?.innerText.includes('交接钥匙')&&$('globalHelper').innerText.includes('暂缓 · 整理报告')")
+  await enter('现在先做什么？')
+  await until("$('globalHelper')?.querySelector('details:not([open])')&&!$('globalHelper').innerText.includes('整理报告')")
+  await key('Escape')
+  await until("!$('globalHelper')")
+  assert.deepEqual(await snapshot(),before)
   await key('P')
   await until("field.value===''")
   await enter('引用「产品设计」的波形')

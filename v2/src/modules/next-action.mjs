@@ -1,11 +1,13 @@
 import {z} from 'zod'
 import {hash} from './chapters.mjs'
+import {reserve,tradeoffs} from './coordination.mjs'
 
 export const nextInput=z.object({
   minutes:z.number().int().min(0).max(1440).optional(),
   energy:z.enum(['rest','low','normal','high']).optional(),
   skip:z.array(z.string().uuid()).max(8).default([]),
-  fresh:z.boolean().default(false)
+  fresh:z.boolean().default(false),
+  overview:z.boolean().optional()
 }).strict()
 export const suggestion=nextInput.omit({fresh:true}).extend({
   ignoreHistory:z.literal(true).optional().describe('仅本人明确要求不参考档案或历史时传 true。换建议、提供时间或精力都省略。')
@@ -43,7 +45,7 @@ function windowNow(profile,q,now){
 
 // Collect only verified, actionable signals. No dialogue excerpts or inferred
 // importance from usage frequency. Each call rechecks visibility and revisions.
-export function nextActions({sql,view},policy,{daily,profile,directory,progress,bridge,study,external=false}){
+export function nextActions({sql,view},policy,{daily,profile,directory,progress,bridge,study,ready,external=false}){
   const channel=external?'external':'local'
   const readerFor=id=>external?directory.forAssistant(id):directory.local(id)
   const refOf=({uid,topic,version,section,offset})=>({uid,topic,version,section,offset})
@@ -51,18 +53,26 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
     const q=nextInput.parse(input)
     return view(()=>{
       if(policy.guard.paused())return {status:'skipped'}
-      const {budget,low,energy,evidence}=windowNow(profile,q,now)
-      if(energy==='rest'||budget<2)return {tasks:[],message:energy==='rest'?'先休息，不加新任务。':'现在先不安排任务。',evidence}
+      const {budget:available,low,energy,evidence}=windowNow(profile,q,now)
+      if(energy==='rest'||available<2)return {tasks:[],message:energy==='rest'?'先休息，不加新任务。':'现在先不安排任务。',evidence}
       const today=dayOf(now),tomorrow=plus(now,1),options=new Map(),ignored=new Set(q.skip)
+      const visible=projects=>!external||projects.every(p=>policy.receiptAllowed(p.uid,'external'))
+      const timed=sql(`SELECT o.uid FROM daily_entries d CROSS JOIN available o ON o.id=d.object_id
+        WHERE d.category='task' AND d.current=1 AND d.done=0 AND length(d.due)>10
+        AND julianday(d.due) BETWEEN julianday(?) AND julianday(?)
+        ORDER BY julianday(d.due),d.object_id LIMIT 12`).all(new Date(now).toISOString(),new Date(now+Math.max(180,available)*60000).toISOString())
+        .map(row=>daily.lookup(row.uid)).filter(t=>t&&visible(bridge.labels(t.uid)))
+        .map(t=>({...t,estimate:effort(t.title)}))
+      const window={...reserve(timed,now,available),budget:available,low}
+      const budget=window.free
       const compact=p=>({uid:p.uid,name:p.name,workspace:p.workspace})
-      const add=(uid,title,projects,base,why,minutes,step,target)=>{
-        if(ignored.has(uid)||!minutes)return
-        if(external&&projects.some(p=>!policy.receiptAllowed(p.uid,'external')))return
+      const add=(uid,title,projects,base,why,minutes,step,target,meta={})=>{
+        if(ignored.has(uid)||!visible(projects))return
         const focus=projects.some(p=>p.priority)
         const score=base+(focus?26:0)
         if((options.get(uid)?.score??-Infinity)>=score)return
         const reason=[why,focus?'你设为重点的项目':'',...evidence].filter(Boolean).join(' · ')
-        options.set(uid,{uid,title,score,target,step,projects:projects.map(compact),minutes,
+        options.set(uid,{uid,title,score,target,step,projects:projects.map(compact),minutes,...meta,
           description:reason+'。'+step})
       }
       const seen=new Set()
@@ -73,23 +83,24 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
         const day=t.due?.slice(0,10)
         const at=t.due?.includes('T')?Date.parse(t.due):null
         const imminent=at!==null&&at>=now&&at-now<=3600000
-        const urgency=imminent?155:day<today?86:day===today?80:day===tomorrow?56:day?29:21
+        const first=window.first?.uid===t.uid
+        const urgent=first&&window.urgent
         const estimate=effort(t.title)
-        const fit=estimate&&estimate<=budget
+        const cap=first?Math.min(available,Math.max(1,window.first.left)):budget
+        const fit=estimate&&estimate<=cap
+        const urgency=urgent?210:first&&imminent&&(!estimate||fit)?145:imminent?98:day<today?86:day===today?80:day===tomorrow?56:day?29:21
+        const overload=estimate&&!fit&&!urgent&&low?35:0
         const when=t.due?'截止 '+t.due.replace('T',' '):'尚未定日期'
-        const span=Math.min(budget,estimate||10)
-        const step=fit?'留出 '+estimate+' 分钟处理这件事。':
-          estimate?'预计需要 '+estimate+' 分钟，先用 '+Math.min(span,5)+' 分钟确认第一步和缺少的条件。':
+        const span=Math.min(cap,estimate||10)
+        const step=urgent&&window.conflict?'截止前余量不足，先确认能否按时完成，必要时缩小范围或协调延期。':
+          fit?'留出 '+estimate+' 分钟处理这件事。':
+          estimate?'预计需要 '+estimate+' 分钟，先用 '+Math.min(span,5)+' 分钟核对要交付的内容和缺少的材料。':
           '先用 '+span+' 分钟推进一步，不预设能做完。'
-        add(t.uid,t.title,projects,urgency+(fit?20:estimate?-17:0),
-          when,fit?estimate:estimate?Math.min(span,5):span,step,{kind:'task',version:t.version})
+        add(t.uid,t.title,projects,urgency+(fit?20:estimate?-17:0)-overload,
+          when,fit?estimate:estimate?Math.min(span,5):span,step,{kind:'task',version:t.version},{estimate,urgent})
       }
       // A large overdue backlog must not crowd the next hour out of the pool.
-      for(const row of sql(`SELECT o.uid FROM daily_entries d CROSS JOIN available o ON o.id=d.object_id
-        WHERE d.category='task' AND d.current=1 AND d.done=0 AND length(d.due)>10
-        AND julianday(d.due) BETWEEN julianday(?) AND julianday(?)
-        ORDER BY julianday(d.due),d.object_id LIMIT 12`).all(new Date(now).toISOString(),new Date(now+3600000).toISOString()))
-        task(daily.lookup(row.uid))
+      for(const t of timed)task(t)
       for(const t of daily.dueOptions(plus(now,7),24))task(t)
       // No background timer or task creation. Only evaluate a small set when asked.
       if(!q.fresh&&study){
@@ -103,8 +114,8 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
           WHERE p.state='active' AND (p.parent IS NULL OR w.state='active')`).all(today,plus(now,3))
         for(const p of courses){
           const lesson=study.forProject(p.uid,now,false)
-          if(!lesson?.node||!lesson.due&&lesson.schedule.phase!=='final'||budget<3)continue
-          const minutes=Math.min(budget,lesson.schedule.minutes,low?5:10)
+          if(!lesson?.node||!lesson.due&&lesson.schedule.phase!=='final')continue
+          const minutes=budget<3?0:Math.min(budget,lesson.schedule.minutes,low?5:10)
           const reason=lesson.due?'项目课程已到复核时间':'距约定考试还有 '+lesson.schedule.left+' 天'
           add(p.uid,(lesson.due?'复习 · ':'考前练习 · ')+lesson.node,[p],lesson.due?68:61,reason,minutes,
             lesson.prompt??'独立检查上次的解法。',{kind:'course',revision:p.revision,lesson})
@@ -126,7 +137,7 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
         for(const link of links){
           if(!policy.guard.permitted(link.id,undefined,'reference'))continue
           if(link.kind==='daily'){task(daily.lookup(link.uid));continue}
-          if((external&&q.fresh)||link.kind!=='learning'||link.version!==link.linked||
+          if(q.fresh||link.kind!=='learning'||link.version!==link.linked||
               !progress.accessible(link.origin,channel,undefined,link.version))continue
           const study=sql(`SELECT coalesce(json_extract(r.payload,'$.inProgress'),json_extract(r.payload,'$.returnToDraft')) AS draft,
             (s.due<=? AND s.pending IS NULL AND s.source_version=r.version) AS review
@@ -141,7 +152,7 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
               {kind:study.review?'review':'draft',version:link.version})
           }
         }
-        if(external&&q.fresh)continue
+        if(q.fresh)continue
         const last=sql('SELECT touched FROM project_reading WHERE project=? ORDER BY touched DESC LIMIT 1').get(p.id)
         if(!last||!p.priority&&now-last.touched>14*86400000)continue
         const r=directory.open({uid:p.uid}).resume
@@ -156,17 +167,21 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
         WHERE d.category='task' AND d.current=1 AND d.done=0 AND d.due IS NULL ORDER BY d.object_id DESC LIMIT 8`).all())
         task(daily.lookup(row.uid))
       const ranked=[...options.values()].sort((a,b)=>b.score-a.score)
-      if(!ranked.length)return {tasks:[],evidence,message:ignored.size?'没有其他合适的候选。':'暂时没有明确要推进的事，可以留白。'}
-      const {score,target,step,...pick}=ranked[0]
+      const actionable=ranked.filter(r=>r.urgent||r.minutes>=2)
+      if(!actionable.length)return {tasks:[],evidence,message:budget<2?'临近截止，先不给你加别的事。':ignored.size?'没有其他合适的候选。':'暂时没有明确要推进的事，可以留白。'}
+      const chosen=actionable[0]
+      const {score,target,step,estimate,urgent,...pick}=chosen
+      const coordination=!request&&!q.fresh&&(!external||q.overview)?
+        tradeoffs([chosen,...ranked.filter(r=>r!==chosen)],window,uid=>ready.summary(uid,now).state):[]
       const issued=external?(request?.issued??now):undefined
-      const ticket=hash(JSON.stringify([channel,issued,policy.guard.epoch(),q,pick.uid,pick.projects,target]))
+      const ticket=hash(JSON.stringify([channel,issued,policy.guard.epoch(),q,pick.uid,pick.projects,target,pick.minutes,step]))
       if(request){
         if(ticket!==request.ticket)return {status:'changed'}
         const project=pick.projects.find(p=>p.uid===request.project)
         if(pick.projects.length&&!project||!pick.projects.length&&request.project)return {status:'changed'}
         return restore({...pick,step,fresh:q.fresh},target,project)
       }
-      return {tasks:[pick],ticket,...(external?{issued,constraints:q}:{}),more:ranked.length>1&&ignored.size<8}
+      return {tasks:[pick],ticket,...(coordination.length?{coordination}:{}),...(external?{issued,constraints:q}:{}),more:actionable.length>1&&ignored.size<8}
     })
   }
   function restore(pick,target,project){

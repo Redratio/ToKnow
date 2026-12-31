@@ -137,7 +137,7 @@ if(!restricted && assistant && scope.topicUid===undefined) {
   }
   if(!dailyOnly&&env.TOKNOW_PROFILE_HOST!=='archive'){
     server.registerTool('suggest_action',{
-      description:'本人问现在先做什么时给一项建议。换一个只把上一项 uid 追加到 skip，沿用原有时间和精力。默认参考获准的项目背景。不用于开发、停记或主动提醒。保留 ticket、issued、constraints 供确认，不展示内部字段。',
+      description:'本人问现在先做什么时给一项建议。明确问多个项目如何取舍时传 overview=true，可简述 coordination。换一个只把上一项 uid 追加到 skip，沿用原有时间和精力。默认参考获准的项目背景。不用于开发、停记或主动提醒。保留 ticket、issued、constraints 供确认，不展示内部字段。',
       inputSchema:suggestion,annotations:{readOnlyHint:true}
     },reply(q=>database().codexActions.suggest(q)))
     server.registerTool('resume_action',{

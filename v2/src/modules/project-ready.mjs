@@ -6,6 +6,7 @@ import {taskKey} from './project-practice.mjs'
 import {teachingAction} from './understanding.mjs'
 import {containsSecret,likelySensitive,recordingIntent} from '../core/privacy.mjs'
 import {prepCommand,tryPrepared} from '../core/prep-command.mjs'
+import {preparationPriority} from './coordination.mjs'
 
 const hour=3600000,day=24*hour
 const safe=s=>s&&recordingIntent(s)==='normal'&&!likelySensitive(s)&&!containsSecret(s)
@@ -123,8 +124,9 @@ export function projectReady({sql,transaction,view},policy,study,directory){
   function claim(now=Date.now()){
     return transaction(()=>{
       if(policy.guard.paused())return
-      const pool=sql('SELECT p.uid FROM project_ready r JOIN project_nodes p ON p.id=r.project WHERE r.retry<=? ORDER BY r.retry LIMIT 8').all(now)
-      for(const {uid} of pool){
+      const pool=sql('SELECT p.uid,p.priority FROM project_ready r JOIN project_nodes p ON p.id=r.project WHERE r.retry<=? ORDER BY r.retry LIMIT 8').all(now)
+      let winner
+      for(const {uid,priority} of pool){
         const row=get(uid),c=context(row,now)
         if(row.subject&&!validReady(row)){
           sql('DELETE FROM project_ready WHERE project=?').run(row.project)
@@ -136,12 +138,16 @@ export function projectReady({sql,transaction,view},policy,study,directory){
           sql('UPDATE project_ready SET retry=? WHERE project=?').run(now+hour,row.project)
           continue
         }
-        const token=randomUUID()
-        sql("UPDATE project_ready SET state='running',token=?,retry=? WHERE project=?").run(token,now+4*60000,row.project)
-        const {node,state,prompt}=c.plan
-        return {token,uid,key:c.key,subject:research?row.subject:undefined,packet:research?undefined:{
-          node,primer:true,action:c.plan.schedule.mode==='isolate'?'contrast':teachingAction(state),goal:prompt,probe:state==='checkTransfer'?'transfer':state==='demonstrated'||state==='retained'?'recall':'explain'}}
+        const score=preparationPriority(c.plan,priority,row.retry?(now-row.retry)/hour:0)
+        if(!winner||score>winner.score)winner={row,c,score,research}
       }
+      if(!winner)return
+      const {row,c,research}=winner
+      const token=randomUUID()
+      sql("UPDATE project_ready SET state='running',token=?,retry=? WHERE project=?").run(token,now+4*60000,row.project)
+      const {node,state,prompt}=c.plan
+      return {token,uid:row.uid,key:c.key,subject:research?row.subject:undefined,packet:research?undefined:{
+        node,primer:true,action:c.plan.schedule.mode==='isolate'?'contrast':teachingAction(state),goal:prompt,probe:state==='checkTransfer'?'transfer':state==='demonstrated'||state==='retained'?'recall':'explain'}}
     })
   }
   function check(job,now){

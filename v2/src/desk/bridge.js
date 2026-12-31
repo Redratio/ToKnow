@@ -36,12 +36,14 @@ function availableMinutes(prefix){
 function nextRequest(value){
   const s=value.trim().normalize('NFKC')
   if(s.length>100||/不记录|暂停记录|\/|不要建议|不想问|如果|假设|比如|测试|「|」|“|”/.test(s))return
-  const match=/^(.*?)(?:我)?(?:现在|今天|这会儿)?(?:最)?(?:适合|应该|该|可以|能|建议我)?(?:先|接着|优先)?(?:做|干|推进)(?:点|些|哪件事)?(?:什么|啥)(?:比较)?(?:好|合适|呢)?[?。!]*$/u.exec(s)
+  const overview=/^(.*?)(?:今天|现在)?(?:几个项目|各个项目|各项目|学习和工作|这些事)(?:该|要)?怎么(?:安排|协调|取舍|排优先级)[?。!]*$/u.exec(s)
+  const match=overview??/^(.*?)(?:我)?(?:现在|今天|这会儿)?(?:最)?(?:适合|应该|该|可以|能|建议我)?(?:先|接着|优先)?(?:做|干|推进)(?:点|些|哪件事)?(?:什么|啥)(?:比较)?(?:好|合适|呢)?[?。!]*$/u.exec(s)
   if(!match)return
   const prefix=match[1]
   if(prefix&&!/分钟|小时|没有?(?:空|时间)|有空|精力|休息|不想做事|累|疲惫|精神|状态|不参考|忽略档案/.test(prefix))return
   if(/学习|开发|代码|项目|练习|一道|题目|预算|定时|提醒|明天|昨天|[？?]/.test(prefix))return
   const hints={}
+  if(overview)hints.overview=true
   if(/不参考|忽略档案/.test(prefix))hints.fresh=true
   if(/没有?(?:空|时间)/.test(prefix))hints.minutes=0
   else if(/分钟|小时/.test(prefix)){
@@ -182,6 +184,13 @@ function globalHelper(query=''){
           line.append(go)
         }
         out.append(line)
+      }
+      if(next&&result.coordination?.length){
+        const why=node('details')
+        why.open=!!next.overview
+        why.append(node('summary','为什么先做这件事'))
+        for(const reason of result.coordination)why.append(node('small',reason))
+        out.append(why)
       }
       if(next&&result.more)out.append(button('换一个',()=>run(null,{query:s,skip:[...(again?.skip??[]),tasks[0].uid]})))
       if(!next&&/空|时间/.test(s))out.append(node('small','截止和提醒时间不代表占用时长，无法据此算出空闲小时数。'))

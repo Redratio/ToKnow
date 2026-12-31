@@ -2,7 +2,7 @@
 
 **Windows 0.5.1 试用版**　[安装、升级与换电脑](WINDOWS.md)　[交付验证与待决定的问题](dev-notes/delivery.md)
 
-**开发里程碑 0.6.0-alpha.13**　[统一验收与下一步](dev-notes/integration.md) · [四天订阅试学](dev-notes/project-days.md) · [项目规划与执行](dev-notes/project-plan.md) · [项目闲时准备](dev-notes/project-ready.md) · [项目课程、教材与复习](dev-notes/project-study.md) · [项目探索与学习表现](dev-notes/project-dialogue.md) · [工作区、项目与资料隔离](dev-notes/projects.md)。源码数据库结构已升至 v42，尚未发布安装包。请在隔离库验证，使用旧程序前需恢复升级前的副本。
+**开发里程碑 0.6.0-alpha.14**　[统一验收与下一步](dev-notes/integration.md) · [多项目协调](dev-notes/coordination.md) · [四天订阅试学](dev-notes/project-days.md) · [项目规划与执行](dev-notes/project-plan.md) · [项目闲时准备](dev-notes/project-ready.md) · [项目课程、教材与复习](dev-notes/project-study.md) · [项目探索与学习表现](dev-notes/project-dialogue.md) · [工作区、项目与资料隔离](dev-notes/projects.md)。源码数据库结构已升至 v42，尚未发布安装包。请在隔离库验证，使用旧程序前需恢复升级前的副本。
 
 本版包含随手记（Alt+M）、快捷待办（Alt+N）、逾期与未定事项、最近完成、对话笔记接续、大库合并优化和备份异常提示。未装 Codex 时仍可使用本机资料、笔记与日程，连接后由本人手动重发未完成的消息。
 
