@@ -13,6 +13,7 @@ import {serve} from './http.mjs'
 import {fingerprint} from '../images.mjs'
 
 const demo=process.argv.includes('--demo')
+const studio=process.argv.includes('--studio')
 const review=process.argv.includes('--review')
 const folder=process.argv[process.argv.indexOf('--review')+1]
 if(review&&(demo||!folder||!isAbsolute(folder)))throw Error('请提供恢复工作区的绝对目录，不能与演示模式同时使用。')
@@ -31,6 +32,9 @@ if(demo){
   for(const [title,t] of [['去图书馆取书','10:30'],['打印报名回执','15:00'],['整理电路笔记','']])
     store.daily.create({category:'task',title,due:day+(t?'T'+t+':00+08:00':'')})
   const topic='国家电网二批电工类考试',name='节点电压法'
+  if(studio){
+    for(const name of [topic,'样机交付','摄影练习'])store.projects.create({kind:'project',name})
+  }
   const {default:sharp}=await import('sharp')
   const bytes=await sharp(Buffer.from('<svg width="480" height="300"><rect width="480" height="300" fill="white"/><path stroke="#175acb" stroke-width="5" fill="none" d="M40 40H440V260H40Z M40 145H440 M160 40V260 M320 40V260"/></svg>')).png().toBuffer()
   const digest=fingerprint(bytes)
@@ -53,7 +57,7 @@ if(demo){
 const managed=process.argv.includes('--managed')
 const headless=process.argv.includes('--no-open')
 const service=desk(dataDir,{demo,review,backupNotice})
-const app=await serve(service,managed?{onIdle:stop}:{})
+const app=await serve(service,{studio:studio&&!review,onIdle:managed?stop:undefined})
 let backup,interval,last=0
 const maintenance=()=>existsSync(join(dataDir,'automatic.json'))||existsSync(join(dataDir,'learning','.tier.json'))
 function backupIfDue(){

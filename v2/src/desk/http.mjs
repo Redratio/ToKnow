@@ -4,8 +4,18 @@ import {readFileSync,readdirSync} from 'node:fs'
 import {readFile} from 'node:fs/promises'
 import {projectRequest} from './project-protocol.mjs'
 
-export async function serve(service,{onIdle,graceMs=15000,initialMs=90000}={}){
+export async function serve(service,{onIdle,graceMs=15000,initialMs=90000,studio=false}={}){
   const key=randomBytes(32).toString('base64url')
+  const bundle=new Map()
+  if(studio){
+    const base=new URL('../../frontend/dist/',import.meta.url)
+    bundle.set('/studio/',[new URL('index.html',base),'text/html'])
+    const types={js:'text/javascript',css:'text/css',woff2:'font/woff2'}
+    for(const file of readdirSync(new URL('assets/',base))){
+      const match=/^[\w-]+\.(js|css|woff2)$/.exec(file)
+      if(match)bundle.set('/studio/assets/'+file,[new URL('assets/'+file,base),types[match[1]]])
+    }
+  }
   const cmapDir=new URL('../../node_modules/pdfjs-dist/cmaps/',import.meta.url)
   const pdfAssets=new Map(readdirSync(cmapDir).filter(name=>name.endsWith('.bcmap'))
     .map(name=>['/cmaps/'+name,new URL(name,cmapDir)]))
@@ -44,6 +54,12 @@ export async function serve(service,{onIdle,graceMs=15000,initialMs=90000}={}){
     res.setHeader('Content-Security-Policy',"default-src 'none'; frame-ancestors 'none'; script-src 'self'; worker-src 'self'; img-src data: blob:; connect-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'")
     const send=(status,content,type='application/json')=>{res.writeHead(status,{'Content-Type':type+'; charset=utf-8'});res.end(content)}
     if(req.headers.host!==host) return send(403,'{}')
+    if(req.method==='GET'&&bundle.has(req.url)){
+      const [file,type]=bundle.get(req.url)
+      if(type==='text/html')res.setHeader('Content-Security-Policy',"default-src 'none'; frame-ancestors 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'")
+      else res.setHeader('Cache-Control','private, max-age=31536000, immutable')
+      try{return send(200,await readFile(file),type)}catch{return send(404,'{}')}
+    }
     if(req.method==='GET' && pdfAssets.has(req.url)){
       try{return send(200,await readFile(pdfAssets.get(req.url)),req.url.endsWith('.mjs')?'text/javascript':'application/octet-stream')}
       catch{return send(404,'{}')}
@@ -97,7 +113,7 @@ export async function serve(service,{onIdle,graceMs=15000,initialMs=90000}={}){
   await new Promise((resolve,reject)=>server.once('error',reject).listen(0,'127.0.0.1',resolve))
   host='127.0.0.1:'+server.address().port
   arm(initialMs)
-  return {url:'http://'+host+'/#'+key,reopening:()=>arm(initialMs),async close(){
+  return {url:'http://'+host+(studio?'/studio/':'/')+'#'+key,reopening:()=>arm(initialMs),async close(){
     if(closing)return
     closing=true;clearTimeout(timer)
     stopWatching?.();stopWatching=undefined
