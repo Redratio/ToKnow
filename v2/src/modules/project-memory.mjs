@@ -21,7 +21,7 @@ export const projectNote=z.object({project:uid,revision:z.number().int().positiv
   text:z.string().trim().min(1).max(2000).refine(safe),requestId:uid}).strict()
 export const withdrawNote=z.object({project:uid,requestId:uid}).strict()
 
-export function projectMemory({sql,view,transaction},policy,directory,bridge,study,ready){
+export function projectMemory({sql,view,transaction},policy,directory,bridge,study,ready,kits){
   function active(id){
     if(policy.guard.paused())return
     return sql("SELECT p.id,p.uid,p.name,p.purpose,p.revision,p.priority,w.name AS workspace,w.revision AS parentRevision "+
@@ -86,7 +86,7 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
       const epoch=policy.guard.epoch(),rule=decision(p.id)
       const allowed=policy.receiptAllowed(p.uid,'external')
       const data={project:p.name,workspace:p.workspace,goal:clip(p.purpose,480)}
-      let source
+      let source,kitKey
       if(!q.fresh&&allowed){
         const exploration=!rule&&directory.explorationFor(p.id)
         if(exploration){
@@ -97,6 +97,10 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
         // Chat carry-over is optional. Adopted course evidence survives reopening.
         const lesson=study.plan(p,epoch,rule?.id??0,q.text)
         if(lesson)data.lesson=lesson
+        if(!lesson&&!q.citation&&/下一步|准备好|准备的|继续推进|还缺|接着做|用草稿|按草稿|用这份|从哪开始/.test(q.text)){
+          const kit=kits.context(p.uid)
+          if(kit){kitKey=kit.key;data.proposal=kit.body}
+        }
         if(lesson&&!lesson.stale&&/考纲|大纲|考试要求|考试范围|资料缺|缺什么资料|资料够|教材够|学习路线|备考规划/.test(q.text)){
           const {exam}=ready.summary(p.uid)
           if(exam)data.exam=exam
@@ -128,7 +132,7 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
           if(directory.forAssistant(p.uid).read(ref).quote)data.reading=ref
         }
       }
-      return {project:p.uid,head:q.head,epoch,revision:p.revision,parentRevision:p.parentRevision,data,source,citation:q.citation,draftRevision:q.draftRevision}
+      return {project:p.uid,head:q.head,epoch,revision:p.revision,parentRevision:p.parentRevision,data,source,kitKey,citation:q.citation,draftRevision:q.draftRevision}
     })
   }
   function valid(ticket){
@@ -136,6 +140,7 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
       const p=active(ticket.project)
       return !!p&&ticket.epoch===policy.guard.epoch()&&p.revision===ticket.revision&&
         (!ticket.source||directory.explorationFor(p.id)?.uid===ticket.source)&&
+        (!ticket.kitKey||kits.context(p.uid)?.key===ticket.kitKey)&&
         (!ticket.data.practice||policy.canUse('learning',p.uid,'external'))&&
         study.valid(p,ticket.data.lesson)&&
         (!ticket.citation||!!bridge.read({project:p.uid,uid:ticket.citation},'assistant').ref)&&

@@ -33,6 +33,7 @@ export function projectStudy({sql,view,transaction},policy,directory,progress,da
       const c=source&&candidate(topic)
       if(proposal&&!draft||source&&(!c||source!==c.uid||edition!==c.edition))return skipped
       sql('DELETE FROM project_ready WHERE project=?').run(p.id)
+      sql('DELETE FROM project_kits WHERE project=?').run(p.id)
       if(!proposal&&!source)sql('DELETE FROM project_courses WHERE project=?').run(p.id)
       else sql(`INSERT INTO project_courses(project,proposal,source,edition) VALUES(?,?,?,?)
         ON CONFLICT(project) DO UPDATE SET proposal=excluded.proposal,source=excluded.source,edition=excluded.edition,limits=NULL`)

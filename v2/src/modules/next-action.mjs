@@ -45,7 +45,7 @@ function windowNow(profile,q,now){
 
 // Collect only verified, actionable signals. No dialogue excerpts or inferred
 // importance from usage frequency. Each call rechecks visibility and revisions.
-export function nextActions({sql,view},policy,{daily,profile,directory,progress,bridge,study,ready,external=false}){
+export function nextActions({sql,view},policy,{daily,profile,directory,progress,bridge,study,ready,kits,external=false}){
   const channel=external?'external':'local'
   const readerFor=id=>external?directory.forAssistant(id):directory.local(id)
   const refOf=({uid,topic,version,section,offset})=>({uid,topic,version,section,offset})
@@ -194,7 +194,14 @@ export function nextActions({sql,view},policy,{daily,profile,directory,progress,
       if(!project)return result
     }
     if(external&&!policy.receiptAllowed(project.uid,'external'))return changed
-    if(external&&pick.fresh)return result
+    if(pick.fresh)return result
+    if(target.kind==='task'){
+      const proposal=kits.context(project.uid,pick.uid)?.body
+      if(proposal){
+        if(external)result.proposal=proposal
+        else result.showKit=true
+      }
+    }
     if(external){
       const row=sql("SELECT p.purpose,(SELECT prompt FROM project_log WHERE project=p.id AND kind='decision' ORDER BY id DESC LIMIT 1) AS decision FROM project_nodes p WHERE p.uid=?").get(project.uid)
       if(row?.purpose)result.goal=row.purpose.slice(0,480)

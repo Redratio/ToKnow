@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import {validPractice,proposedCourse} from '../modules/project-practice.mjs'
 import {validReady} from '../modules/project-ready.mjs'
+import {validKit} from '../modules/project-kit.mjs'
 import {limitsSchema} from '../modules/project-plan.mjs'
 import { lstatSync } from 'node:fs'
 import { applicationId,schemaVersion,wrapDatabase } from '../db/database.mjs'
@@ -53,6 +54,9 @@ export function checkConnection(db) {
   const get=sql=>db.prepare(sql).get()
   if (get('PRAGMA integrity_check').integrity_check!=='ok') throw Error('SQLITE_INTEGRITY')
   if (get('PRAGMA foreign_key_check')) throw Error('BROKEN_REFERENCE')
+  for(const r of db.prepare('SELECT k.*,p.kind,c.project AS course FROM project_kits k JOIN project_nodes p ON p.id=k.project LEFT JOIN project_courses c ON c.project=k.project').iterate()){
+    if(r.kind!=='project'||r.course||!validKit(r))throw Error('INVALID_PROJECT_KIT')
+  }
   for(const row of db.prepare('SELECT limits FROM project_courses WHERE limits IS NOT NULL').iterate()){
     if(!limitsSchema.safeParse(JSON.parse(row.limits)).success)throw Error('INVALID_COURSE_LIMITS')
   }

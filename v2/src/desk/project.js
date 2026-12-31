@@ -335,6 +335,10 @@ async function showProject(item,resume=false,action){
   jump.resumeAction=r=>{
     focus.replaceChildren(actionView(r))
     focus.hidden=false
+    if(r.showKit){
+      if(shelf.open)refreshShelf()
+      else shelf.open=true
+    }
     focus.scrollIntoView({block:'nearest'})
   }
   const origin=node('details')
@@ -354,15 +358,40 @@ async function showProject(item,resume=false,action){
       const result=await api(action,{project,...data})
       if(!live())return
       if(result.status!=='saved'){
-        status.textContent=result.status==='conflict'?'内容已变更，请重开项目核对。':'未更新。请核对教材摘录授权或课程版本。'
+        status.textContent=result.status==='conflict'?'内容已变更，请重开项目核对。':action==='projectKit'?'请核对权限，检索词只填简短公开主题。':'未更新。请核对教材摘录授权或课程版本。'
         return
       }
       if(action==='projectCourse')revision=result.revision
-      else if(action!=='projectPrepare')writer.bookChanged(result)
+      else if(action!=='projectPrepare'&&action!=='projectKit')writer.bookChanged(result)
       status.textContent='已更新本项目，未设置通知。'
       await refreshShelf()
     }catch{status.textContent='请重新打开核对课程和资料。'}
     finally{if(live())lock(false)}
+  }
+  function kitView({kit:k,revision}){
+    const state={off:'闲时准备',goal:'等待明确目标',complete:'所列待办已完成',ready:'已备好草稿',waiting:'等待空闲',running:'正在准备',quota:'额度保留，稍后再试',failed:'准备未完成',blocked:'准备权限待核对'}
+    if(k.draft){
+      caption.textContent='已准备 · '+k.draft.next.slice(0,42)
+      resources.append(node('strong',k.draft.next),node('small','待核对 · '+k.draft.gap),node('pre',k.draft.starter))
+    }else if(k.next){
+      caption.textContent='接下来 · '+k.next.slice(0,42)
+      resources.append(node('strong',k.next))
+    }else if(k.grant)caption.textContent=state[k.state]??'项目资料'
+    if(k.goal&&!k.draft)resources.append(node('small','当前目标 · '+k.goal))
+    if(k.done)resources.append(node('small','已完成 · '+k.done))
+    if(k.missing.length)resources.append(node('small','本机资料暂未定位 · '+k.missing.join('、')))
+    if(k.outdated.length)resources.append(node('small','有新版待核对 · '+k.outdated.join('、')))
+    if(k.refs.length)publicLinks(resources,k.refs)
+    const settings=node('details')
+    settings.append(node('summary',state[k.state]??'闲时准备'))
+    if(!k.goal&&!k.next)settings.append(node('small','可用“修改约定”说明要做什么。未明确目标时不自动生成。'))
+    settings.append(node('small','开启后，模型会收到项目名称、目标、当前约定、关联待办的标题与进度、授权资料标题和检索线索。不会发送草稿箱、笔记或资料正文。'))
+    const [label,topic]=field('公开检索词（不填则不联网搜索）','text',k.topic)
+    topic.maxLength=60
+    const save=enabled=>changeStudy('projectKit',{enabled,revision,grant:k.grant,topic:enabled&&topic.value.trim()||undefined})
+    settings.append(label,button(k.grant?'重新准备':'开启项目准备',()=>save(true)))
+    if(k.grant)settings.append(button('停止并清除草稿',()=>save(false)))
+    resources.append(settings)
   }
   function preparationView(r){
     const {preparation:p,audit}=r
@@ -414,6 +443,7 @@ async function showProject(item,resume=false,action){
         (plan.due?'到期复习 · ':'接下来 · ')+plan.node:date?'下次复习 · '+date:
         (r.loose.length||r.candidate?'有可关联的课程或资料':'课程与资料')
       resources.replaceChildren()
+      if(r.kit)kitView(r)
       if(r.selected||r.stale){
         resources.append(node('small',r.selected??'旧课程当前不可用'),button('解除课程关联',()=>changeStudy('projectCourse',{revision:r.revision,confirmed:true})))
         if(plan?.schedule){
@@ -430,10 +460,12 @@ async function showProject(item,resume=false,action){
         const {source,edition}=r.candidate
         changeStudy('projectCourse',{revision:r.revision,source,edition,topic:r.topic,confirmed:true})
       }))
-      if(!r.selected)resources.append(node('small','可说“帮我安排学习路线”，看过后再采用。'))
-      for(const b of [...r.books,...r.loose]){
+      if(!r.selected&&r.kit?.grant)resources.append(node('small','采用课程会停止并清除项目准备，改为按学习进度备题。'))
+      const suggested=(r.kit?.candidates??[]).filter(b=>!r.loose.some(x=>x.uid===b.uid))
+      for(const b of [...r.books,...r.loose,...suggested]){
         const {uid,version,revision:expectedRevision,topic}=b
         const add=excerpts=>changeStudy('projectBook',{uid,topic,version,expectedRevision,excerpts,confirmed:true})
+        if(suggested.includes(b))resources.append(node('small','可能相关，尚未加入 · '+topic))
         const row=node('div')
         row.append(node('small',b.title+' · 第 '+version+' 版'+(b.latest>version?' · 已有新版':'')))
         if(b.latest){
@@ -450,13 +482,15 @@ async function showProject(item,resume=false,action){
                 read(section,hit.nextOffset):read(hit.nextSection)))
             }catch{passage.textContent='资料或位置有变动，请重新打开核对。'}
           }
+          for(const hit of r.kit?.hits??[])if(hit.uid===uid&&hit.topic===topic)
+            row.append(button('定位 · '+hit.text,()=>read(hit.section,hit.offset)))
           row.append(button('阅读',()=>read(b.reading?.section??1,b.reading?.offset)),passage)
           row.append(button('移出项目',()=>changeStudy('removeProjectBook',{uid,topic,expectedRevision})))
           row.append(button(b.excerpts?'停止模型摘录':'允许本项目模型摘录',()=>add(!b.excerpts)))
         }else row.append(button('加入 · 仅本机',()=>add(false)),button('加入并允许模型摘录',()=>add(true)))
         resources.append(row)
       }
-      const [label,query]=field('按学习主题查找','text',r.topic)
+      const [label,query]=field('按主题查找资料','text',r.topic)
       const search=()=>{if(query.value.trim())refreshShelf(query.value.trim())}
       query.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();search()}}
       resources.append(label,button('查找',search))
@@ -614,7 +648,7 @@ async function showProject(item,resume=false,action){
       return
     }
     const intent=!editing&&projectCommand(prompt,jumping)
-    if(!editing&&/^(?:打开|查看)?(?:项目资料库?|课程与资料|复习安排)[。！!]?$/u.test(prompt)){
+    if(!editing&&/^(?:(?:打开|查看)?(?:项目资料库?|课程与资料|复习安排|项目准备)|看看准备|准备得怎么样了?)[。！!？?]?$/u.test(prompt)){
       if(jumping)toggleJump()
       else{input.value='';remember()}
       shelf.open=true
@@ -668,6 +702,7 @@ async function showProject(item,resume=false,action){
         if(r.status==='saved')box.append(render({kind:'decision',prompt}))
         rule.textContent=prompt?'当前约定 · '+prompt:'暂无约定'
         edit()
+        refreshShelf()
       }else{
         pins.clear()
         box.append(render({prompt,answer:r.text,skill:r.skill,uid:r.uid,route:r.route}))

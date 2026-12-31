@@ -15,7 +15,7 @@ import {dailyTurn} from '../core/continuity.mjs'
 import {materialQuery,materialRef} from '../modules/library.mjs'
 import {recall,recallDaily,preview,wantsFresh,keys,noteRecall} from './recall.mjs'
 import {idleIndex} from './idle.mjs'
-import {projectIdle} from './project-idle.mjs'
+import {projectIdle,combinedQueue} from './project-idle.mjs'
 import {classifyImage} from './classify-image.mjs'
 import {inferRecall,resolveRecall} from './semantic-recall.mjs'
 import {semanticBudget} from '../semantic-budget.mjs'
@@ -66,6 +66,7 @@ const schema={
   lastProject:z.object({}).strict(),
   ignorePractice:z.object({project:uid,uid}).strict(),
   projectShelf:z.object({project:uid,topic:line.max(120).refine(allowed).optional()}).strict(),
+  projectKit:z.object({project:uid,revision:version,grant:uid.optional(),enabled:z.boolean(),topic:line.max(60).refine(allowed).optional()}).strict(),
   projectPrepare:z.object({project:uid,revision:version,enabled:z.boolean(),year:z.string().regex(/^20\d\d$/).optional(),
     degree:z.enum(['本科','硕士','博士','专科','研究生']).optional()}).strict(),
   projectPassage:materialRef.extend({project:uid,linkRevision:version,expectedRevision:z.number().int().nonnegative()}),
@@ -178,7 +179,7 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
     return refs.flatMap(ref=>history(ref).filter(r=>r.layer===ref.layer&&r.version===ref.version))
   }
   const idle=review?{touch(){},close:async()=>{}}:idleIndex(store.visual,()=>busy||runner.active(),12000,undefined,demo||transport?undefined:{infer:classifyImage,budget})
-  const planning=review||demo||transport?null:projectIdle(store.projectReady,()=>busy||runner.active()||!!importer||!!pending)
+  const planning=review||demo||transport?null:projectIdle(combinedQueue(store.projectReady,store.projectKit),()=>busy||runner.active()||!!importer||!!pending)
   function confirm(message){
     if(closed || pending || !deliver) return false
     return new Promise(resolve=>{
@@ -275,9 +276,14 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
     if(action==='ignorePractice')return store.projectMemory.ignorePractice(q)
     if(action==='projectShelf'){
       const shelf=store.projectStudy.shelf(q)
-      if(!shelf.selected)return shelf
+      if(!shelf.selected)return shelf.books?{...shelf,kit:store.projectKit.summary(q.project)}:shelf
       const preparation=store.projectReady.summary(q.project)
       return {...shelf,preparation,audit:store.projectReady.audit(q.project,preparation.exam)}
+    }
+    if(action==='projectKit'){
+      const result=store.projectKit.enable(q)
+      planning?.touch()
+      return result
     }
     if(action==='projectPrepare'){
       const result=store.projectReady.enable(q)
@@ -301,6 +307,7 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
       const {confirmed,...link}=q
       const previous=store.access.epoch()
       const result=action==='projectBook'?store.projects.attach(link):store.projects.detach(link)
+      planning?.touch()
       return {...result,previous,epoch:store.access.epoch()}
     }
     if(action==='detachExploration'){
@@ -313,7 +320,11 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
     if(action==='withdrawNote')return store.projectMemory.withdraw(q)
     if(action==='projectHistory')return store.projectMemory.history(q)
     if(action==='projectDraft')return store.projectMemory.saveDraft(q)
-    if(action==='projectDecision')return store.projectMemory.decide(q)
+    if(action==='projectDecision'){
+      const result=store.projectMemory.decide(q)
+      planning?.touch()
+      return result
+    }
     if(action==='projectAsk'){
       if(recordingIntent(q.text)==='pause'){
         store.access.pause(true)
@@ -539,6 +550,7 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
       if(times.status)return times
       const result=old?store.localDaily.edit({uid:q.uid,expectedVersion:q.version,...times,...(q.title?{title:q.title}:{})})
         :store.localDaily.create({category:'task',title:q.title,...times})
+      planning?.touch()
       if(!old?.remindAt&&!times.remindAt)return result
       if(demo)return {...result,background:'demo'}
       return withWorker(store,result,dataDir,workspace)
@@ -554,6 +566,7 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
       if(q.day && item.remindAt && item.due!==item.remindAt) return {status:'clarify_reminder'}
       if(q.day && item.remindAt && Date.parse(patch.due)<=Date.now()) return {status:'invalid_request'}
       const result=store.localDaily.edit({uid:q.uid,expectedVersion:q.version,...patch})
+      planning?.touch()
       return item.remindAt && !demo?withWorker(store,result,dataDir,workspace):result
     }
     if(busy) return {error:'请先处理当前对话。'}
@@ -666,6 +679,7 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
     try{
       closeSync(openSync(file,'a'))
       watcher=watch(file,{persistent:false},()=>{
+        planning?.touch()
         clearTimeout(timer)
         timer=setTimeout(signal,120)
       })
