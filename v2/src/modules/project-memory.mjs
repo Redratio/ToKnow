@@ -79,6 +79,12 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
       return title?outputs.versions(p.id,epoch,after,title):outputs.list(p.id,epoch,after)
     })
   }
+  function tabs(ids){
+    return view(()=>({items:ids.flatMap(id=>{
+      const p=active(id)
+      return p?[{uid:p.uid,name:p.name,workspace:p.workspace,state:'active'}]:[]
+    })}))
+  }
   function history(input){
     const q=projectHistory.parse(input)
     return view(()=>{
@@ -87,7 +93,11 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
       const rows=sql("SELECT id,uid,created,kind,prompt,answer,route,output_title AS outputTitle,output_state AS outputState,CASE WHEN progress_guess=1 THEN progress_left END AS proposed,json_extract(practice,'$.part.node') AS skill FROM project_log WHERE project=? AND id<? ORDER BY id DESC LIMIT 9")
         .all(p.id,q.before??Number.MAX_SAFE_INTEGER)
       for(const row of rows)if(row.route)row.route=JSON.parse(row.route)
-      return {head:latest(p.id),revision:p.revision,priority:!!p.priority,...(!q.before?{draft:draft(p.id),name:p.name,workspace:p.workspace}:{}),
+      const book=!q.before&&sql('WITH recent AS (SELECT * FROM project_reading WHERE project=? ORDER BY touched DESC LIMIT 16) '+
+        'SELECT o.id,o.uid FROM recent r JOIN project_books b ON b.project=r.project AND b.book=r.book AND b.topic=r.topic AND b.edition=r.edition '+
+        'JOIN available o ON o.id=r.book WHERE b.enabled=1 ORDER BY r.touched DESC').all(p.id)
+        .find(o=>policy.guard.permitted(o.id,undefined,'reference'))
+      return {head:latest(p.id),revision:p.revision,priority:!!p.priority,...(!q.before?{draft:draft(p.id),name:p.name,workspace:p.workspace,...(book?{lastBook:book.uid}:{})}:{}),
         exploration:q.before?undefined:directory.explorationFor(p.id),
         decision:decision(p.id)?.prompt??'',items:rows.slice(0,8),before:rows.length>8?rows[7].id:null}
     })
@@ -391,6 +401,6 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
       return result
     })
   }
-  return {snapshot,valid,commit,report,ignorePractice,history,results,reviews,saveDraft,decide,overview,lastProject,note,notes,withdraw,prioritize,
+  return {snapshot,valid,commit,report,ignorePractice,history,results,reviews,saveDraft,decide,overview,lastProject,tabs,note,notes,withdraw,prioritize,
     exists:()=>!policy.guard.paused()&&!!sql("SELECT 1 FROM project_nodes WHERE kind='project' LIMIT 1").get()}
 }

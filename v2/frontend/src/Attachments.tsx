@@ -88,7 +88,7 @@ export function Reader({source,close,cite}:{source:Ref,close:()=>void,cite?:(r:R
     <button disabled={!history.length} onClick={()=>{set(history.at(-1)!);trail(history.slice(0,-1))}}><Icon icon={ArrowLeft}/>上一段</button>
     {cite&&page?.canQuote&&<button onClick={()=>cite(ref)}>引用提问</button>}
     {(page?.nextOffset!=null||page?.nextSection)&&<button onClick={()=>{
-      trail([...history,ref]);set({...ref,section:page.nextOffset!=null?ref.section:ref.section+1,offset:page.nextOffset})
+      trail([...history,ref]);set({...ref,section:page.nextOffset!=null?ref.section:page.nextSection!,offset:page.nextOffset??undefined})
     }}>下一段<Icon icon={ArrowRight}/></button>}
   </Overlay>
 }

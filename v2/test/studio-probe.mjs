@@ -120,7 +120,7 @@ async function check(wc,{root,empty,demo}){
   await click('.switch')
   await click('.pin')
   await click('.entry')
-  await until('!!document.querySelector(".talk")')
+  await until('!!document.querySelector(".scene textarea")')
   await type('项目草稿')
   await click('.entry:nth-of-type(3)')
   await until(value+'===""')

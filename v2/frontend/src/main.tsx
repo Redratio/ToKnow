@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react'
+import {lazy,Suspense,useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {ArrowUp,CalendarDays,ChevronDown,CircleCheck,Expand,Focus,Maximize2,PanelLeft,Plus,Settings2,Sparkles,X,ArrowLeft,NotebookPen} from 'lucide'
 import {Sky} from './Sky'
@@ -6,19 +6,22 @@ import {Paperclip,Square} from 'lucide'
 import {Message} from './Message'
 import {Gallery,Importer,Overlay,Reader,pictures} from './Attachments'
 import {follow,interrupted,stop} from './stream'
-import {Recovery,projectCheckpoint,studyKey,locator,original,recentTurns,rememberTurns} from './recovery'
+import {Recovery,studyKey,locator,original,recentTurns,rememberTurns} from './recovery'
 import type {Picture,Ref} from './desk'
 import {Icon,Landing,Projects,useClock} from './parts'
-import {day,request,saved,scoped,watchAgenda,type Home,type Project,type Study,type Turn,type List,type History} from './desk'
+import {day,request,saved,watchAgenda,type Home,type Project,type Study,type Turn,type List} from './desk'
 import '@fontsource/barlow-condensed/latin-500.css'
 import './theme.css'
+import {activate,rooms,resetRooms,storedIds,type Room} from './rooms'
+import './scene.css'
+const ProjectScene=lazy(()=>import('./ProjectScene').then(m=>({default:m.ProjectScene})))
 
 function usePreference(name:string){
   const key='studio.'+name
   const [enabled,set]=useState(()=>localStorage.getItem(key)==='1')
   return [enabled,()=>{localStorage.setItem(key,enabled?'0':'1');set(!enabled)}] as const
 }
-type View={kind:'home'|'chat'}|{kind:'study',study:Study}|{kind:'project',p:Project,history:History}
+type View={kind:'home'|'chat'}|{kind:'study',study:Study}|{kind:'project',room:Room}
 type Panel='projects'|'agenda'|'settings'|'add'|null
 type Mode='对话'|'随手记'|'今天待办'
 function Studio(){
@@ -51,7 +54,16 @@ function Studio(){
   const input=useRef<HTMLTextAreaElement>(null),end=useRef<HTMLDivElement>(null)
   const navigation=useRef(0),generation=useRef(0)
   const [wide,resize]=useState(()=>innerWidth>=980)
-  const project=view.kind==='project'?view.p:undefined
+  const room=view.kind==='project'?view.room:undefined
+  const project=room?.project
+  const [tabs,setTabs]=useState<Project[]>([])
+  const [returnTo,remember]=useState<Project>()
+  const [,redraw]=useState(0)
+  useEffect(()=>{
+    const change=()=>redraw(n=>n+1)
+    window.addEventListener('studio-project-change',change)
+    return ()=>window.removeEventListener('studio-project-change',change)
+  },[])
   const study=view.kind==='study'?view.study:undefined
   const scope=project?.uid??(study?studyKey(study):'global')
   const slot=mode==='对话'?scope:mode
@@ -94,7 +106,7 @@ function Studio(){
       const data=await request<Home>('home',{day:day(new Date())})
       if(stamp!==generation.current)return
       show(data)
-      if(data.paused){edit({});update({});attach({});quote({});record([]);read(undefined);importFile(undefined);recent(undefined);go({kind:'home'});return}
+      if(data.paused){resetRooms();setTabs([]);remember(undefined);edit({});update({});attach({});quote({});record([]);read(undefined);importFile(undefined);recent(undefined);go({kind:'home'});return}
       if(!restoring.current){
         restoring.current=true
         await recover(data).catch(fail)
@@ -111,6 +123,16 @@ function Studio(){
   },[today])
   async function recover(data:Home){
     const ticket=interrupted()
+    const ids=storedIds(),active=sessionStorage.getItem('studio.active')
+    if(ids.length){
+      const labels=await request<List>('projectTabs',{ids})
+      if(navigation.current===0){
+        setTabs(labels.items)
+        const selected=labels.items.find(p=>p.uid===active)
+        if(selected)await open(selected)
+        for(const p of labels.items)if(p.uid!==active&&interrupted(p.uid))void activate(p.uid).catch(fail)
+      }
+    }
     const s=await recovery.load(),d=s.draft
     const matching=d?.topic&&data.study?.topic===d.topic&&d.version===data.study.version?data.study:undefined
     const dest=matching?studyKey(matching):'global'
@@ -120,7 +142,7 @@ function Studio(){
         edit(old=>({...old,[dest]:old[dest]??d.text}))
         attach(old=>({...old,[dest]:old[dest]??d.images}))
         quote(old=>({...old,[dest]:d.citation}))
-        if(matching&&!ticket)go({kind:'study',study:matching})
+        if(matching&&!ticket&&navigation.current===0)go({kind:'study',study:matching})
       }
     }
     const anchor=sessionStorage.getItem('studio.last')
@@ -131,14 +153,9 @@ function Studio(){
       }
       return
     }
-    const target=ticket.project??(ticket.lesson&&data.study?studyKey(data.study):'global')
-    const projectId=ticket.project
-    if(projectId){
-      const h=await scoped<History&{name:string}>(projectId,'projectHistory')
-      if(!h.items)throw Error('原项目已不可用。')
-      await open({uid:projectId,name:h.name,state:'active'})
-    }else if(ticket.lesson&&!matching&&!data.study)throw Error('原练习已不可用。')
-    else go(ticket.lesson?{kind:'study',study:matching??data.study!}:{kind:'chat'})
+    const target=ticket.lesson&&data.study?studyKey(data.study):'global'
+    if(ticket.lesson&&!matching&&!data.study)throw Error('原练习已不可用。')
+    if(navigation.current===0)go(ticket.lesson?{kind:'study',study:matching??data.study!}:{kind:'chat'})
     const stamp=navigation.current
     wait(target);sendIn(target);paint('')
     try{
@@ -146,16 +163,9 @@ function Studio(){
       if(previous.length)update(old=>({...old,[target]:previous}))
       const result=await follow(ticket,undefined,paint)
       if(result.checkpointRevision)recovery.advance(result.checkpointRevision,result.uid)
-      if(!ticket.lesson&&!projectId&&result.uid&&result.checkpointRevision&&stamp===navigation.current)
+      if(!ticket.lesson&&!active&&result.uid&&result.checkpointRevision&&stamp===navigation.current)
         rememberTurns(previous,result.uid)
-      if(projectId){
-        if(stamp===navigation.current){
-          const h=await scoped<History&{name:string}>(projectId,'projectHistory')
-          if(!h.items)return
-          edit(old=>({...old,[target]:h.draft?.value??''}))
-          await open({uid:projectId,name:h.name,state:'active'})
-        }
-      }else if(result.text){
+      if(result.text){
         const turn=result.uid?await original(result.uid):{prompt:d?.text??'',answer:result.text,pictures:d?.images}
         update(old=>({...old,[target]:[...previous.filter(t=>t.uid!==turn.uid),turn]}))
         if(result.checkpointRevision&&result.checkpointRevision>=s.revision){
@@ -187,6 +197,13 @@ function Studio(){
         else if(mode!=='对话')choose('对话')
         else say('')
       }
+      if(document.querySelector('dialog[open]'))return
+      if(e.altKey&&e.code==='KeyG'){e.preventDefault();jump()}
+      if(e.altKey&&e.code==='Backquote'&&tabs.length>1){
+        e.preventDefault()
+        const index=tabs.findIndex(t=>t.uid===project?.uid)
+        void open(tabs[(index+1)%tabs.length])
+      }
       if(e.altKey&&e.code==='KeyP'){e.preventDefault();projects()}
       if(e.altKey&&e.code==='KeyI'){e.preventDefault();pop(null);immerse(!quiet)}
     }
@@ -199,7 +216,19 @@ function Studio(){
     if(pinned){document.querySelector<HTMLInputElement>('.projects input')?.focus();pop(null)}
     else pop(panel==='projects'?null:'projects')
   }
+  function jump(){
+    if(!project&&returnTo){void open(returnTo);return}
+    if(project)remember(project)
+    go({kind:'chat'})
+  }
   function go(v:View){
+    if(v.kind==='project'){
+      sessionStorage.setItem('studio.active',v.room.uid)
+      remember(undefined)
+    }else{
+      sessionStorage.removeItem('studio.active')
+      if(v.kind!=='chat')remember(undefined)
+    }
     if(v.kind!=='chat'){sessionStorage.removeItem('studio.last');sessionStorage.removeItem('studio.chain')}
     void recovery.flush()
     navigation.current++;pop(null);inspect(false);choose('对话');say('');setView(v)
@@ -208,13 +237,30 @@ function Studio(){
   async function open(p:Project){
     const stamp=++navigation.current
     try{
-      const history=await scoped<History>(p.uid,'projectHistory')
+      const next=await activate(p.uid)
       if(stamp!==navigation.current)return
-      if(!history.items)throw Error('项目已不可用。')
-      update(old=>({...old,[p.uid]:history.items.reverse()}))
-      edit(old=>({...old,[p.uid]:old[p.uid]??history.draft?.value??''}))
-      go({kind:'project',p,history})
+      setTabs(old=>{
+        const list=old.filter(t=>t.uid!==p.uid)
+        list.splice(old.some(t=>t.uid===p.uid)?old.findIndex(t=>t.uid===p.uid):list.length,0,next.project)
+        if(list.length>6)list.splice(list.findIndex(t=>!rooms.get(t.uid)?.busy&&t.uid!==p.uid),1)
+        sessionStorage.setItem('studio.projects',JSON.stringify(list.map(t=>t.uid)))
+        return list
+      })
+      next.unread=false
+      go({kind:'project',room:next})
     }catch(e){if(stamp===navigation.current)fail(e)}
+  }
+  function dismiss(p:Project){
+    const target=rooms.get(p.uid)
+    if(target?.busy||target?.dirty){say(target.busy?'项目仍在回复，可以先切走。':'草稿尚未保存，请稍后再关闭。');return}
+    const next=tabs.filter(t=>t.uid!==p.uid)
+    setTabs(next)
+    sessionStorage.setItem('studio.projects',JSON.stringify(next.map(t=>t.uid)))
+    if(returnTo?.uid===p.uid)remember(undefined)
+    if(project?.uid===p.uid){
+      if(next.length)void open(next.at(-1)!)
+      else go({kind:'home'})
+    }
   }
   function resume(){
     if(home?.study)go({kind:'study',study:home.study})
@@ -239,12 +285,10 @@ function Studio(){
     if(home?.demo)throw Error('演示不连接模型。可以用 ＋ 记一笔、添加待办，或打开练习保存思路。')
     if(landing){pop(null);setView({kind:'chat'})}
     const stamp=navigation.current
-    const data=view.kind==='project'
-      ?{text,head:view.history.head,since:0,draftRevision:await projectCheckpoint(view.p.uid,view.history,value)}
-      :{text,topic:study?.topic,version:study?.version,images:images.map(p=>p.url),material:citation&&locator(citation),
+    const data={text,topic:study?.topic,version:study?.version,images:images.map(p=>p.url),material:citation&&locator(citation),
         visibleTurns:turns.slice(-6).flatMap(t=>t.uid?[t.uid]:[]),
         submitted:await recovery.submit(snapshot())}
-    const send=(payload:object)=>follow({id:crypto.randomUUID(),project:project?.uid,lesson:!!study},payload,paint)
+    const send=(payload:object)=>follow({id:crypto.randomUUID(),lesson:!!study},payload,paint)
     sendIn(scope);paint('');stick.current=true
     let result
     try{
@@ -265,7 +309,6 @@ function Studio(){
     if(!project&&!result.checkpointRevision&&result.archive!=='incomplete'&&!result.privateMode&&!result.once)
       await recovery.submit({...snapshot('',[]),citation:undefined})
     if(stamp===navigation.current){
-      if(project&&result.archive==='saved')await open(project)
       if(result.archive&&result.archive!=='saved')say('回复尚未归档，请保留本页。')
     }else done((project?.name??study?.topic??'全局助手')+' 已回复')
     void refresh()
@@ -289,6 +332,17 @@ function Studio(){
         <path d="M0 6 32 0 12 14Z" fill="#9cfaff"/><path d="M12 14 32 0 8 30Z" fill="#338aff"/>
         <path d="M15 15 32 0 26 24Z" fill="#44e7fa"/></svg>ToKnow</button>
       <button className="switch" title="项目 Alt+P" onClick={projects}><Icon icon={PanelLeft}/>项目<Icon icon={ChevronDown} size={14}/></button>
+      {(tabs.length>1||(!project&&tabs.length>0))&&<div className="spaces">
+        {tabs.map(t=>{
+          const r=rooms.get(t.uid)
+          const same=tabs.some(v=>v.uid!==t.uid&&v.name===t.name)
+          const label=same&&t.workspace?t.workspace+' / '+t.name:t.name
+          return <div key={t.uid} aria-current={project?.uid===t.uid}>
+            <button title={label} onClick={()=>void open(t)}>{(r?.busy||r?.unread)&&<i className={r.busy?'working':''}/>}<span>{label}</span></button>
+            <button className="dismiss" title="收起项目" onClick={()=>dismiss(t)}><Icon icon={X} size={13}/></button>
+          </div>
+        })}
+      </div>}
       <div className="fill"/>
       {home.demo&&<small className="demo">本机演示</small>}
       <button title="今日安排与活动" onClick={()=>pop('agenda')}><Icon icon={CalendarDays} size={20}/></button>
@@ -298,8 +352,10 @@ function Studio(){
     <div className={pinned?'body pinned':'body'}>
       {panel&&<button className="mask" aria-label="关闭浮层" onClick={()=>pop(null)}/>}
       {(pinned||panel==='projects')&&<Projects pin={pin} toggle={()=>{togglePin();pop(null)}} close={()=>{if(pinned)togglePin();pop(null)}}
-        active={project?.uid} open={open} global={()=>go({kind:'chat'})}/>}
-      <main onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();void addFiles([...e.dataTransfer.files])}}>
+        active={project?.uid} open={open} global={jump}/>}
+      {room?<Suspense fallback={<main>正在打开项目…</main>}>
+        <ProjectScene key={room.uid} room={room} back={back} global={jump} projects={projects} demo={home.demo}/>
+      </Suspense>:<main onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();void addFiles([...e.dataTransfer.files])}}>
         {landing?<Landing now={now} home={home} last={last} resume={resume} agenda={()=>pop('agenda')} focus={()=>input.current?.focus()}/>:
           <article key={scope} onScroll={e=>{
             const a=e.currentTarget
@@ -307,7 +363,8 @@ function Studio(){
             scrolled(!stick.current)
           }}>
             <div className="threadHead"><button onClick={back}><Icon icon={ArrowLeft} size={16}/>首页</button>
-              <h1>{project?.name??study?.node??study?.topic??'全局助手'}</h1>
+              <h1>{study?.node??study?.topic??'全局助手'}</h1>
+              {returnTo&&<button className="original" onClick={jump} title="回到项目 Alt+G">返回 {returnTo.name}</button>}
               {recentPictures&&<button className="original" aria-expanded={reference} onClick={()=>inspect(!reference)}>
                 {reference?'收起图片':'看原图'}</button>}
               {reference&&recentPictures&&<div className="reference"><Gallery items={recentPictures}/></div>}
@@ -350,7 +407,7 @@ function Studio(){
           {panel==='add'&&<aside className="quick">{(['随手记','今天待办'] as const).map(m=>
             <button key={m} onClick={()=>{choose(m);pop(null);input.current?.focus()}}><Icon icon={m==='随手记'?NotebookPen:CalendarDays}/>{m}</button>)}</aside>}
         </div>
-      </main>
+      </main>}
       {preview&&<Overlay close={()=>previewing(false)}><small>发送前预览 · 仅本机</small><Message text={value}/></Overlay>}
       {book&&<Importer file={book} study={home.study} close={()=>importFile(undefined)}
         insert={text=>{importFile(undefined);if(text.length+value.length+1>16000)say('文件过长，请导入阅读。');else change([value,text].filter(Boolean).join('\n'))}}
@@ -363,6 +420,7 @@ function Studio(){
           quote(old=>({...old,[target]:ref}));go({kind:'study',study:s})
         }
       }:undefined}/>}
+      {room&&notice&&<button className="roomNotice" role="status" onClick={()=>say('')}>{notice}</button>}
       {(panel==='agenda'||panel==='settings')&&<aside className="right">
         <header><b>{panel==='agenda'?'今日安排':'设置'}</b><button title="关闭" onClick={()=>pop(null)}><Icon icon={X}/></button></header>
         {panel==='agenda'?<>
@@ -370,7 +428,7 @@ function Studio(){
             saved(await request('edit',{uid:t.uid,version:t.version,done:true}));await refresh()
           })}><Icon icon={CircleCheck} size={17}/><strong>{t.time}</strong>{t.title}</button>)}
           {!home.tasks.length&&<small>今天没有安排。</small>}
-          <button onClick={()=>{choose('今天待办');pop(null);input.current?.focus()}}><Icon icon={Plus}/>今天待办</button>
+          <button onClick={()=>{if(project)jump();choose('今天待办');pop(null);input.current?.focus()}}><Icon icon={Plus}/>今天待办</button>
           {(pending||activity.length>0)&&<><header><b>本次活动</b></header>
             {pending&&<small>正在处理…</small>}
             {activity.map((item,i)=><small key={i}>{item}</small>)}</>}

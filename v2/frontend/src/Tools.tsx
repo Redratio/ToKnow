@@ -1,0 +1,169 @@
+import {useEffect,useRef,useState} from 'react'
+import {ArrowLeft,ArrowRight,X} from 'lucide'
+import {scoped,type Turn} from './desk'
+import {Icon} from './parts'
+import {Message} from './Message'
+import type {Room} from './rooms'
+
+type Mark={revision:number,section:number,offset:number}
+type Book={title:string,uid:string,topic:string,version:number,revision:number,latest?:number,excerpts?:boolean,reading?:Mark}
+type Page={quote:string,heading?:string,revision?:number,offset:number,nextOffset?:number,nextSection?:number}
+type Shelf={books:Book[],loose:Book[],outputs?:{title:string,state:string}[],lesson?:{node?:string,due?:boolean}}
+type Props={room:Room}
+const label={shelf:'项目资料',notes:'项目想法',book:'阅读',output:'成果版本',preview:'实时预览',closed:''}
+
+function Preview({value}:{value:string}){
+  const [text,set]=useState(value)
+  useEffect(()=>{
+    const timer=setTimeout(()=>set(value),150)
+    return ()=>clearTimeout(timer)
+  },[value])
+  return <div className="toolscroll"><Message text={text||'在对话框输入公式或 Markdown，即可在这里预览。'}/></div>
+}
+
+export function Tools({room}:Props){
+  const tool=room.position.tool
+  const [shelf,set]=useState<Shelf>()
+  const [book,select]=useState<Book>()
+  const picked=useRef<Book|undefined>(undefined)
+  const [notes,list]=useState<{body:string}[]>()
+  const [outputs,versions]=useState<Turn[]>()
+  const [query,search]=useState('')
+  const [filter,find]=useState('')
+  const [error,warn]=useState('')
+  const [refresh,tick]=useState(0)
+  useEffect(()=>{
+    let live=true
+    warn('')
+    if(tool==='preview'||tool==='closed'||(tool==='book'&&book&&book.uid===room.position.book))return
+    async function load(){
+      if(tool==='notes'){
+        const r=await scoped<{items:{body:string}[]}>(room.uid,'projectNotes')
+        if(live)list(r.items)
+      }else if(tool==='output'){
+        const r=await scoped<{items:Turn[]}>(room.uid,'projectOutput',{title:room.title})
+        if(live)versions(r.items)
+      }else{
+        const r=await scoped<Shelf>(room.uid,'projectShelf',{topic:filter||undefined})
+        if(!live)return
+        if(!r.books)throw Error('资料已变化，请重新打开。')
+        set(r)
+        if(tool==='book'){
+          const b=r.books.find(item=>item.uid===room.position.book)
+          if(b)select(old=>old?.uid===b.uid&&old.version===b.version&&old.revision===b.revision?old:b)
+          else room.tool('shelf')
+        }
+      }
+    }
+    void load().catch(e=>{if(live)warn(e.message)})
+    return ()=>{live=false}
+  },[room,tool,filter,refresh,room.history.head])
+  async function add(b:Book){
+    try{
+      await room.flush()
+      if(room.dirty||room.busy)throw Error('请先处理草稿或等待当前回复。')
+      const {uid,topic,version,revision}=b
+      const r=await scoped<{status:string,previous:number,epoch:number}>(room.uid,'projectBook',
+        {uid,topic,version,expectedRevision:revision,confirmed:true,excerpts:false})
+      if(r.status!=='saved')throw Error('未加入，资料或权限已变更。')
+      if(room.history.draft.epoch===r.previous)room.history.draft.epoch=r.epoch
+      select(undefined);room.remember({book:uid,top:0});room.tool('book');tick(n=>n+1)
+    }catch(e){warn((e as Error).message)}
+  }
+  if(tool==='closed')return null
+  return <aside className={tool==='preview'?'toolbox previewPane':'toolbox'}>
+    <header>{tool!=='shelf'&&<button title="返回资料" onClick={()=>room.tool('shelf')}><Icon icon={ArrowLeft} size={17}/></button>}
+      <b>{label[tool]}</b><button title="收起工具" onClick={()=>room.tool('closed')}><Icon icon={X}/></button></header>
+    {error&&<p role="alert">{error}</p>}
+    {tool==='preview'&&<Preview value={room.cursor.value}/>}
+    {tool==='notes'&&<Ideas room={room} notes={notes} reload={()=>tick(n=>n+1)}/>}
+    {tool==='output'&&<div className="toolscroll"><h3>{room.title}</h3>
+      {outputs?.map((v,i)=>i?<details key={i}><summary>较早版本 · {i}</summary><Message text={v.answer}/></details>:<Message key={i} text={v.answer}/>)}
+      {outputs?.length===0&&<small>该成果已不可用。</small>}</div>}
+    {tool==='book'&&book&&<Passage key={book.uid+book.version} room={room} book={book} explicit={picked.current===book}/>}
+    {tool==='shelf'&&<div className="toolscroll shelf">
+      {shelf?.lesson?.node&&<small>{shelf.lesson.due?'复习':'接下来'} · {shelf.lesson.node}</small>}
+      <button onClick={()=>room.tool('notes')}>项目想法</button>
+      {room.cursor.value&&<button onClick={()=>room.tool('preview')}>实时预览</button>}
+      {shelf?.outputs?.map(o=><button key={o.title} onClick={()=>{versions(undefined);room.title=o.title;room.tool('output')}}>{o.title}<small>{o.state==='accepted'?'已采用':'草稿'}</small></button>)}
+      <h3>已关联资料</h3>
+      {shelf?.books.map(b=><button key={b.uid+b.topic} className="book" onClick={()=>{
+        picked.current=b;select(b);room.remember({book:b.uid,top:0});room.tool('book')
+      }}>{b.title}<small>{b.reading?'第 '+b.reading.section+' 节':'开始阅读'} · {b.excerpts?'已授权摘录':'仅本机'}</small></button>)}
+      {shelf?.books.length===0&&<p>暂无关联资料。可以按主题从本机库中选择。</p>}
+      <label><input placeholder="按主题查找资料" value={query} maxLength={120} onChange={e=>search(e.target.value)}
+        onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing)find(query.trim())}}/>
+        <button onClick={()=>find(query.trim())}>查找</button></label>
+      {shelf?.loose.map(b=><button key={b.uid} disabled={room.busy} onClick={()=>void add(b)}>{b.title}<small>加入 · 仅本机</small></button>)}
+    </div>}
+  </aside>
+}
+
+function Ideas({room,notes,reload}:Props&{notes?:{body:string}[],reload:()=>void}){
+  const [value,set]=useState(room.idea)
+  const [busy,wait]=useState(false)
+  const [error,warn]=useState('')
+  async function save(){
+    wait(true)
+    try{
+      const result=await scoped(room.uid,'projectNote',{revision:room.history.revision,requestId:crypto.randomUUID(),text:value.trim()})
+      if(result.status!=='saved')throw Error('未保存，请核对项目或权限。')
+      room.idea='';set('');reload()
+    }catch(e){warn((e as Error).message)}finally{wait(false)}
+  }
+  return <div className="toolscroll">
+    <textarea rows={3} maxLength={2000} disabled={busy} value={value} placeholder="记在这个项目里…" onChange={e=>{room.idea=e.target.value;set(room.idea)}}/>
+    <button disabled={busy||!value.trim()} onClick={save}>记下想法</button>
+    {error&&<p>{error}</p>}{notes?.map((n,i)=><p key={i}>{n.body}</p>)}
+  </div>
+}
+
+function Passage({room,book,explicit}:Props&{book:Book,explicit:boolean}){
+  const [page,show]=useState<Page>()
+  const [error,warn]=useState('')
+  const [busy,wait]=useState(false)
+  const [stack,set]=useState<Mark[]>([])
+  const body=useRef<HTMLDivElement>(null)
+  const seq=useRef(0)
+  const mark=book.reading
+  async function load(section:number,offset?:number,preview=false,back=false){
+    const token=++seq.current
+    wait(true);warn('')
+    try{
+      const {topic,uid,version,revision}=book
+      const ref={topic,uid,version,section,offset}
+      const r=preview?await scoped<Page>(room.uid,'projectPreview',ref):
+        await scoped<Page>(room.uid,'projectPassage',{...ref,linkRevision:revision,expectedRevision:mark?.revision??0})
+      if(seq.current!==token)return
+      if(!r.quote)throw Error('资料版本或阅读位置已变化，请返回资料重新打开。')
+      offset=r.offset
+      if(!preview){
+        if(mark&&(mark.section!==section||mark.offset!==offset))set(back?stack.slice(0,-1):[...stack.slice(-31),mark])
+        room.history.lastBook=uid
+        book.reading={section,offset,revision:r.revision!}
+      }
+      const same=preview&&room.position.edition===version&&room.position.section===section&&room.position.offset===offset
+      room.remember({book:uid,edition:version,section,offset,top:same?room.position.top:0})
+      show(r)
+    }catch(e){if(seq.current===token)warn((e as Error).message)}
+    finally{if(seq.current===token)wait(false)}
+  }
+  useEffect(()=>{
+    void load(mark?.section??1,mark?.offset,!!mark&&(!explicit||room.history.lastBook===book.uid))
+    return ()=>{seq.current++}
+  },[book.uid,book.version])
+  useEffect(()=>{if(body.current)body.current.scrollTop=room.position.top??0},[page])
+  return <>
+    <h3>{book.title}</h3>
+    <small>第 {book.version} 版 · {book.excerpts?'允许本项目摘录':'仅本机阅读'}{book.latest!>book.version?' · 已有新版':''}</small>
+    {error&&<p role="alert">{error}</p>}
+    <div ref={body} className="toolscroll passage" onScroll={e=>{room.position.top=e.currentTarget.scrollTop}}>
+      <h3>{page?.heading}</h3><p>{page?.quote.replace(/^#{1,6}[ \t]+([^\r\n]+)\r?\n/, (line,title)=>title.trim()===page.heading? '':line)}</p>
+    </div>
+    <footer><button title="上一段" disabled={busy||!mark||(!stack.length&&mark.section<=1&&!mark.offset)}
+      onClick={()=>{const last=stack.at(-1);void load(last?.section??Math.max(1,mark!.section-1),last?.offset,false,true)}}><Icon icon={ArrowLeft}/></button>
+      <small>第 {mark?.section??1} 节</small>
+      <button title="下一段" disabled={busy||(!page?.nextSection&&page?.nextOffset==null)}
+        onClick={()=>void load(page?.nextOffset!=null?mark!.section:page!.nextSection!,page?.nextOffset??undefined)}><Icon icon={ArrowRight}/></button></footer>
+  </>
+}

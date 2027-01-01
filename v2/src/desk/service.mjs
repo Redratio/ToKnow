@@ -66,6 +66,7 @@ const schema={
   createProject:z.object({name:line.max(120).refine(allowed),confirmed:z.literal(true),exploration:uid.optional()}).strict(),
   projectHistory,projectDecision,projectAsk,projectNote,withdrawNote,projectDraft,projectNotes:projectHistory,
   lastProject:z.object({}).strict(),
+  projectTabs:z.object({ids:z.array(uid).max(6)}).strict(),
   ignorePractice:z.object({project:uid,uid}).strict(),
   projectShelf:z.object({project:uid,topic:line.max(120).refine(allowed).optional()}).strict(),
   projectOutput:z.object({project:uid,title:line.max(42).refine(allowed)}).strict(),
@@ -278,6 +279,7 @@ export function desk(dataDir,{demo=false,review=false,transport,onStage,backupNo
       return r.bytes?{url:imageInput(Buffer.from(r.bytes)).url}:{status:'skipped'}
     }
     if(action==='lastProject')return store.projectMemory.lastProject()
+    if(action==='projectTabs')return store.projectMemory.tabs(q.ids)
     if(action==='ignorePractice')return store.projectMemory.ignorePractice(q)
     if(action==='projectOutput')return {items:store.projectMemory.results(q.project,q.title)}
     if(action==='projectKit'){
@@ -294,9 +296,10 @@ export function desk(dataDir,{demo=false,review=false,transport,onStage,backupNo
       const {project,linkRevision,expectedRevision,...ref}=q
       const hit=store.projects.local(project).read(ref)
       if(!hit.quote)return {status:'skipped'}
-      if(action==='projectPreview')return {section:hit.section,heading:hit.heading,quote:hit.quote,nextOffset:hit.nextOffset,nextSection:hit.nextSection}
+      const passage={section:hit.section,offset:hit.offset,heading:hit.heading,quote:hit.quote,nextOffset:hit.nextOffset,nextSection:hit.nextSection}
+      if(action==='projectPreview')return passage
       const result=store.projects.checkpoint(q)
-      if(result.revision)return {...result,section:hit.section,heading:hit.heading,quote:hit.quote,nextOffset:hit.nextOffset,nextSection:hit.nextSection}
+      if(result.revision)return {...result,...passage}
       return result
     }
     if(action==='projectCourse'){

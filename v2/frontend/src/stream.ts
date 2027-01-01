@@ -1,13 +1,17 @@
 import {key,request,type Result} from './desk'
 
 type Ticket={id:string,project?:string,lesson?:boolean}
-const name='studio.turn'
-export function interrupted():Ticket|undefined{
-  try{return JSON.parse(sessionStorage.getItem(name)??'null')??undefined}catch{return}
+const channel=(project?:string)=>project?'studio.turn.'+project:'studio.turn'
+export function interrupted(project?:string):Ticket|undefined{
+  try{
+    const ticket=JSON.parse(sessionStorage.getItem(channel(project))??'null')
+    return ticket?.project===project?ticket??undefined:undefined
+  }catch{return}
 }
 
 export async function follow(ticket:Ticket,data:object|undefined,paint:(text:string)=>void){
   const {id,project}=ticket
+  const name=channel(project)
   sessionStorage.setItem(name,JSON.stringify(ticket))
   let text='',timer:number|undefined
   async function receive(action:string):Promise<Result>{
@@ -43,12 +47,12 @@ export async function follow(ticket:Ticket,data:object|undefined,paint:(text:str
       await new Promise(ok=>setTimeout(ok,450))
       result=await receive('resume')
     }
-    if(interrupted()?.id===id)sessionStorage.removeItem(name)
+    if(interrupted(project)?.id===id)sessionStorage.removeItem(name)
     if(result.error)throw Error(result.error)
     return result
   }finally{clearTimeout(timer)}
 }
-export async function stop(){
-  const ticket=interrupted()
+export async function stop(project?:string){
+  const ticket=interrupted(project)
   if(ticket)await request('studioTurn',{id:ticket.id,project:ticket.project,action:'stop'})
 }

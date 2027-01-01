@@ -32,9 +32,8 @@ if(demo){
   for(const [title,t] of [['去图书馆取书','10:30'],['打印报名回执','15:00'],['整理电路笔记','']])
     store.daily.create({category:'task',title,due:day+(t?'T'+t+':00+08:00':'')})
   const topic='国家电网二批电工类考试',name='节点电压法'
-  if(studio){
-    for(const name of [topic,'样机交付','摄影练习'])store.projects.create({kind:'project',name})
-  }
+  const exam=studio&&store.projects.create({kind:'project',name:topic}).uid
+  if(studio)for(const name of ['样机交付','摄影练习'])store.projects.create({kind:'project',name})
   const {default:sharp}=await import('sharp')
   const bytes=await sharp(Buffer.from('<svg width="480" height="300"><rect width="480" height="300" fill="white"/><path stroke="#175acb" stroke-width="5" fill="none" d="M40 40H440V260H40Z M40 145H440 M160 40V260 M320 40V260"/></svg>')).png().toBuffer()
   const digest=fingerprint(bytes)
@@ -45,6 +44,11 @@ if(demo){
   const nextExercise='节点 B 的电压保持在 12 V。节点 A 经 3 Ω 电阻接 B，经 6 Ω 电阻接地。两条支路都以从 A 流出为正。请列出节点 A 的电流方程，并说明理由。'
   const {uid}=store.library.put({key:'sample',topics:[topic],title:'电路基础 · 演示节选',source:'模拟题稿',format:'markdown',share:true,
     body:'# 节点电压法\n'+nextExercise+'\n\n# 练习记录\n下次练习先让我自己判断电流方向。'})
+  if(exam){
+    const ref={project:exam,topic,uid,version:1}
+    store.projects.attach({...ref,expectedRevision:0,excerpts:false})
+    store.projects.checkpoint({...ref,section:1,expectedRevision:0,linkRevision:1})
+  }
   store.save(operation({topic,expectedVersion:0,basis:'self_report',assistance:'unknown',attempt:'想先学节点电压法',
     citations:[{uid,version:1,section:1,role:'nextExercise',kind:'reference',quote:nextExercise}],
     course:{scope:'模拟练习',nodes:[{name}],sources:[]},nextExercise}))

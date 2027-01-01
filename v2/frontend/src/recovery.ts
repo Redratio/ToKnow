@@ -1,4 +1,4 @@
-import {request,scoped,type Ref,type Picture,type Study,type History,type Turn} from './desk'
+import {request,type Ref,type Picture,type Study,type Turn} from './desk'
 
 export type Snapshot={text:string,images:Picture[],topic?:string,version?:number,citation?:Ref,reader?:Ref,omitRecall?:boolean}
 type State={revision:number,draft?:Snapshot,last?:{uid:string},picture?:{uid:string},restricted?:boolean,unavailable?:boolean}
@@ -88,12 +88,4 @@ export class Recovery{
       return {...meta,revision:r.revision}
     }
   }
-}
-
-export async function projectCheckpoint(uid:string,history:History,value:string){
-  const {epoch,revision}=history.draft
-  const r=await scoped<{status:string,revision:number}>(uid,'projectDraft',{epoch,revision,value,start:value.length,end:value.length})
-  if(!['saved','unchanged','blocked'].includes(r.status))throw Error('项目草稿已变化，未覆盖。请核对后再发。')
-  history.draft={epoch,revision:r.revision,value:r.status==='blocked'?'':value}
-  return r.revision
 }
