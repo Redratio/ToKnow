@@ -1,0 +1,28 @@
+.workbench,.redline{overflow-wrap:anywhere;font-size:14px;line-height:1.7;font-variant-numeric:tabular-nums}
+.workActions,.ledger>div:nth-child(2){display:flex;align-items:center;justify-content:space-between;gap:8px}
+.workActions{margin:8px 0}
+.workActions button,.workbench .take,.redline summary{color:var(--light);cursor:pointer}
+.workActions button{flex:none}
+.ledger{background:#eef5fc;color:#153355;padding:16px;border-top:4px solid #41d8f4;position:relative}
+.ledger:before{content:"";position:absolute;top:0;left:0;right:0;height:6px;background:repeating-linear-gradient(90deg,#91b6cd 0 1px,transparent 1px 12px)}
+.ledger strong{font:500 36px var(--num);color:#103364;white-space:normal;min-width:0}
+.ledger>div:nth-child(2){flex-wrap:wrap}
+.ledger button{color:#194caa;border-top:1px solid #bfd5e8;border-radius:0;width:100%;margin-top:8px;padding:8px 0 0;text-align:left;display:block}
+.ledger button:focus-visible{outline-color:#194caa}
+.workbench table{width:100%;table-layout:fixed;text-align:right;border-collapse:collapse}
+.workbench tr{border-bottom:1px solid var(--line)}
+.workbench th,.workbench td{padding:8px 3px;font-weight:400}
+.workbench th,.workbench small,.clearWork{color:var(--muted);font-size:13px}
+.workbench table small,.workbench del{display:block}
+.workbench tr[aria-current=true]{color:var(--light)}
+.workbench tr>:first-child{text-align:left;width:31%}
+.workbench input{width:100%;min-width:0;color:inherit;background:#142f53;border:0;border-bottom:1px solid #40658b;text-align:right;padding:5px 3px;font:inherit}
+.workbench .take,.clearWork{display:block;margin:12px 0;padding:6px 0;text-align:left}
+.redline{margin:12px 0;white-space:pre-wrap}
+.redline ins,.redline del{display:block;margin:5px 0;padding:6px 10px;border-left:3px solid;text-decoration:none}
+.redline ins{background:#093942;color:#87efe1}
+.redline del{background:#40293c;color:#ffbfba}
+.redline ins:before{content:"+　"}
+.redline del:before{content:"−　"}
+.redline details summary{color:var(--muted)}
+.scene .toolbox .revise{margin:6px 0}

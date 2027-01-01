@@ -53,6 +53,15 @@ export function ProjectScene({room,back,projects,global,demo,navigate}:{room:Roo
   },[room,busy,h.head])
   function add(files:File[]){
     if(!files.length||busy||room.staging)return
+    if(files.some(f=>/\.csv$/i.test(f.name))||files.length===2&&files.every(f=>/\.(txt|md)$/i.test(f.name))){
+      const title=tool==='output'?room.title:undefined
+      room.staging=true
+      room.notify()
+      void import('./work').then(m=>m.prepare(files,title)).then(work=>{
+        room.work=work;room.message='';room.tool('work')
+      }).catch(report).finally(()=>{room.staging=false;room.notify()})
+      return
+    }
     if(files.length===1&&/\.(md|txt|pdf)$/i.test(files[0].name)){
       if(!files[0].size||files[0].size>128*1024*1024)return report(Error('请选用不超过 128 MB 的非空文件。'))
       setFile(files[0])
@@ -177,6 +186,7 @@ export function ProjectScene({room,back,projects,global,demo,navigate}:{room:Roo
         {h.items.slice().reverse().map((t,i)=><div key={t.uid??h.items.length-i}>
           {t.prompt.includes('$')?<div className="mine"><Block text={t.prompt}/></div>:<p className="mine">{t.prompt}</p>}
           {t.answer&&<Message text={t.answer}/>}
+          {t.outputTitle&&<button className="experiment" onClick={()=>{room.title=t.outputTitle;room.tool('output')}}>查看成果 · {t.outputTitle} ↗</button>}
           {t.uid&&inputs(t,position.sent).ac&&(position.states?.some(s=>s.turn===t.uid&&s.kind==='ac')||!position.views?.some(v=>v.answer===t.uid&&v.mode==='ac'))&&
             <button className="experiment" onClick={()=>launch(t.uid!,'ac')}>交流实验 ↗</button>}
           {t.uid&&inputs(t,position.sent).sheet&&(position.states?.some(s=>s.turn===t.uid&&s.kind==='sheet')||!position.views?.some(v=>v.answer===t.uid&&v.mode==='sheet'))&&
@@ -196,10 +206,10 @@ export function ProjectScene({room,back,projects,global,demo,navigate}:{room:Roo
             <button onClick={()=>void room.reconcile(true).catch(report)}>保留我的版本</button></>:
             <button onClick={()=>{room.message='';room.notify()}}><Icon icon={X} size={15}/></button>}</div>}
         <div className="composer">
-          <input hidden ref={picker} type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,.pdf,.md,.txt"
+          <input hidden ref={picker} type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,.pdf,.md,.txt,.csv"
             onChange={e=>{add([...(e.target.files??[])]);e.target.value=''}}/>
           {!busy&&<Gallery items={room.photos} remove={i=>void room.stage([],i)}/>}
-          {room.staging?<small>正在本机整理图片…</small>:!!room.photos.length&&<small>{busy?'本轮附图':'发送时仅随本轮附图 · 本机临时保留'}</small>}
+          {room.staging?<small>正在本机整理文件…</small>:!!room.photos.length&&<small>{busy?'本轮附图':'发送时仅随本轮附图 · 本机临时保留'}</small>}
           <textarea ref={editor} rows={1} aria-label="输入内容" maxLength={16000} value={busy?'':cursor.value}
             readOnly={busy} placeholder={busy?'可以切到其他项目，回复会在这里继续…':'聊聊这个项目…'}
             onPaste={e=>{if(e.clipboardData.files.length){e.preventDefault();add([...e.clipboardData.files])}}}
@@ -207,7 +217,7 @@ export function ProjectScene({room,back,projects,global,demo,navigate}:{room:Roo
             onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();if(ready)submit()}}}/>
           <footer>
             <button title="全局助手 Alt+G" onClick={global}><Icon icon={PanelsTopLeft} size={18}/></button>
-            <button title="添加图片或资料" disabled={busy||room.staging} onClick={()=>picker.current?.click()}><Icon icon={Paperclip} size={17}/></button>
+            <button title="添加图片或资料 · 可对照两份文本或分析 CSV" disabled={busy||room.staging} onClick={()=>picker.current?.click()}><Icon icon={Paperclip} size={17}/></button>
             <button className="context" onClick={projects}><span>{h.name}</span><Icon icon={ChevronDown} size={14}/></button>
             <div className="fill"/>
             {!busy&&!room.photos.length&&tool==='book'&&room.reader&&<button className="linkControls" aria-pressed={!room.omitControls}

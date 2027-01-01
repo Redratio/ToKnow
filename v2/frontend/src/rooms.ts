@@ -3,7 +3,7 @@ import {pictures} from './Attachments'
 import type {Activity,Move} from './activities'
 import {follow,interrupted} from './stream'
 
-export type Tool='closed'|'shelf'|'book'|'notes'|'output'|'preview'|'image'|'activity'
+export type Tool='closed'|'shelf'|'book'|'notes'|'output'|'preview'|'image'|'activity'|'work'
 export type Cursor={value:string,start:number,end:number}
 export type Spot={key:string,start:number,length:number,open:boolean,state?:Activity}
 export type Reader={passage:Ref&{length:number,linkRevision:number,figure?:boolean},state?:Activity,apply:(v:ToolView)=>void,clearFigure:()=>void}
@@ -64,6 +64,17 @@ export class Room{
   cursor:Cursor
   position:Position
   title?:string
+  // Local comparisons never enter sessionStorage, attachments or model context.
+  work?:import('./work').Work
+  appendDraft(line:string){
+    const value=[this.cursor.value,line].filter(Boolean).join('\n')
+    if(this.busy||this.conflict||value.length>16000){
+      this.message='未加入，请检查草稿长度、冲突或等待回复。';this.notify();return
+    }
+    this.edit({value,start:value.length,end:value.length})
+    if(innerWidth<960)this.tool('closed')
+    requestAnimationFrame(()=>document.querySelector<HTMLTextAreaElement>('.scene main textarea')?.focus())
+  }
   photos:Picture[]=[]
   staging=false
   omitControls=false
@@ -109,7 +120,7 @@ export class Room{
     const p=this.position
     const previous=tool==='activity'&&p.tool==='activity'?p.previous:
       (automatic||tool==='activity')&&tool!==p.tool?p.tool:undefined
-    if(tool==='closed'&&p.previous)tool=p.previous
+    if(tool==='closed'&&p.previous&&(p.previous!=='work'||this.work))tool=p.previous
     const output=tool==='output'?this.history.items.find(t=>t.outputTitle===this.title)?.uid:p.output
     this.remember({tool,previous,output,muted:!automatic,controls:(p.controls??0)+1})
     this.notify()
@@ -284,7 +295,9 @@ export class Room{
       if(this.position.tool==='image'||this.position.tool==='preview'&&!this.cursor.value)this.tool('closed')
       if(allow&&r.archive==='saved'&&r.head===this.history.head&&this.position.tool==='closed')
         this.remember({offer:this.history.items[0]?.uid})
-      if(r.outputTitle&&this.position.tool==='closed'&&!this.position.muted&&innerWidth>920){
+      if(r.outputTitle&&this.position.tool==='work'&&stable&&this.work?.title===r.outputTitle&&innerWidth>920){
+        this.title=r.outputTitle;this.tool('output',true)
+      }else if(r.outputTitle&&this.position.tool==='closed'&&!this.position.muted&&innerWidth>920){
         this.title=r.outputTitle;this.tool('output',true)
       }
       this.position.muted=false

@@ -1,4 +1,4 @@
-import {Component,Suspense,useEffect,useReducer,useRef,useState,type ReactNode} from 'react'
+import {Component,lazy,Suspense,useEffect,useReducer,useRef,useState,type ReactNode} from 'react'
 import {catalog,inputs,valid} from './activities'
 import {ArrowLeft,ArrowRight,X} from 'lucide'
 import {scoped,type Turn} from './desk'
@@ -12,7 +12,9 @@ export type Book={title:string,uid:string,topic:string,version:number,revision:n
 export type Page={quote:string,heading?:string,revision?:number,section:number,offset:number,nextOffset?:number,nextSection?:number,page?:number,hasImage?:boolean,canQuote?:boolean}
 type Shelf={books:Book[],loose:Book[],outputs?:{title:string,state:string}[],lesson?:{node?:string,due?:boolean}}
 type Props={room:Room}
-const label={shelf:'项目资料',notes:'项目想法',book:'阅读',output:'成果版本',preview:'实时预览',image:'对照图片',activity:'本轮工具',closed:''}
+const label={shelf:'项目资料',notes:'项目想法',book:'阅读',output:'成果版本',preview:'实时预览',image:'对照图片',activity:'本轮工具',closed:'',work:'本机对照'}
+const Workbench=lazy(()=>import('./Workbench'))
+const Changes=lazy(()=>import('./Workbench').then(m=>({default:m.Changes})))
 
 class ToolBoundary extends Component<{children:ReactNode}>{
   state={failed:false}
@@ -63,7 +65,8 @@ export function Tools({room}:Props){
   const [book,select]=useState<Book>()
   const picked=useRef<Book|undefined>(undefined)
   const [notes,list]=useState<{body:string}[]>()
-  const [outputs,versions]=useState<Turn[]>()
+  const [result,versions]=useState<{title:string,head:number,items:Turn[]}>()
+  const outputs=result&&result.title===room.title&&result.head===room.history.head?result.items:undefined
   const [query,search]=useState('')
   const [filter,find]=useState('')
   const [error,warn]=useState('')
@@ -71,14 +74,15 @@ export function Tools({room}:Props){
   useEffect(()=>{
     let live=true
     warn('')
-    if(tool==='activity'||tool==='preview'||tool==='image'||tool==='closed'||(tool==='book'&&book&&book.uid===room.position.book))return
+    if(tool==='work'||tool==='activity'||tool==='preview'||tool==='image'||tool==='closed'||(tool==='book'&&book&&book.uid===room.position.book))return
     async function load(){
       if(tool==='notes'){
         const r=await scoped<{items:{body:string}[]}>(room.uid,'projectNotes')
         if(live)list(r.items)
       }else if(tool==='output'){
-        const r=await scoped<{items:Turn[]}>(room.uid,'projectOutput',{title:room.title})
-        if(live)versions(r.items)
+        const title=room.title!,head=room.history.head
+        const r=await scoped<{items:Turn[]}>(room.uid,'projectOutput',{title})
+        if(live)versions({title,head,items:r.items})
       }else if(tool==='book'){
         const r=await scoped<{items?:Book[]}>(room.uid,'projectReader',{book:room.position.book})
         if(!live)return
@@ -111,6 +115,7 @@ export function Tools({room}:Props){
     <header>{tool!=='shelf'&&<button title="返回资料" onClick={()=>room.tool('shelf')}><Icon icon={ArrowLeft} size={17}/></button>}
       <b>{tool==='activity'&&room.position.activity&&Object.hasOwn(catalog,room.position.activity.kind)?catalog[room.position.activity.kind].title:label[tool]}</b><button title="收起工具" onClick={()=>room.tool('closed')}><Icon icon={X}/></button></header>
     {tool==='activity'&&<ActivityView room={room}/>}
+    {tool==='work'&&room.work&&<ToolBoundary><Suspense fallback={<small>正在比较…</small>}><Workbench room={room} work={room.work}/></Suspense></ToolBoundary>}
     {error&&<p role="alert">{error}</p>}
     {tool==='preview'&&<Preview value={room.cursor.value}/>}
     {tool==='image'&&<div className="toolscroll compare">
@@ -120,12 +125,15 @@ export function Tools({room}:Props){
     </div>}
     {tool==='notes'&&<Ideas room={room} notes={notes} reload={()=>tick(n=>n+1)}/>}
     {tool==='output'&&<div className="toolscroll"><h3>{room.title}</h3>
+      {!!outputs?.length&&<button className="experiment revise" disabled={room.busy} onClick={()=>room.appendDraft('请修订「'+room.title+'」，保留其余内容，给出完整新版。修改要求：')}>修改这份成果 ↗</button>}
+      {outputs&&outputs.length>1&&<Suspense fallback={null}><Changes a={outputs[1].answer} b={outputs[0].answer} compact/></Suspense>}
       {outputs?.map((v,i)=>i?<details key={i}><summary>较早版本 · {i}</summary><Message text={v.answer}/></details>:<Message key={i} text={v.answer}/>)}
       {outputs?.length===0&&<small>该成果已不可用。</small>}</div>}
     {tool==='book'&&book&&book.uid===room.position.book&&<Passage key={book.uid+book.version} room={room} book={book} explicit={picked.current===book}/>}
     {tool==='shelf'&&<div className="toolscroll shelf">
       {shelf?.lesson?.node&&<small>{shelf.lesson.due?'复习':'接下来'} · {shelf.lesson.node}</small>}
       <button onClick={()=>room.tool('notes')}>项目想法</button>
+      {room.work&&<button onClick={()=>room.tool('work')}>继续本机对照<small>仅本次打开</small></button>}
       {room.photos.length>0&&<button onClick={()=>room.tool('image')}>对照图片</button>}
       {room.cursor.value&&<button onClick={()=>room.tool('preview')}>实时预览</button>}
       {shelf?.outputs?.map(o=><button key={o.title} onClick={()=>{versions(undefined);room.title=o.title;room.tool('output')}}>{o.title}<small>{o.state==='accepted'?'已采用':'草稿'}</small></button>)}
