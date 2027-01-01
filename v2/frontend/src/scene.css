@@ -3,6 +3,9 @@
 .scene .threadHead{background:#081730}
 .scene .dock{margin-bottom:clamp(16px,4vh,46px)}
 .scene .context{max-width:50%}
+.scene .experiment{font-size:14px;color:var(--light);margin:-8px 12px 12px 0;padding:6px 0}
+.scene div.mine{margin-block:16px}
+.scene div.mine p{margin:0}
 .startHere{margin-top:12vh;text-align:center;color:var(--muted)}
 .startHere button{color:var(--light)}
 .draftStatus{display:flex;gap:6px;align-items:center;padding:6px 10px;flex-wrap:wrap;border-radius:8px}

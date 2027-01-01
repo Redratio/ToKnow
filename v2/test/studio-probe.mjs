@@ -79,6 +79,16 @@ async function check(wc,{root,empty,demo}){
     await click('.primary')
     await until(value+'.includes("流出为正")')
     await shot('practice',1120,760)
+    await click('.switch')
+    await until('!!document.querySelector(".entry")')
+    await read('[...document.querySelectorAll(".entry")].find(e=>e.textContent.includes("电工类")).click()')
+    await until('!!document.querySelector(".passage")')
+    await click('.experiment')
+    await until('document.querySelector(".balance output")?.textContent==="16 V"')
+    await click('.balance .ruler button')
+    await until('document.querySelector(".balance output")?.textContent==="8 V"')
+    await click('[title="收起工具"]')
+    await until('!!document.querySelector(".passage")')
     return
   }
   if(empty){

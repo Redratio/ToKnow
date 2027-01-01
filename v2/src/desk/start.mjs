@@ -48,6 +48,9 @@ if(demo){
     const ref={project:exam,topic,uid,version:1}
     store.projects.attach({...ref,expectedRevision:0,excerpts:false})
     store.projects.checkpoint({...ref,section:1,expectedRevision:0,linkRevision:1})
+      const prompt='独立试题 Q-73。节点 A 经 3 Ω 接 18 V，经 6 Ω 接地。2 A 电流源流入 A。反向后会发生什么？'
+      const ticket=store.projectMemory.snapshot({project:exam,text:prompt,head:0,since:0})
+      store.projectMemory.commit(ticket,prompt,'原条件下，流出节点的两路电阻电流之和等于注入电流。\n\\[\\frac{U_A-18}{3}+\\frac{U_A}{6}=2\\Rightarrow U_A=16\\,\\mathrm{V}\\]\n点击下方「调整电流方向」，试试反向或拖动滑块。')
   }
   store.save(operation({topic,expectedVersion:0,basis:'self_report',assistance:'unknown',attempt:'想先学节点电压法',
     citations:[{uid,version:1,section:1,role:'nextExercise',kind:'reference',quote:nextExercise}],

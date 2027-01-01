@@ -1,4 +1,5 @@
-import {useEffect,useRef,useState} from 'react'
+import {Component,Suspense,useEffect,useReducer,useRef,useState,type ReactNode} from 'react'
+import {catalog,inputs,valid} from './activities'
 import {ArrowLeft,ArrowRight,X} from 'lucide'
 import {scoped,type Turn} from './desk'
 import {Icon} from './parts'
@@ -10,7 +11,41 @@ type Book={title:string,uid:string,topic:string,version:number,revision:number,l
 type Page={quote:string,heading?:string,revision?:number,offset:number,nextOffset?:number,nextSection?:number}
 type Shelf={books:Book[],loose:Book[],outputs?:{title:string,state:string}[],lesson?:{node?:string,due?:boolean}}
 type Props={room:Room}
-const label={shelf:'项目资料',notes:'项目想法',book:'阅读',output:'成果版本',preview:'实时预览',image:'对照图片',closed:''}
+const label={shelf:'项目资料',notes:'项目想法',book:'阅读',output:'成果版本',preview:'实时预览',image:'对照图片',activity:'本轮工具',closed:''}
+
+class ToolBoundary extends Component<{children:ReactNode}>{
+  state={failed:false}
+  static getDerivedStateFromError(){return {failed:true}}
+  render(){return this.state.failed?<p role="alert">工具暂不可用，可以继续查看原回答。</p>:this.props.children}
+}
+
+function ActivityView({room}:Props){
+  const [,redraw]=useReducer(n=>n+1,0)
+  const s=room.position.activity
+  const source=room.history.items.find(t=>t.uid&&t.uid===s?.turn)
+  const data=source&&inputs(source,room.position.sent)
+  if(!data||!valid(s,data))return <small>原对话不在当前记录中或工具已换版，请从原回答重新打开。</small>
+  const Panel=catalog[s.kind].Panel
+  function insert(line:string){
+    const {value,end}=room.cursor
+    const text=value.slice(0,end)+line+value.slice(end)
+    if(room.busy||room.conflict||text.length>16000){
+      room.message='当前无法插入，请先检查草稿长度、冲突或等待回复。';room.notify();return
+    }
+    const at=end+line.length
+    room.edit({value:text,start:at,end:at})
+    requestAnimationFrame(()=>{
+      if(room.position.activity!==s||room.cursor.value!==text)return
+      const field=document.querySelector<HTMLTextAreaElement>('.scene main textarea')
+      if(field?.value===text){field.focus();field.setSelectionRange(at,at)}
+    })
+  }
+  return <ToolBoundary key={s.kind+s.turn}><Suspense fallback={<small>正在打开…</small>}>
+    <Panel inputs={data} state={s} project={room.uid} change={next=>{
+      if(next.kind===s.kind&&next.turn===s.turn&&valid(next,data)){room.adjust(next);redraw()}
+    }} insert={insert}/>
+  </Suspense></ToolBoundary>
+}
 
 function Preview({value}:{value:string}){
   const [text,set]=useState(value)
@@ -35,7 +70,7 @@ export function Tools({room}:Props){
   useEffect(()=>{
     let live=true
     warn('')
-    if(tool==='preview'||tool==='image'||tool==='closed'||(tool==='book'&&book&&book.uid===room.position.book))return
+    if(tool==='activity'||tool==='preview'||tool==='image'||tool==='closed'||(tool==='book'&&book&&book.uid===room.position.book))return
     async function load(){
       if(tool==='notes'){
         const r=await scoped<{items:{body:string}[]}>(room.uid,'projectNotes')
@@ -73,7 +108,8 @@ export function Tools({room}:Props){
   if(tool==='closed')return null
   return <aside className={tool==='preview'?'toolbox previewPane':'toolbox'}>
     <header>{tool!=='shelf'&&<button title="返回资料" onClick={()=>room.tool('shelf')}><Icon icon={ArrowLeft} size={17}/></button>}
-      <b>{label[tool]}</b><button title="收起工具" onClick={()=>room.tool('closed')}><Icon icon={X}/></button></header>
+      <b>{tool==='activity'&&room.position.activity&&Object.hasOwn(catalog,room.position.activity.kind)?catalog[room.position.activity.kind].title:label[tool]}</b><button title="收起工具" onClick={()=>room.tool('closed')}><Icon icon={X}/></button></header>
+    {tool==='activity'&&<ActivityView room={room}/>}
     {error&&<p role="alert">{error}</p>}
     {tool==='preview'&&<Preview value={room.cursor.value}/>}
     {tool==='image'&&<div className="toolscroll compare">

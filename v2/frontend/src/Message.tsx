@@ -2,7 +2,7 @@ import {memo,useEffect,useState} from 'react'
 import {Copy,Check} from 'lucide'
 import {Icon} from './parts'
 
-const Block=memo(function Block({text}:{text:string}){
+export const Block=memo(function Block({text}:{text:string}){
   const [html,set]=useState('')
   useEffect(()=>{
     let live=true

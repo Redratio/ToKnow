@@ -1,0 +1,15 @@
+.meter{margin:20px 0;color:#123157;background:#eef5fc;border-top:4px solid #41d8f4;padding:14px}
+.meter svg{display:block;width:100%;max-height:27vh}
+.measure,.ruler,.scale{display:flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}
+.measure{border-top:1px solid #a8bbd1;margin-top:12px;padding-top:12px;flex-wrap:wrap}
+.measure output{font-size:32px;font-weight:600;letter-spacing:-.04em}
+.measure span:last-child{margin-left:auto;color:#a42c23}
+.ruler{justify-content:flex-end;flex-wrap:wrap}
+.ruler span{margin-right:auto}
+.ruler button{padding:8px;color:var(--light)}
+.ruler [aria-pressed=true]{border-bottom:2px solid currentColor}
+.balance input{accent-color:#62edfc;margin:8px 0;cursor:pointer}
+.scale{justify-content:space-between;color:var(--muted);font-size:13px}
+.balance .useResult{display:block;color:var(--light);padding:14px 0;margin-top:12px;border-top:1px solid var(--line);border-radius:0;width:100%}
+.lens img{display:block;width:100%;max-width:none}
+.lens .zoom1{width:150%}.lens .zoom2{width:200%}.lens .zoom3{width:250%}

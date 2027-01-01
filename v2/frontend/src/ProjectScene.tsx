@@ -2,25 +2,14 @@ import {lazy,Suspense,useEffect,useLayoutEffect,useRef,useState,useSyncExternalS
 import {ArrowLeft,ArrowUp,BookOpen,ChevronDown,PanelsTopLeft,Paperclip,Square,X} from 'lucide'
 import {Gallery,Importer} from './Attachments'
 import {Icon} from './parts'
-import {Message} from './Message'
-import {request,scoped,type History,type Picture} from './desk'
+import {Block,Message} from './Message'
+import {catalog,inputs,initial,valid,type ActivityId} from './activities'
+import {scoped,type History} from './desk'
 import {stop} from './stream'
 import type {Room} from './rooms'
 import './scene.css'
 
 const Tools=lazy(()=>import('./Tools').then(m=>({default:m.Tools})))
-
-function SentImages({project,id}:{project:string,id:string}){
-  const [items,set]=useState<Picture[]>()
-  const [loading,wait]=useState(false)
-  async function show(){
-    wait(true)
-    try{set((await request<{images?:Picture[]}>('readProjectImages',{project,id})).images??[])}
-    catch{set([])}finally{wait(false)}
-  }
-  return items?items.length?<Gallery items={items}/>:<small>本轮图片已不可用</small>:
-    <button className="original" disabled={loading} onClick={show}>{loading?'正在打开…':'查看本轮附图'}</button>
-}
 
 export function ProjectScene({room,back,projects,global,demo,navigate}:{room:Room,back:()=>void,projects:()=>void,global:()=>void,demo:boolean,navigate:(text:string)=>Promise<boolean>}){
   useSyncExternalStore(room.subscribe,room.snapshot)
@@ -32,6 +21,23 @@ export function ProjectScene({room,back,projects,global,demo,navigate}:{room:Roo
   const [loading,wait]=useState(false)
   const {history:h,cursor,position,busy}=room
   const tool=position.tool
+  function launch(turn:string,kind:ActivityId,auto=false){
+    const t=h.items.find(v=>v.uid===turn)
+    if(!t)return
+    const data=inputs(t,position.sent)
+    const prior=Array.isArray(position.states)?position.states.find(s=>s?.turn===turn&&s.kind===kind):undefined
+    const state=valid(prior,data)?prior:initial(t,kind)
+    if(valid(state,data))room.launch(state,auto)
+  }
+  useEffect(()=>{
+    if(!position.offer||busy)return
+    const t=h.items[0]?.uid===position.offer?h.items[0]:undefined
+    room.remember({offer:undefined})
+    if(!t?.uid||tool!=='closed'||cursor.value||!article.current||article.current.clientWidth<660||innerWidth<960)return
+    const data=inputs(t,position.sent)
+    if(data.circuit)launch(t.uid,'balance',true)
+    else if(data.image)launch(t.uid,'figure',true)
+  },[room,busy,h.head])
   function add(files:File[]){
     if(!files.length||busy||room.staging)return
     if(files.length===1&&/\.(md|txt|pdf)$/i.test(files[0].name)){
@@ -108,6 +114,14 @@ export function ProjectScene({room,back,projects,global,demo,navigate}:{room:Roo
   async function submit(){
     const text=cursor.value.trim()
     if(!room.photos.length){
+      const kind=/^(?:打开|看看|调出)?节点电压实验[。！!]?$/u.test(text)?'balance':
+        /^(?:打开|对照|查看)(?:上次的?)?(?:原图|题图)[。！!]?$/u.test(text)?'figure':undefined
+      if(kind){
+        const turn=h.items.find(t=>t.uid&&catalog[kind].available(inputs(t,position.sent)))
+        if(!turn?.uid){report(Error('最近的对话里没有可用的'+catalog[kind].title+'。'));return}
+        room.edit({value:'',start:0,end:0})
+        launch(turn.uid,kind);return
+      }
       const action=/^(?:打开|查看)?项目想法[。！!]?$/u.test(text)?'notes':
         /^(?:接着读|继续读|打开|查看)(?:上次的?)?(?:教材|讲义|资料)[。！!]?$/u.test(text)?
           (position.book||h.lastBook?'book':'shelf'):undefined
@@ -148,8 +162,10 @@ export function ProjectScene({room,back,projects,global,demo,navigate}:{room:Roo
           {tool==='closed'&&<button onClick={()=>room.tool(h.lastBook?'book':'shelf')}>{h.lastBook?'接着读':'查看资料'}</button>}
         </div>}
         {h.items.slice().reverse().map((t,i)=><div key={t.uid??h.items.length-i}>
-          {position.sent?.filter(p=>p.uid===t.uid).map(p=><SentImages key={p.id} project={room.uid} id={p.id}/>)}
-          <p className="mine">{t.prompt}</p>{t.answer&&<Message text={t.answer}/>}
+          {t.prompt.includes('$')?<div className="mine"><Block text={t.prompt}/></div>:<p className="mine">{t.prompt}</p>}
+          {t.answer&&<Message text={t.answer}/>}
+          {t.uid&&inputs(t,position.sent).circuit&&<button className="experiment" onClick={()=>launch(t.uid!,'balance')}>调整电流方向 ↗</button>}
+          {t.uid&&position.sent?.some(p=>p.uid===t.uid)&&<button className="experiment" onClick={()=>launch(t.uid!,'figure')}>对照原图 ↗</button>}
         </div>)}
         {busy&&<div className="live"><p className="mine">{cursor.value}</p><Message streaming text={room.stream||'正在等待回复…'}/></div>}
       </article>

@@ -1,16 +1,17 @@
 import {request,scoped,type History,type Project,type Turn,type Picture} from './desk'
 import {pictures} from './Attachments'
+import type {Activity} from './activities'
 import {follow,interrupted} from './stream'
 
-export type Tool='closed'|'shelf'|'book'|'notes'|'output'|'preview'|'image'
+export type Tool='closed'|'shelf'|'book'|'notes'|'output'|'preview'|'image'|'activity'
 export type Cursor={value:string,start:number,end:number}
-type Position={tool:Tool,book?:string,edition?:number,section?:number,offset?:number,top?:number,scroll?:number,head?:number,
-  imageSet?:string,index?:number,previous?:Tool,output?:string,muted?:boolean,sent?:{uid:string,id:string}[]}
+type Position={tool:Tool,offer?:string,book?:string,edition?:number,section?:number,offset?:number,top?:number,scroll?:number,head?:number,
+  activity?:Activity,states?:Activity[],imageSet?:string,index?:number,previous?:Tool,output?:string,muted?:boolean,sent?:{uid:string,id:string}[]}
 const key=(uid:string)=>'studio.position.'+uid
 function position(uid:string,h:History):Position{
   try{
     const p=JSON.parse(sessionStorage.getItem(key(uid))??'null')
-    if(p&&['closed','shelf','book','notes','preview','image','output'].includes(p.tool))return p
+    if(p&&['closed','shelf','book','notes','preview','image','output','activity'].includes(p.tool))return p
   }catch{ /* Discard malformed window hints. */ }
   return h.lastBook?{tool:'book',book:h.lastBook}:{tool:'closed'}
 }
@@ -71,6 +72,7 @@ export class Room{
   unread=false
   private saved:Cursor
   private timer?:number
+  private savingControls?:number
   private writing?:Promise<void>
   private listeners=new Set<()=>void>()
   private version=0
@@ -88,19 +90,32 @@ export class Room{
     this.version++
     for(const fn of this.listeners)fn()
   }
-  dispose(){this.disposed=true;clearTimeout(this.timer);this.listeners.clear()}
+  dispose(){this.disposed=true;clearTimeout(this.timer);clearTimeout(this.savingControls);this.listeners.clear()}
   remember(p:Partial<Position>){
     if(this.disposed)return
+    clearTimeout(this.savingControls)
     Object.assign(this.position,p)
     sessionStorage.setItem(key(this.uid),JSON.stringify(this.position))
   }
   tool(tool:Tool,automatic=false){
     const p=this.position
-    const previous=automatic&&tool!==p.tool?p.tool:undefined
+    const previous=tool==='activity'&&p.tool==='activity'?p.previous:
+      (automatic||tool==='activity')&&tool!==p.tool?p.tool:undefined
     if(tool==='closed'&&p.previous)tool=p.previous
     const output=tool==='output'?this.history.items.find(t=>t.outputTitle===this.title)?.uid:p.output
     this.remember({tool,previous,output,muted:!automatic})
     this.notify()
+  }
+  launch(activity:Activity,automatic=false){
+    this.position.activity=activity
+    this.tool('activity',automatic)
+  }
+  adjust(activity:Activity){
+    const states=Array.isArray(this.position.states)?this.position.states:[]
+    this.position.activity=activity
+    this.position.states=[...states.filter(s=>s&&(s.turn!==activity.turn||s.kind!==activity.kind)).slice(-7),activity]
+    clearTimeout(this.savingControls)
+    this.savingControls=window.setTimeout(()=>this.remember({}),140)
   }
   async restoreImages(){
     this.staging=true
@@ -215,7 +230,10 @@ export class Room{
         this.photos=[]
         this.remember({imageSet:undefined,index:undefined,sent})
       }
-      if(this.position.tool==='image'||this.position.tool==='preview'&&this.position.previous)this.tool('closed')
+      const allow=!this.position.muted||this.position.tool==='preview'
+      if(this.position.tool==='image'||this.position.tool==='preview'&&!this.cursor.value)this.tool('closed')
+      if(allow&&r.archive==='saved'&&r.head===this.history.head&&this.position.tool==='closed')
+        this.remember({offer:this.history.items[0]?.uid})
       if(r.outputTitle&&this.position.tool==='closed'&&!this.position.muted&&innerWidth>920){
         this.title=r.outputTitle;this.tool('output',true)
       }
