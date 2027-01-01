@@ -1,6 +1,8 @@
 import {activeProject,projectTasks} from './project-state.mjs'
 import {instrument,instrumentData,sheetData} from './instrument.mjs'
 import {acData} from '../core/ac.mjs'
+import {detect,tableText} from '../core/passage-tools.mjs'
+import {materialRef} from './library.mjs'
 import {randomUUID} from 'node:crypto'
 import {projectOutputs,titleOK} from './project-outputs.mjs'
 import {projectImpact} from './project-impact.mjs'
@@ -19,6 +21,8 @@ const counter=z.number().int().nonnegative().safe()
 export const projectDraft=z.object({project:uid,revision:counter,epoch:counter,value:z.string().max(16000),
   start:counter,end:counter}).strict().refine(q=>q.start<=q.end&&q.end<=q.value.length)
 export const projectAsk=scope.extend({text:z.string().trim().min(1).max(16000),
+  passage:materialRef.required().extend({length:counter.min(1).max(800),linkRevision:counter.min(1),figure:z.boolean().optional()}).optional(),
+  skipReading:z.boolean().optional(),
   instrument:instrument.optional(),
   canView:z.boolean().optional(),
   sessionUntil:counter.optional(),
@@ -197,23 +201,42 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
           if(row.practice==='{}'||row.output_checked||row.progress_subject||progressQuery.test(row.prompt)||sql('SELECT 1 FROM project_feedback WHERE turn=?').get(row.id))continue
           if(row.output_title||sql('SELECT 1 FROM project_log WHERE output_source=? LIMIT 1').get(row.id))continue
           if(row.epoch!==epoch||!safe(row.prompt)||!safe(row.answer))break
-          if(!q.citation&&(q.instrument?row.uid===q.instrument.turn:q.canView&&index===0)){
+          if(!q.passage&&!q.citation&&(q.instrument?row.uid===q.instrument.turn:q.canView&&index===0)){
             const info=instrumentData(row.answer,q.instrument,row.prompt)??(!q.instrument?acData(row.prompt):undefined)
             if(info){data.experiment=info;instrumentTurn=row.uid}
           }
           if(index<3)recent.unshift({question:clip(row.prompt,240),reply:clip(row.answer,400)})
         }
         if(recent.length)data.recent=recent
-        if(!q.citation&&(q.canView||q.instrument)){
+        if(!q.passage&&!q.citation&&(q.canView||q.instrument)){
           const current=sheetData(q.text)??acData(q.text)
           if(current){data.experiment=current;instrumentTurn=undefined}
         }
       }
-      if(q.citation){
+      if(q.passage&&!q.fresh){
+        if(!allowed||q.citation||q.skipReading)return skipped
+        const {length,linkRevision,figure,...ref}=q.passage
+        const link=directory.materials({project:p.uid,book:ref.uid,topic:ref.topic,limit:1}).items?.[0]
+        if(!link?.excerpts||link.revision!==linkRevision||link.version!==ref.version||figure&&!link.figures)return skipped
+        const hit=directory.forAssistant(p.uid).read(ref)
+        if(!hit.quote||hit.quote.length<length||figure&&!hit.page)return skipped
+        const text=hit.quote.slice(0,length)
+        if(!safe(text)||containsSecret(text))return skipped
+        data.reading=ref
+        data.selection={text,page:hit.page,figure:!!figure}
+        const {kind}=detect(text)
+        const state=q.instrument
+        if(state&&(state.turn!==ref.uid||state.kind!==kind))return skipped
+        if(kind==='ac')data.experiment=acData(text,state)
+        if(kind==='sheet')data.experiment=sheetData(tableText(text),state)
+        if(kind==='balance')data.experiment=instrumentData(text,state)
+        if(state&&!data.experiment)return skipped
+        instrumentTurn=ref.uid
+      }else if(q.citation){
         const ref=bridge.read({project:p.uid,uid:q.citation},'assistant').ref
         if(!ref||q.fresh)return skipped
         data.reading=ref
-      }else if(!q.fresh){
+      }else if(!q.fresh&&!q.skipReading){
         const r=directory.open({uid:p.uid}).resume
         if(r){
           const {topic,uid,version,section,offset}=r
@@ -244,7 +267,7 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
     return {status:'saved',head:row.lastInsertRowid}
   }
   function report(q){
-    if(q.fresh||q.citation||policy.guard.paused())return
+    if(q.fresh||q.citation||q.passage||policy.guard.paused())return
     if(q.project&&progressQuery.test(q.text)){
       return transaction(()=>{
         const p=active(q.project)

@@ -1,11 +1,14 @@
-import {request,scoped,type History,type Project,type Turn,type Picture,type ToolView} from './desk'
+import {request,scoped,type History,type Project,type Turn,type Picture,type ToolView,type Ref} from './desk'
 import {pictures} from './Attachments'
 import type {Activity,Move} from './activities'
 import {follow,interrupted} from './stream'
 
 export type Tool='closed'|'shelf'|'book'|'notes'|'output'|'preview'|'image'|'activity'
 export type Cursor={value:string,start:number,end:number}
+export type Spot={key:string,start:number,length:number,open:boolean,state?:Activity}
+export type Reader={passage:Ref&{length:number,linkRevision:number,figure?:boolean},state?:Activity,apply:(v:ToolView)=>void,clearFigure:()=>void}
 type Position={tool:Tool,offer?:string,book?:string,edition?:number,section?:number,offset?:number,top?:number,scroll?:number,head?:number,
+  spot?:Spot,
   controls?:number,views?:(ToolView&{answer:string})[],
   activity?:Activity,states?:Activity[],imageSet?:string,index?:number,previous?:Tool,output?:string,muted?:boolean,sent?:{uid:string,id:string}[]}
 const key=(uid:string)=>'studio.position.'+uid
@@ -65,6 +68,9 @@ export class Room{
   staging=false
   omitControls=false
   idea=''
+  reader?:Reader
+  localSpot?:Spot
+  readingTrials:Spot[]=[]
   busy=false
   dirty=false
   conflict=false
@@ -112,8 +118,8 @@ export class Room{
     this.position.activity=activity
     this.tool('activity',automatic)
   }
-  adjust(activity:Activity,action?:Move,replace=false){
-    const before=this.position.activity
+  adjust(activity:Activity,action?:Move,replace=false,spot?:Spot){
+    const before=spot?spot.state:this.position.activity
     if(before?.kind!==activity.kind||before.turn!==activity.turn)return
     if(activity.kind==='balance'&&before.step!==activity.step){
       const trace=[...(before.trace??[])]
@@ -122,6 +128,13 @@ export class Room{
       activity={...activity,trace:trace.slice(-5)}
     }
     this.position.controls=(this.position.controls??0)+1
+    if(spot){
+      spot.state=activity
+      if(this.reader)this.reader.state=activity
+      clearTimeout(this.savingControls)
+      this.savingControls=window.setTimeout(()=>this.remember({}),140)
+      return
+    }
     const states=Array.isArray(this.position.states)?this.position.states:[]
     this.position.activity=activity
     this.position.states=[...states.filter(s=>s&&(s.turn!==activity.turn||s.kind!==activity.kind)).slice(-7),activity]
@@ -129,10 +142,11 @@ export class Room{
     this.savingControls=window.setTimeout(()=>this.remember({}),140)
   }
   private context(){
-    const {tool,activity:s}=this.position
-    if(tool!=='activity'||this.omitControls||!s||this.photos.length||s.v!==1)return
+    const {tool}=this.position
+    const s=tool==='book'?this.reader?.state:this.position.activity
+    if((tool!=='activity'&&tool!=='book')||this.omitControls||!s||this.photos.length||s.v!==1)return
     const {kind,turn,v,step}=s
-    if(!this.history.items.slice(0,8).some(t=>t.uid===turn))return
+    if(tool!=='book'&&!this.history.items.slice(0,8).some(t=>t.uid===turn))return
     if(kind==='sheet')return {kind,turn,v,index:s.index,parts:s.parts,edits:s.edits}
     if(kind==='ac')return {kind,turn,v,index:s.index,parts:s.parts,values:s.values,before:s.before,sampleFrom:s.sampleFrom}
     return kind==='balance'?{kind,turn,v,step,plot:!!s.plot,trace:s.trace??[]}:{kind,turn,v,step,index:s.index}
@@ -225,6 +239,9 @@ export class Room{
     const text=this.cursor.value.trim()||(this.photos.length?'请帮我看看附图。':''),project=this.uid
     if(!text&&!resume)return
     const instrument=this.context(),controls=this.position.controls??0
+    const reading=this.position.tool==='book'
+    const reader=reading&&!this.omitControls&&!this.photos.length?this.reader:undefined
+    const passage=reader?.passage
     const canView=this.position.tool==='closed'&&!this.omitControls&&!this.photos.length
     this.busy=true;this.stream='';this.message='';this.notify()
     try{
@@ -232,7 +249,7 @@ export class Room{
       if(this.disposed||this.conflict||this.dirty)return
       const ticket=resume?interrupted(project):{id:crypto.randomUUID(),project,controls}
       if(!ticket)return
-      const r=await follow(ticket,resume?undefined:{text,instrument,canView,head:this.history.head,since:0,draftRevision:this.history.draft.revision,imageSet:this.position.imageSet},
+      const r=await follow(ticket,resume?undefined:{text,instrument,passage,skipReading:reading&&!passage,canView,head:this.history.head,since:0,draftRevision:this.history.draft.revision,imageSet:this.position.imageSet},
         s=>{this.stream=s;this.notify()})
       if(this.disposed)return
       if(!r.text)throw Error(r.status==='busy'?'已有两个项目正在处理，请稍后再发。':'项目记录已变化，输入已保留。请重新打开项目。')
@@ -255,7 +272,10 @@ export class Room{
       const stable=ticket.controls===(this.position.controls??0)
       const allow=stable&&(!this.position.muted||this.position.tool==='preview')
       const answer=this.history.items[0]?.uid
-      if(answer&&r.view&&r.archive==='saved'&&r.head===this.history.head&&!this.omitControls){
+      if(reading&&this.reader?.passage.figure)this.reader.clearFigure()
+      if(r.view&&reader){
+        if(stable&&reader===this.reader&&r.view.turn===passage?.uid)reader.apply(r.view)
+      }else if(answer&&r.view&&r.archive==='saved'&&r.head===this.history.head&&!this.omitControls&&!reading){
         this.remember({views:[...(this.position.views??[]).slice(-7),{answer,...r.view}]})
         if(stable&&((this.position.tool==='activity'&&this.position.activity?.turn===r.view.turn)||this.position.tool==='closed'))
           this.remember({offer:answer})

@@ -2,6 +2,7 @@ import {parentPort,workerData} from 'node:worker_threads'
 import {wrapDatabase} from '../db/database.mjs'
 import {readDatabase} from '../maintenance/check.mjs'
 import {services} from '../store.mjs'
+import {imageInput} from '../images.mjs'
 
 // One read-only connection, one consistent snapshot per request. No model,
 // scheduler, migrations or write-capable store in this thread.
@@ -10,6 +11,18 @@ const store=services(db)
 function read(action,q,now){
   if(store.access.paused())return {paused:true}
   if(action==='snapshot')return store.projectMemory.snapshot(q)
+  if(action==='projectFigure'){
+    const {project,...ref}=q
+    const local=store.projects.local(project)
+    const hit=local.read(ref)
+    if(!hit.page)return {status:'skipped'}
+    if(hit.sharePages){
+      const image=local.figure(ref)
+      return image.bytes?imageInput(Buffer.from(image.bytes)):{status:'skipped'}
+    }
+    const original=store.library.original(ref)
+    return original.bytes?{pdf:original.bytes,page:hit.page}:{status:'skipped'}
+  }
   if(action==='nextAction')return store.nextActions.choose(q,now)
   if(action==='startAction'){
     const result=store.nextActions.start(q,now)
@@ -29,7 +42,14 @@ function read(action,q,now){
   const preparation=store.projectReady.summary(q.project)
   return {...shelf,preparation,audit:store.projectReady.audit(q.project,preparation.exam)}
 }
-parentPort.on('message',({action,q,now})=>{
-  try{parentPort.postMessage({result:db.view(()=>read(action,q,now))})}
+parentPort.on('message',async({action,q,now})=>{
+  try{
+    let result=db.view(()=>read(action,q,now))
+    if(action==='projectFigure'&&result.pdf){
+      const {renderLocalPage}=await import('./reader-page.mjs')
+      result=imageInput(await renderLocalPage(result.pdf,result.page))
+    }
+    parentPort.postMessage({result})
+  }
   catch{parentPort.postMessage({failed:true})}
 })

@@ -5,10 +5,11 @@ import {scoped,type Turn} from './desk'
 import {Icon} from './parts'
 import {Message} from './Message'
 import type {Room} from './rooms'
+import {ReadingLab} from './ReadingLab'
 
 type Mark={revision:number,section:number,offset:number}
-type Book={title:string,uid:string,topic:string,version:number,revision:number,latest?:number,excerpts?:boolean,reading?:Mark}
-type Page={quote:string,heading?:string,revision?:number,offset:number,nextOffset?:number,nextSection?:number}
+export type Book={title:string,uid:string,topic:string,version:number,revision:number,latest?:number,excerpts?:boolean,figures?:boolean,reading?:Mark}
+export type Page={quote:string,heading?:string,revision?:number,section:number,offset:number,nextOffset?:number,nextSection?:number,page?:number,hasImage?:boolean,canQuote?:boolean}
 type Shelf={books:Book[],loose:Book[],outputs?:{title:string,state:string}[],lesson?:{node?:string,due?:boolean}}
 type Props={room:Room}
 const label={shelf:'项目资料',notes:'项目想法',book:'阅读',output:'成果版本',preview:'实时预览',image:'对照图片',activity:'本轮工具',closed:''}
@@ -197,11 +198,9 @@ function Passage({room,book,explicit}:Props&{book:Book,explicit:boolean}){
   useEffect(()=>{if(body.current)body.current.scrollTop=room.position.top??0},[page])
   return <>
     <h3>{book.title}</h3>
-    <small>第 {book.version} 版 · {book.excerpts?'允许本项目摘录':'仅本机阅读'}{book.latest!>book.version?' · 已有新版':''}</small>
+    <small>第 {book.version} 版 · {book.excerpts&&page?.canQuote?'选中文字可随问题发送':'仅本机阅读'}{book.latest!>book.version?' · 已有新版':''}</small>
     {error&&<p role="alert">{error}</p>}
-    <div ref={body} className="toolscroll passage" onScroll={e=>{room.position.top=e.currentTarget.scrollTop}}>
-      <h3>{page?.heading}</h3><p>{page?.quote.replace(/^#{1,6}[ \t]+([^\r\n]+)\r?\n/, (line,title)=>title.trim()===page.heading? '':line)}</p>
-    </div>
+    {page&&!busy&&<ToolBoundary key={page.section+'-'+page.offset}><ReadingLab room={room} page={page} book={book} body={body}/></ToolBoundary>}
     <footer><button title="上一段" disabled={busy||!mark||(!stack.length&&mark.section<=1&&!mark.offset)}
       onClick={()=>{const last=stack.at(-1);void load(last?.section??Math.max(1,mark!.section-1),last?.offset,false,true)}}><Icon icon={ArrowLeft}/></button>
       <small>第 {mark?.section??1} 节</small>

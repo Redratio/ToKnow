@@ -79,6 +79,7 @@ const schema={
     degree:z.enum(['本科','硕士','博士','专科','研究生']).optional()}).strict(),
   projectPassage:materialRef.extend({project:uid,linkRevision:version,expectedRevision:z.number().int().nonnegative()}),
   projectPreview:materialRef.extend({project:uid}),
+  projectFigure:materialRef.extend({project:uid}),
   projectCourse:z.object({project:uid,revision:version,confirmed:z.literal(true)}).strict().or(
     z.object({project:uid,revision:version,confirmed:z.literal(true),proposal:uid}).strict()).or(
     z.object({project:uid,revision:version,confirmed:z.literal(true),source:uid,topic:line.max(120).refine(allowed),edition:version}).strict()),
@@ -114,6 +115,7 @@ const schema={
   image:z.object({uid,digest:z.string().regex(/^[a-f0-9]{64}$/)}),
   materials:materialQuery,material:materialRef,original:materialRef,figure:materialRef,allowExcerpts:materialRef,
   importBook:z.object({topic:line.max(120).refine(allowed),version:version.optional(),share:z.boolean().default(false),project:uid.optional(),
+    projectConsent:z.enum(['text','pages']).optional(),
     name:line.max(180).regex(/^[^\\/:\x00-\x1f]+\.(?:pdf|txt|md)$/i),bytes:z.instanceof(Buffer).refine(b=>b.length>0&&b.length<=128*1024*1024)}).strict(),
   draft:z.object({topic:line.max(120),version,question:line.max(2000),attempt:line.max(2000).refine(allowed)}),
   reconnect:z.object({requestId:uid}).strict(),
@@ -299,11 +301,15 @@ export function desk(dataDir,{demo=false,review=false,transport,onStage,backupNo
       planning?.touch()
       return result
     }
+    if(action==='projectFigure'){
+      return reads.run('projectFigure',q)
+    }
     if(action==='projectPassage'||action==='projectPreview'){
       const {project,linkRevision,expectedRevision,...ref}=q
       const hit=store.projects.local(project).read(ref)
       if(!hit.quote)return {status:'skipped'}
-      const passage={section:hit.section,offset:hit.offset,heading:hit.heading,quote:hit.quote,nextOffset:hit.nextOffset,nextSection:hit.nextSection}
+      const passage={section:hit.section,offset:hit.offset,heading:hit.heading,quote:hit.quote,nextOffset:hit.nextOffset,nextSection:hit.nextSection,
+        page:hit.page,hasImage:!!(hit.page&&(hit.sharePages||hit.fileHash)),canQuote:!!store.projects.forAssistant(project).read(ref).quote}
       if(action==='projectPreview')return passage
       const result=store.projects.checkpoint(q)
       if(result.revision)return {...result,...passage}

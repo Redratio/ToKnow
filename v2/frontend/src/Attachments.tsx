@@ -44,12 +44,14 @@ export function Importer({file,study,project,close,read,insert}:{file:File,study
   read:(r:Ref,receipt:{previous:number,epoch:number})=>void,insert?:(s:string)=>void}){
   const [topic,set]=useState(project?.name??study?.topic??file.name.replace(/\.[^.]+$/,''))
   const [share,allow]=useState(false)
+  const [pages,permitPages]=useState(false)
   const [busy,wait]=useState(false)
   const [message,say]=useState('')
   async function save(){
     wait(true)
     try{
-      const meta={topic:topic.trim(),version:study?.version,name:file.name,share,project:project?.uid}
+      const meta={topic:topic.trim(),version:study?.version,name:file.name,share,project:project?.uid,
+        projectConsent:project&&share?(pages?'pages':'text'):undefined}
       const res=await fetch('/importBook',{method:'POST',body:file,headers:{
         Authorization:'Bearer '+key,'Content-Type':'application/octet-stream','X-Book':encodeURIComponent(JSON.stringify(meta))}})
       const result=await res.json()
@@ -62,9 +64,12 @@ export function Importer({file,study,project,close,read,insert}:{file:File,study
   }
   return <Overlay close={close}><h2>{file.name}</h2>
     <p>将原件存入本机资料库。不会自动发给模型。</p>
-    {project?<p>加入「{project.name}」 · 仅本机阅读</p>:<input aria-label="资料主题" value={topic} maxLength={120} disabled={!!study||busy} onChange={e=>set(e.target.value)}/>}
-    {study&&<label><input type="checkbox" checked={share} disabled={busy} onChange={e=>allow(e.target.checked)}/>
+    {project?<p>加入「{project.name}」 · {share?'允许按需摘录':'仅本机阅读'}</p>:<input aria-label="资料主题" value={topic} maxLength={120} disabled={!!study||busy} onChange={e=>set(e.target.value)}/>}
+    {(study||project)&&<label><input type="checkbox" checked={share} disabled={busy} onChange={e=>{allow(e.target.checked);permitPages(false)}}/>
       允许模型按需读取书名、来源和文字摘录</label>}
+    {project&&share&&<small>授权保留在资料库和本项目，对本版生效。</small>}
+    {project&&share&&/\.pdf$/i.test(file.name)&&<label><input type="checkbox" checked={pages} disabled={busy} onChange={e=>permitPages(e.target.checked)}/>
+      另存图页并允许模型按需读取整页图片（增加导入耗时和占用）</label>}
     {message&&<p role="alert">{message}</p>}
     <button disabled={busy||!topic.trim()} onClick={save}>{busy?'正在本机整理…':'导入并阅读'}</button>
     {insert&&file.size<=64000&&/\.(txt|md)$/i.test(file.name)&&<button disabled={busy} onClick={async()=>{

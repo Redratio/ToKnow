@@ -10,7 +10,8 @@ const {request,root,epoch}=workerData
 const {name,bytes,topic,share}=request
 try{
   const original=Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength)
-  const book=await desktopBook(name,original,{topics:[topic],share})
+  const figures=request.projectConsent==='pages'
+  const book=await desktopBook(name,original,{topics:[topic],share,...(figures?{sharePages:true}:{})})
   if(request.project)book.key=createHash('sha256').update(JSON.stringify([request.project,topic,name,book.fileHash])).digest('hex')
   const index=prepareIndex(book.body,book.format==='pdf')
   // The desk may cancel parsing. Once authorized, finish or roll back the
@@ -26,7 +27,7 @@ try{
         const project=request.project
         const existing=result.status==='duplicate'&&store.projects.materials({project,topic,book:result.uid,limit:1}).items?.length
         if(!existing){
-          const link=store.projects.attach({project,topic,uid:result.uid,version:result.version,expectedRevision:0,excerpts:false})
+          const link=store.projects.attach({project,topic,uid:result.uid,version:result.version,expectedRevision:0,excerpts:!!request.projectConsent,figures})
           if(link.status!=='saved')result.status='unlinked'
         }
         result.epoch=store.access.epoch()

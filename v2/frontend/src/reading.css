@@ -1,0 +1,11 @@
+.sourceStrip{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line);font-size:14px}
+.sourceStrip span{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--muted)}
+.sourceStrip button,.readingBlock .openLab{padding:7px 4px;color:var(--light);white-space:nowrap}
+.readingBlock{margin:12px 0;overflow-wrap:anywhere}
+.readingBlock p{white-space:pre-wrap;margin:0;user-select:text;cursor:text}
+.readingBlock[data-picked=true]{background:#153761;box-shadow:inset 3px 0 var(--light);padding-left:9px}
+.readingBlock .selectBlock{color:var(--muted);font-size:13px;margin-right:8px}
+.readingBlock .openLab{border-radius:0;border-bottom:1px solid var(--line);font-size:14px}
+.bookFigure button{display:block;width:100%;padding:0;cursor:zoom-in}
+.bookFigure button[aria-pressed=true]{width:200%;cursor:zoom-out}
+.bookFigure img{display:block;width:100%;max-width:none}

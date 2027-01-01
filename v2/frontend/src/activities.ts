@@ -11,7 +11,7 @@ export type Move='reverse'|'reset'|'adjust'|'pick'
 export type Activity={kind:ActivityId,turn:string,v:number,step:number,index:number,plot?:boolean,trace?:[Move,number,number][],parts?:string,edits?:Point[],values?:AC,before?:AC,sampleFrom?:number}
 export type Circuit={source:number,left:number,ground:number,injection:number}
 export type Inputs={circuit?:Circuit,image?:string,sheet?:Series,ac?:AC}
-export type PanelProps={inputs:Inputs,state:Activity,change:(s:Activity,action?:Move,replace?:boolean)=>void,insert:(line:string)=>void,project:string}
+export type PanelProps={inputs:Inputs,state:Activity,change:(s:Activity,action?:Move,replace?:boolean)=>void,insert?:(line:string)=>void,project:string}
 type Definition={
   title:string,version:number,available:(input:Inputs)=>boolean,
   accepts:(state:Activity)=>boolean,Panel:React.LazyExoticComponent<React.ComponentType<PanelProps>>

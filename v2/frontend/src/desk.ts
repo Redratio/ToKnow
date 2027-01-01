@@ -28,7 +28,7 @@ export async function request<T=Result>(action:string,data:object={}):Promise<T>
   return value
 }
 
-type Operation='projectHistory'|'projectDraft'|'projectShelf'|'projectReader'|'projectNotes'|'projectNote'|'projectOutput'|'projectPreview'|'projectPassage'|'projectBook'
+type Operation='projectHistory'|'projectDraft'|'projectShelf'|'projectReader'|'projectNotes'|'projectNote'|'projectOutput'|'projectPreview'|'projectPassage'|'projectBook'|'projectFigure'
 export async function scoped<T=Result>(project:string,action:Operation,data:object={}){
   const id=crypto.randomUUID()
   const reply=await request<{id:string,project:string,action:string,result:T&{error?:string,paused?:boolean}}>(

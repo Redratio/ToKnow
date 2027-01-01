@@ -209,6 +209,9 @@ export function ProjectScene({room,back,projects,global,demo,navigate}:{room:Roo
             <button title="添加图片或资料" disabled={busy||room.staging} onClick={()=>picker.current?.click()}><Icon icon={Paperclip} size={17}/></button>
             <button className="context" onClick={projects}><span>{h.name}</span><Icon icon={ChevronDown} size={14}/></button>
             <div className="fill"/>
+            {!busy&&!room.photos.length&&tool==='book'&&room.reader&&<button className="linkControls" aria-pressed={!room.omitControls}
+              onClick={()=>{room.omitControls=!room.omitControls;room.notify()}}>
+              {room.omitControls?'本次不带教材':room.reader.passage.figure?'带上整页图':'带上选段'}</button>}
             {!busy&&!room.photos.length&&tool==='activity'&&<button className="linkControls"
               aria-pressed={!room.omitControls} title="随问题附上当前读数和最近操作，不发送原图。点击可单次关闭。"
               onClick={()=>{room.omitControls=!room.omitControls;room.notify()}}>

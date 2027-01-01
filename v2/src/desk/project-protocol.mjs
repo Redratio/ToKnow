@@ -8,7 +8,7 @@ const request=z.object({
     'projectHistory','projectAsk','projectDecision','projectDraft','projectPriority',
     'projectNotes','projectNote','withdrawNote','projectOutput','detachExploration',
     'projectShelf','projectCourse','projectPrepare','projectKit','ignorePractice',
-    'projectBook','removeProjectBook','projectReader','projectPassage','projectPreview','advanceReading',
+    'projectBook','removeProjectBook','projectReader','projectPassage','projectPreview','projectFigure','advanceReading',
     'projectSources','projectPins','pinSource','readPin','pinFigure','removePin'
   ]),
   data:z.record(z.string(),z.unknown())

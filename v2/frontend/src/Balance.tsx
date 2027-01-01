@@ -55,6 +55,6 @@ export default function Balance({inputs,state,change,insert}:PanelProps){
       return <button key={i} title={'回到 '+point.amps+' A'} disabled={step===state.step}
         onClick={()=>change({...state,step},'pick')}>{fmt(point.amps)} A · {fmt(point.volts)} V</button>
     })}</div>}
-    <button className="useResult" onClick={()=>insert('按节点方程 $'+equation+'$，我得到 $U_A='+fmt(v)+'\\,\\mathrm{V}$。')}>把当前结果带入草稿</button>
+    {insert&&<button className="useResult" onClick={()=>insert('按节点方程 $'+equation+'$，我得到 $U_A='+fmt(v)+'\\,\\mathrm{V}$。')}>把当前结果带入草稿</button>}
   </div>
 }
