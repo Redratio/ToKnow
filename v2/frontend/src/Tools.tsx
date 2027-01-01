@@ -41,8 +41,8 @@ function ActivityView({room}:Props){
     })
   }
   return <ToolBoundary key={s.kind+s.turn}><Suspense fallback={<small>正在打开…</small>}>
-    <Panel inputs={data} state={s} project={room.uid} change={next=>{
-      if(next.kind===s.kind&&next.turn===s.turn&&valid(next,data)){room.adjust(next);redraw()}
+    <Panel inputs={data} state={s} project={room.uid} change={(next,action,replace)=>{
+      if(next.kind===s.kind&&next.turn===s.turn&&valid(next,data)){room.adjust(next,action,replace);redraw()}
     }} insert={insert}/>
   </Suspense></ToolBoundary>
 }

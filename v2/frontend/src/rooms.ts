@@ -1,11 +1,12 @@
-import {request,scoped,type History,type Project,type Turn,type Picture} from './desk'
+import {request,scoped,type History,type Project,type Turn,type Picture,type ToolView} from './desk'
 import {pictures} from './Attachments'
-import type {Activity} from './activities'
+import type {Activity,Move} from './activities'
 import {follow,interrupted} from './stream'
 
 export type Tool='closed'|'shelf'|'book'|'notes'|'output'|'preview'|'image'|'activity'
 export type Cursor={value:string,start:number,end:number}
 type Position={tool:Tool,offer?:string,book?:string,edition?:number,section?:number,offset?:number,top?:number,scroll?:number,head?:number,
+  controls?:number,views?:(ToolView&{answer:string})[],
   activity?:Activity,states?:Activity[],imageSet?:string,index?:number,previous?:Tool,output?:string,muted?:boolean,sent?:{uid:string,id:string}[]}
 const key=(uid:string)=>'studio.position.'+uid
 function position(uid:string,h:History):Position{
@@ -62,6 +63,7 @@ export class Room{
   title?:string
   photos:Picture[]=[]
   staging=false
+  omitControls=false
   idea=''
   busy=false
   dirty=false
@@ -103,19 +105,35 @@ export class Room{
       (automatic||tool==='activity')&&tool!==p.tool?p.tool:undefined
     if(tool==='closed'&&p.previous)tool=p.previous
     const output=tool==='output'?this.history.items.find(t=>t.outputTitle===this.title)?.uid:p.output
-    this.remember({tool,previous,output,muted:!automatic})
+    this.remember({tool,previous,output,muted:!automatic,controls:(p.controls??0)+1})
     this.notify()
   }
   launch(activity:Activity,automatic=false){
     this.position.activity=activity
     this.tool('activity',automatic)
   }
-  adjust(activity:Activity){
+  adjust(activity:Activity,action?:Move,replace=false){
+    const before=this.position.activity
+    if(before?.kind!==activity.kind||before.turn!==activity.turn)return
+    if(activity.kind==='balance'&&before.step!==activity.step){
+      const trace=[...(before.trace??[])]
+      const prior=replace&&action==='adjust'&&trace.at(-1)?.[0]==='adjust'?trace.pop()![1]:before.step
+      if(prior!==activity.step)trace.push([action??'adjust',prior,activity.step])
+      activity={...activity,trace:trace.slice(-5)}
+    }
+    this.position.controls=(this.position.controls??0)+1
     const states=Array.isArray(this.position.states)?this.position.states:[]
     this.position.activity=activity
     this.position.states=[...states.filter(s=>s&&(s.turn!==activity.turn||s.kind!==activity.kind)).slice(-7),activity]
     clearTimeout(this.savingControls)
     this.savingControls=window.setTimeout(()=>this.remember({}),140)
+  }
+  private context(){
+    const {tool,activity:s}=this.position
+    if(tool!=='activity'||this.omitControls||!s||this.photos.length||s.v!==1)return
+    const {kind,turn,v,step}=s
+    if(!this.history.items.slice(0,8).some(t=>t.uid===turn))return
+    return kind==='balance'?{kind,turn,v,step,plot:!!s.plot,trace:s.trace??[]}:{kind,turn,v,step,index:s.index}
   }
   async restoreImages(){
     this.staging=true
@@ -204,13 +222,15 @@ export class Room{
     if(this.busy||this.staging||this.disposed||this.conflict||this.position.imageSet&&!this.photos.length&&!resume)return
     const text=this.cursor.value.trim()||(this.photos.length?'请帮我看看附图。':''),project=this.uid
     if(!text&&!resume)return
+    const instrument=this.context(),controls=this.position.controls??0
+    const canView=this.position.tool==='closed'&&!this.omitControls&&!this.photos.length
     this.busy=true;this.stream='';this.message='';this.notify()
     try{
       await this.flush()
       if(this.disposed||this.conflict||this.dirty)return
-      const ticket=resume?interrupted(project):{id:crypto.randomUUID(),project}
+      const ticket=resume?interrupted(project):{id:crypto.randomUUID(),project,controls}
       if(!ticket)return
-      const r=await follow(ticket,resume?undefined:{text,head:this.history.head,since:0,draftRevision:this.history.draft.revision,imageSet:this.position.imageSet},
+      const r=await follow(ticket,resume?undefined:{text,instrument,canView,head:this.history.head,since:0,draftRevision:this.history.draft.revision,imageSet:this.position.imageSet},
         s=>{this.stream=s;this.notify()})
       if(this.disposed)return
       if(!r.text)throw Error(r.status==='busy'?'已有两个项目正在处理，请稍后再发。':'项目记录已变化，输入已保留。请重新打开项目。')
@@ -230,7 +250,15 @@ export class Room{
         this.photos=[]
         this.remember({imageSet:undefined,index:undefined,sent})
       }
-      const allow=!this.position.muted||this.position.tool==='preview'
+      const stable=ticket.controls===(this.position.controls??0)
+      const allow=stable&&(!this.position.muted||this.position.tool==='preview')
+      const answer=this.history.items[0]?.uid
+      if(answer&&r.view&&r.archive==='saved'&&r.head===this.history.head&&!this.omitControls){
+        this.remember({views:[...(this.position.views??[]).slice(-7),{answer,...r.view}]})
+        if(stable&&((this.position.tool==='activity'&&this.position.activity?.turn===r.view.turn)||this.position.tool==='closed'))
+          this.remember({offer:answer})
+      }
+      this.omitControls=false
       if(this.position.tool==='image'||this.position.tool==='preview'&&!this.cursor.value)this.tool('closed')
       if(allow&&r.archive==='saved'&&r.head===this.history.head&&this.position.tool==='closed')
         this.remember({offer:this.history.items[0]?.uid})

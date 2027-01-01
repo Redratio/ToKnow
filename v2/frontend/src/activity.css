@@ -13,3 +13,8 @@
 .balance .useResult{display:block;color:var(--light);padding:14px 0;margin-top:12px;border-top:1px solid var(--line);border-radius:0;width:100%}
 .lens img{display:block;width:100%;max-width:none}
 .lens .zoom1{width:150%}.lens .zoom2{width:200%}.lens .zoom3{width:250%}
+.meter .transfer{cursor:crosshair;touch-action:pan-y}
+.trail{display:flex;flex-wrap:wrap;margin-top:10px;gap:5px}
+.trail button{font-size:13px;padding:4px 6px;color:var(--muted)}
+.trail button:last-child{opacity:1;color:var(--light);background:#123356}
+.trail button:not(:last-child)::after{content:' →';color:#7d9aba}

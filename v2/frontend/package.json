@@ -7,7 +7,9 @@
   },
   "dependencies": {
     "@fontsource/barlow-condensed": "6.0.2",
+    "@types/d3-scale": "4.0.9",
     "@types/markdown-it": "^14.2.0",
+    "d3-scale": "4.0.2",
     "dompurify": "^3.5.3",
     "katex": "^0.19.6",
     "markdown-it": "^15.3.0",

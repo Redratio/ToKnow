@@ -1,6 +1,6 @@
 import {key,request,type Result} from './desk'
 
-type Ticket={id:string,project?:string,lesson?:boolean}
+type Ticket={id:string,project?:string,lesson?:boolean,controls?:number}
 const channel=(project?:string)=>project?'studio.turn.'+project:'studio.turn'
 export function interrupted(project?:string):Ticket|undefined{
   try{

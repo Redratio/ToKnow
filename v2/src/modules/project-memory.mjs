@@ -1,4 +1,5 @@
 import {activeProject,projectTasks} from './project-state.mjs'
+import {instrument,instrumentData} from './instrument.mjs'
 import {randomUUID} from 'node:crypto'
 import {projectOutputs,titleOK} from './project-outputs.mjs'
 import {projectImpact} from './project-impact.mjs'
@@ -17,6 +18,8 @@ const counter=z.number().int().nonnegative().safe()
 export const projectDraft=z.object({project:uid,revision:counter,epoch:counter,value:z.string().max(16000),
   start:counter,end:counter}).strict().refine(q=>q.start<=q.end&&q.end<=q.value.length)
 export const projectAsk=scope.extend({text:z.string().trim().min(1).max(16000),
+  instrument:instrument.optional(),
+  canView:z.boolean().optional(),
   sessionUntil:counter.optional(),
   focusTask:z.object({uid,version:counter}).strict().optional(),
   draftRevision:counter.optional(),
@@ -121,7 +124,7 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
       const epoch=policy.guard.epoch(),rule=decision(p.id)
       const allowed=policy.receiptAllowed(p.uid,'external')
       const data={project:p.name,workspace:p.workspace,goal:clip(p.purpose,480)}
-      let source,kitKey,event,collect=false,reference
+      let source,kitKey,event,collect=false,reference,instrumentTurn
       const keep=/^(?:本次保留原样|这次不用改)「([^」]+)」[。！!]?$/u.exec(q.text)
       if(keep){
         if(deferImpact)return {deferred:true}
@@ -186,14 +189,18 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
         if(rule?.prompt&&safe(rule.prompt))data.decision=rule.prompt
         // Previous exchanges are hints, never confirmed decisions. Never
         // revive evidence from before a correction or a permission change.
-        const rows=sql("SELECT id,prompt,answer,epoch,practice,output_title,output_checked,progress_subject FROM project_log WHERE project=? AND id>? ORDER BY id DESC LIMIT 3")
-          .all(p.id,Math.max(q.since,rule?.id??0))
+        const rows=sql("SELECT id,uid,prompt,answer,epoch,practice,output_title,output_checked,progress_subject FROM project_log WHERE project=? AND id>? ORDER BY id DESC LIMIT ?")
+          .all(p.id,Math.max(q.since,rule?.id??0),q.instrument?8:3)
         const recent=[]
-        for(const row of rows){
+        for(const [index,row] of rows.entries()){
           if(row.practice==='{}'||row.output_checked||row.progress_subject||progressQuery.test(row.prompt)||sql('SELECT 1 FROM project_feedback WHERE turn=?').get(row.id))continue
           if(row.output_title||sql('SELECT 1 FROM project_log WHERE output_source=? LIMIT 1').get(row.id))continue
           if(row.epoch!==epoch||!safe(row.prompt)||!safe(row.answer))break
-          recent.unshift({question:clip(row.prompt,240),reply:clip(row.answer,400)})
+          if(!q.citation&&(q.instrument?row.uid===q.instrument.turn:q.canView&&index===0)){
+            const info=instrumentData(row.answer,q.instrument)
+            if(info){data.experiment=info;instrumentTurn=row.uid}
+          }
+          if(index<3)recent.unshift({question:clip(row.prompt,240),reply:clip(row.answer,400)})
         }
         if(recent.length)data.recent=recent
       }
@@ -210,7 +217,7 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
         }
       }
       const inferProgress=collect&&!q.focusTask&&progressCandidate(q.text)&&!feedback.summary(p.uid,'local').length
-      return {project:p.uid,head:q.head,epoch,revision:p.revision,parentRevision:p.parentRevision,data,source,kitKey,event,collect,reference,inferProgress,citation:q.citation,draftRevision:q.draftRevision}
+      return {project:p.uid,head:q.head,epoch,revision:p.revision,parentRevision:p.parentRevision,data,source,kitKey,event,collect,reference,inferProgress,citation:q.citation,draftRevision:q.draftRevision,instrumentTurn}
     })
   }
   function valid(ticket){

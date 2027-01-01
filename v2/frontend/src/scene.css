@@ -3,6 +3,8 @@
 .scene .threadHead{background:#081730}
 .scene .dock{margin-bottom:clamp(16px,4vh,46px)}
 .scene .context{max-width:50%}
+.scene .composer .linkControls{font-size:12px;color:var(--light);white-space:nowrap}
+.scene .composer .linkControls[aria-pressed=false]{color:var(--muted)}
 .scene .experiment{font-size:14px;color:var(--light);margin:-8px 12px 12px 0;padding:6px 0}
 .scene div.mine{margin-block:16px}
 .scene div.mine p{margin:0}

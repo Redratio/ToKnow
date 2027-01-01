@@ -3,7 +3,7 @@ import {ArrowLeft,ArrowUp,BookOpen,ChevronDown,PanelsTopLeft,Paperclip,Square,X}
 import {Gallery,Importer} from './Attachments'
 import {Icon} from './parts'
 import {Block,Message} from './Message'
-import {catalog,inputs,initial,valid,type ActivityId} from './activities'
+import {catalog,inputs,initial,valid,type ActivityId,type Activity} from './activities'
 import {scoped,type History} from './desk'
 import {stop} from './stream'
 import type {Room} from './rooms'
@@ -21,19 +21,29 @@ export function ProjectScene({room,back,projects,global,demo,navigate}:{room:Roo
   const [loading,wait]=useState(false)
   const {history:h,cursor,position,busy}=room
   const tool=position.tool
-  function launch(turn:string,kind:ActivityId,auto=false){
+  function launch(turn:string,kind:ActivityId,auto=false,plot?:boolean,snapshot?:Activity){
     const t=h.items.find(v=>v.uid===turn)
     if(!t)return
     const data=inputs(t,position.sent)
     const prior=Array.isArray(position.states)?position.states.find(s=>s?.turn===turn&&s.kind===kind):undefined
-    const state=valid(prior,data)?prior:initial(t,kind)
-    if(valid(state,data))room.launch(state,auto)
+    const state=snapshot??(valid(prior,data)?prior:initial(t,kind))
+    if(state.kind!==kind||state.turn!==turn)return
+    if(valid(state,data)){
+      const chosen=plot===undefined?state:{...state,plot}
+      room.launch(chosen,auto)
+      if(plot!==undefined)room.adjust(chosen)
+    }
   }
   useEffect(()=>{
     if(!position.offer||busy)return
     const t=h.items[0]?.uid===position.offer?h.items[0]:undefined
     room.remember({offer:undefined})
-    if(!t?.uid||tool!=='closed'||cursor.value||!article.current||article.current.clientWidth<660||innerWidth<960)return
+    if(!t?.uid||cursor.value||!article.current||innerWidth<960)return
+    const view=position.views?.find(v=>v.answer===t.uid)
+    if(view&&(tool==='closed'||tool==='activity'&&position.activity?.turn===view.turn)){
+      launch(view.turn,'balance',true,view.mode==='curve',view.snapshot);return
+    }
+    if(tool!=='closed'||article.current.clientWidth<660)return
     const data=inputs(t,position.sent)
     if(data.circuit)launch(t.uid,'balance',true)
     else if(data.image)launch(t.uid,'figure',true)
@@ -166,6 +176,9 @@ export function ProjectScene({room,back,projects,global,demo,navigate}:{room:Roo
           {t.answer&&<Message text={t.answer}/>}
           {t.uid&&inputs(t,position.sent).circuit&&<button className="experiment" onClick={()=>launch(t.uid!,'balance')}>调整电流方向 ↗</button>}
           {t.uid&&position.sent?.some(p=>p.uid===t.uid)&&<button className="experiment" onClick={()=>launch(t.uid!,'figure')}>对照原图 ↗</button>}
+          {position.views?.filter(v=>v.answer===t.uid&&h.items.some(row=>row.uid===v.turn)).map(v=>
+            <button key={v.answer} className="experiment viewLink" onClick={()=>launch(v.turn,'balance',false,v.mode==='curve',v.snapshot)}>
+              {v.mode==='curve'?'查看当时的曲线':'查看当时的电路'} ↗</button>)}
         </div>)}
         {busy&&<div className="live"><p className="mine">{cursor.value}</p><Message streaming text={room.stream||'正在等待回复…'}/></div>}
       </article>
@@ -190,6 +203,10 @@ export function ProjectScene({room,back,projects,global,demo,navigate}:{room:Roo
             <button title="添加图片或资料" disabled={busy||room.staging} onClick={()=>picker.current?.click()}><Icon icon={Paperclip} size={17}/></button>
             <button className="context" onClick={projects}><span>{h.name}</span><Icon icon={ChevronDown} size={14}/></button>
             <div className="fill"/>
+            {!busy&&!room.photos.length&&tool==='activity'&&<button className="linkControls"
+              aria-pressed={!room.omitControls} title="随问题附上当前读数和最近操作，不发送原图。点击可单次关闭。"
+              onClick={()=>{room.omitControls=!room.omitControls;room.notify()}}>
+              {room.omitControls?'本次不带操作':'带上操作'}</button>}
             {!busy&&cursor.value&&<button className="preview" onClick={()=>room.tool(tool==='preview'?'closed':'preview')}>预览</button>}
             {busy?<button className="stop" title="停止回答" onClick={()=>void stop(room.uid).catch(report)}><Icon icon={Square} size={16}/></button>:
               <button className="send" title="发送 Enter" disabled={!ready} onClick={submit}><Icon icon={ArrowUp} size={21}/></button>}
