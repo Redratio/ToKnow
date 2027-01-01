@@ -41,7 +41,9 @@ export function ProjectScene({room,back,projects,global,demo,navigate}:{room:Roo
     if(!t?.uid||cursor.value||!article.current||innerWidth<960)return
     const view=position.views?.find(v=>v.answer===t.uid)
     if(view&&(tool==='closed'||tool==='activity'&&position.activity?.turn===view.turn)){
-      launch(view.turn,'balance',true,view.mode==='curve',view.snapshot);return
+      if(view.mode==='sheet')launch(view.turn,'sheet',true,undefined,view.snapshot)
+      else launch(view.turn,'balance',true,view.mode==='curve',view.snapshot)
+      return
     }
     if(tool!=='closed'||article.current.clientWidth<660)return
     const data=inputs(t,position.sent)
@@ -174,11 +176,13 @@ export function ProjectScene({room,back,projects,global,demo,navigate}:{room:Roo
         {h.items.slice().reverse().map((t,i)=><div key={t.uid??h.items.length-i}>
           {t.prompt.includes('$')?<div className="mine"><Block text={t.prompt}/></div>:<p className="mine">{t.prompt}</p>}
           {t.answer&&<Message text={t.answer}/>}
+          {t.uid&&inputs(t,position.sent).sheet&&(position.states?.some(s=>s.turn===t.uid&&s.kind==='sheet')||!position.views?.some(v=>v.answer===t.uid&&v.mode==='sheet'))&&
+            <button className="experiment" onClick={()=>launch(t.uid!,'sheet')}>{position.states?.some(s=>s.turn===t.uid&&s.kind==='sheet')?'继续分析':'查看数据'} ↗</button>}
           {t.uid&&inputs(t,position.sent).circuit&&<button className="experiment" onClick={()=>launch(t.uid!,'balance')}>调整电流方向 ↗</button>}
           {t.uid&&position.sent?.some(p=>p.uid===t.uid)&&<button className="experiment" onClick={()=>launch(t.uid!,'figure')}>对照原图 ↗</button>}
           {position.views?.filter(v=>v.answer===t.uid&&h.items.some(row=>row.uid===v.turn)).map(v=>
-            <button key={v.answer} className="experiment viewLink" onClick={()=>launch(v.turn,'balance',false,v.mode==='curve',v.snapshot)}>
-              {v.mode==='curve'?'查看当时的曲线':'查看当时的电路'} ↗</button>)}
+            <button key={v.answer} className="experiment viewLink" onClick={()=>v.mode==='sheet'?launch(v.turn,'sheet',false,undefined,v.snapshot):launch(v.turn,'balance',false,v.mode==='curve',v.snapshot)}>
+              {v.mode==='sheet'?'查看当时的数据':v.mode==='curve'?'查看当时的曲线':'查看当时的电路'} ↗</button>)}
         </div>)}
         {busy&&<div className="live"><p className="mine">{cursor.value}</p><Message streaming text={room.stream||'正在等待回复…'}/></div>}
       </article>

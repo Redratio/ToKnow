@@ -1,0 +1,30 @@
+.dataSheet{font-variant-numeric:tabular-nums}
+.sheetParts,.sheetCount,.readout{display:flex;justify-content:space-between;gap:4px;align-items:center;flex-wrap:wrap}
+.sheetParts button{padding:7px 5px;border-radius:0;color:var(--muted);font-size:14px}
+.sheetParts [aria-pressed=true]{color:var(--light);border-bottom:2px solid currentColor}
+.dataSheet .dataPaper{background:#eef5fc;color:#123157;margin:12px 0 0;border-top:4px solid #41d8f4;padding:12px 14px;overflow-wrap:anywhere}
+.dataSheet .readout{font-size:15px}
+.dataSheet .readout b{color:#ac3d21}
+.dataSheet svg{display:block;width:100%;max-height:26vh;font:16px var(--num);fill:#123157}
+.dataSheet circle{cursor:pointer}
+.dataSheet circle:focus-visible{outline:2px solid #2359c8}
+.fitNote{border-top:1px solid #c2d3e5;padding-top:8px;margin-top:8px;line-height:1.7}
+.fitNote button{color:#2359c8;padding:0;text-decoration:underline}
+.fitNote button:focus-visible{outline-color:#2359c8}
+.dataSheet dl{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0 0}
+.dataSheet dt{font-size:13px}
+.dataSheet dd{font:23px var(--num);margin:0}
+.sheetCount{font-size:13px;color:var(--muted);height:44px}
+.sheetCount button{color:var(--light)}
+.gridScroll{max-height:36vh;overflow:auto;scrollbar-width:thin}
+.dataSheet table{border-collapse:collapse;width:100%;text-align:right;font-size:14px;table-layout:fixed}
+.dataSheet tr{border-bottom:1px solid var(--line)}
+.dataSheet th,.dataSheet td{padding:6px;overflow-wrap:anywhere}
+.dataSheet th{position:sticky;top:0;background:#10294c;font-weight:400}
+.dataSheet th:first-child{width:34px}
+.dataSheet td:first-child{font:17px var(--num);color:var(--muted)}
+.dataSheet tr[aria-current=true]{background:#183c65;box-shadow:inset 3px 0 var(--light)}
+.dataSheet input{text-align:right;padding:4px;background:#91bfff12;border-bottom:1px solid #91bfff61;color:var(--light)}
+.dataSheet input:focus-visible{outline:1px solid currentColor}
+.dataSheet del{color:var(--muted)}
+.dataSheet [role=alert]{color:#ffbfab}

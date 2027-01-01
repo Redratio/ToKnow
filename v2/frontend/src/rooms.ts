@@ -133,6 +133,7 @@ export class Room{
     if(tool!=='activity'||this.omitControls||!s||this.photos.length||s.v!==1)return
     const {kind,turn,v,step}=s
     if(!this.history.items.slice(0,8).some(t=>t.uid===turn))return
+    if(kind==='sheet')return {kind,turn,v,index:s.index,parts:s.parts,edits:s.edits}
     return kind==='balance'?{kind,turn,v,step,plot:!!s.plot,trace:s.trace??[]}:{kind,turn,v,step,index:s.index}
   }
   async restoreImages(){

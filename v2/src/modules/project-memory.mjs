@@ -1,5 +1,5 @@
 import {activeProject,projectTasks} from './project-state.mjs'
-import {instrument,instrumentData} from './instrument.mjs'
+import {instrument,instrumentData,sheetData} from './instrument.mjs'
 import {randomUUID} from 'node:crypto'
 import {projectOutputs,titleOK} from './project-outputs.mjs'
 import {projectImpact} from './project-impact.mjs'
@@ -197,12 +197,16 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
           if(row.output_title||sql('SELECT 1 FROM project_log WHERE output_source=? LIMIT 1').get(row.id))continue
           if(row.epoch!==epoch||!safe(row.prompt)||!safe(row.answer))break
           if(!q.citation&&(q.instrument?row.uid===q.instrument.turn:q.canView&&index===0)){
-            const info=instrumentData(row.answer,q.instrument)
+            const info=instrumentData(row.answer,q.instrument,row.prompt)
             if(info){data.experiment=info;instrumentTurn=row.uid}
           }
           if(index<3)recent.unshift({question:clip(row.prompt,240),reply:clip(row.answer,400)})
         }
         if(recent.length)data.recent=recent
+        if(!q.citation&&(q.canView||q.instrument)){
+          const sheet=sheetData(q.text)
+          if(sheet){data.experiment=sheet;instrumentTurn=undefined}
+        }
       }
       if(q.citation){
         const ref=bridge.read({project:p.uid,uid:q.citation},'assistant').ref
@@ -282,6 +286,8 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
       if(!valid(ticket))return conflict
       if(!safe(prompt)||!safe(answer)||!answer.trim())return skipped
       const p=active(ticket.project),result=append(p,'dialogue',prompt,answer)
+      if(result.status==='saved'&&ticket.data.experiment?.view==='sheet'&&!ticket.instrumentTurn)
+        result.uid=sql('SELECT uid FROM project_log WHERE id=?').get(result.head).uid
       if(result.status==='saved'&&!evidence&&!route&&!prepared&&!limits){
         let event=ticket.event
         if(ticket.inferProgress&&pending)result.feedback=feedback.propose(p,result.head,pending)

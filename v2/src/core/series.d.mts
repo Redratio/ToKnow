@@ -1,0 +1,10 @@
+export type Point=[number,number]
+export type Series={labels:string[],rows:Point[]}
+export type Part='table'|'plot'|'summary'|'fit'
+export const parts:Part[]
+export const components:Record<Part,{name:string,purpose:string}>
+export function plan(value:unknown,canFit:boolean):Part[]|undefined
+export function reading(s:string):number|undefined
+export function series(s:string):Series|undefined
+export function applyEdits(source:Series,edits:unknown):Point[]|undefined
+export function fmt(n:number):string
