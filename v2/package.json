@@ -17,7 +17,7 @@
     "studio:build": "npm --prefix frontend run build",
     "studio": "npm run studio:build && node src/desk/start.mjs --studio",
     "studio:demo": "npm run studio:build && node src/desk/start.mjs --studio --demo",
-    "test:studio": "npm run studio:build && node test/studio-sheet.mjs && node test/studio-interaction.mjs && node test/studio-project-live.mjs --sample && node test/studio-files-probe.mjs && node test/studio-rooms-probe.mjs && node test/studio-probe.mjs && node test/studio-chat-probe.mjs",
+    "test:studio": "npm run studio:build && node test/studio-ac.mjs && node test/studio-sheet.mjs && node test/studio-interaction.mjs && node test/studio-project-live.mjs --sample && node test/studio-files-probe.mjs && node test/studio-rooms-probe.mjs && node test/studio-probe.mjs && node test/studio-chat-probe.mjs",
     "probe:course": "node test/course-probe.mjs",
     "library": "node src/book-cli.mjs",
     "bench:library": "node test/library-bench.mjs",
@@ -42,6 +42,7 @@
   "type": "module",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
+    "complex.js": "2.4.2",
     "lucide": "^1.96.0",
     "markdown-it": "^15.2.1",
     "pdfjs-dist": "^6.5.438",

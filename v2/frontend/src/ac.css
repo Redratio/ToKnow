@@ -1,0 +1,26 @@
+.acLab{font-variant-numeric:tabular-nums;container-type:inline-size}
+.acPaper{margin:12px 0 10px;padding:12px 14px;background:#eef5fc;color:#123157;border-top:4px solid #41d8f4}
+.acHead,.acLegend,.acActions,.derivation>div{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px}
+.acHead{padding-bottom:9px;border-bottom:1px solid #c2d3e5}
+.acHead strong{font:600 17px "Segoe UI","Microsoft YaHei UI",sans-serif;color:#123157;white-space:normal}
+.acHead span,.acLegend,.acCaption{font-size:13px}
+.acLegend{margin-top:9px}
+.acLegend b{color:#1859cc}
+.acLegend b+b{color:#ae3e20}
+.acPaper .scope{width:100%;display:block;max-height:160px;touch-action:none;cursor:crosshair;fill:#123157;font:19px var(--num)}
+.acCaption{margin-top:8px;color:#506888}
+.acLab input[type=range]{accent-color:var(--light);cursor:pointer;margin:0}
+.acPaper input[type=range]{display:block;accent-color:#1859cc;margin-top:6px}
+.acPaper input.bothAxes{margin-left:calc(31.97% - 8px);width:calc(63.94% + 16px)}
+.acPaper input.waveAxis{margin-left:calc(5.43% - 8px);width:calc(88.89% + 16px)}
+.acParam{display:grid;grid-template-columns:36px 1fr 88px 28px;align-items:center;gap:8px;padding:3px 0;font-size:14px}
+.acParam input[type=text]{text-align:right;color:var(--light);padding:4px 6px;border-bottom:1px solid var(--line);background:#91bfff12}
+.acLab input:focus-visible{outline:1px solid currentColor}
+.acParam span:last-child,.acActions button,.acLab .derivation{color:var(--muted);font-size:14px}
+.acActions button{padding:8px 0}
+.acActions .resonate,.derivation span{color:var(--light)}
+.derivation>div{border-top:1px solid var(--line);min-height:38px;padding:5px 0}
+.acLab .derivation p{margin:0;font-size:15px;line-height:1.6}
+.acLab .derivation math{font-size:16px}
+.acLab [role=alert]{color:#ffbfab}
+@container(max-width:340px){.acPaper{padding:10px}.acParam{gap:4px;grid-template-columns:32px 1fr 75px 24px}.acLegend{font-size:12px}}

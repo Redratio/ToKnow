@@ -12,7 +12,7 @@ export type Ref={uid:string,version:number,section:number,topic:string,offset?:n
 export type Turn={uid?:string,prompt:string,answer:string,pictures?:Picture[],sources?:Ref[],outputTitle?:string}
 export type History={items:Turn[],head:number,name:string,workspace?:string,revision:number,lastBook?:string,before?:number,
   draft:{revision:number,epoch:number,value?:string,start?:number,end?:number}}
-export type ToolView={turn:string,mode:'curve'|'circuit'|'sheet',snapshot?:import('./activities').Activity}
+export type ToolView={turn:string,mode:'curve'|'circuit'|'sheet'|'ac',snapshot?:import('./activities').Activity}
 export type Result={status?:string,uid?:string,text?:string,head?:number,archive?:string,error?:string,outputTitle?:string,
   view?:ToolView,
   checkpointRevision?:number,sources?:Ref[],privateMode?:boolean,once?:boolean,
