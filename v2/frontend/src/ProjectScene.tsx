@@ -1,5 +1,5 @@
 import {lazy,Suspense,useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react'
-import {ArrowLeft,ArrowUp,BookOpen,ChevronDown,PanelsTopLeft,Paperclip,Square,X} from 'lucide'
+import {ArrowLeft,ArrowUp,BookOpen,ChevronDown,PanelsTopLeft,Paperclip,Plus,Square,X} from 'lucide'
 import {Gallery,Importer} from './Attachments'
 import {Icon} from './parts'
 import {Block,Message} from './Message'
@@ -11,7 +11,7 @@ import './scene.css'
 
 const Tools=lazy(()=>import('./Tools').then(m=>({default:m.Tools})))
 
-export function ProjectScene({room,back,projects,global,demo,navigate}:{room:Room,back:()=>void,projects:()=>void,global:()=>void,demo:boolean,navigate:(text:string)=>Promise<boolean>}){
+export function ProjectScene({room,back,projects,global,demo,navigate,switchScene}:{room:Room,back:()=>void,projects:()=>void,global:()=>void,demo:boolean,navigate:(text:string)=>Promise<boolean>,switchScene:(id:string,copy?:boolean)=>void}){
   useSyncExternalStore(room.subscribe,room.snapshot)
   const editor=useRef<HTMLTextAreaElement>(null),article=useRef<HTMLElement>(null)
   const picker=useRef<HTMLInputElement>(null)
@@ -21,6 +21,19 @@ export function ProjectScene({room,back,projects,global,demo,navigate}:{room:Roo
   const [loading,wait]=useState(false)
   const {history:h,cursor,position,busy}=room
   const tool=position.tool
+  const scenes=new Map([['','主讨论']])
+  for(const id of room.tabs)scenes.set(id,h.scenes?.find(s=>s.scene===id)?.label||room.group.get(id)?.history.items.at(-1)?.prompt.slice(0,28)||'独立草稿')
+  function hideScene(id:string){
+    const r=room.group.get(id)
+    if(r?.busy||r?.conflict||r?.staging){room.message='请先处理这处讨论中的回复或保存冲突。';room.notify();return}
+    room.showTabs(room.tabs.filter(s=>s!==id))
+    if(id===room.scene)switchScene('')
+  }
+  const wide=position.wide&&tool!=='closed'&&tool!=='shelf'&&tool!=='notes'
+  function nextScene(copy=false){
+    if(room.staging||room.conflict)return
+    switchScene(crypto.randomUUID(),copy)
+  }
   function launch(turn:string,kind:ActivityId,auto=false,plot?:boolean,snapshot?:Activity){
     const t=h.items.find(v=>v.uid===turn)
     if(!t)return
@@ -117,6 +130,8 @@ export function ProjectScene({room,back,projects,global,demo,navigate}:{room:Roo
     const keys=(e:KeyboardEvent)=>{
       if(e.isComposing||document.querySelector('dialog[open]'))return
       if(e.altKey&&e.code==='KeyR'){e.preventDefault();room.tool(tool==='closed'?'shelf':'closed')}
+      if(e.altKey&&e.code==='KeyN'){e.preventDefault();nextScene()}
+      if(e.altKey&&e.code==='KeyW'&&tool!=='closed'){e.preventDefault();room.remember({wide:!position.wide});room.notify()}
       if(e.key==='Escape'&&tool!=='closed'&&!document.querySelector('.mask,.quiet'))room.tool('closed')
     }
     window.addEventListener('keydown',keys)
@@ -125,7 +140,7 @@ export function ProjectScene({room,back,projects,global,demo,navigate}:{room:Roo
   async function earlier(){
     wait(true)
     try{
-      const page=await scoped<History>(room.uid,'projectHistory',{before:h.before})
+      const page=await scoped<History>(room.uid,'projectHistory',{before:h.before,scene:room.scene||undefined})
       if(!page.items||room.history!==h)return
       const a=article.current,old=a?.scrollHeight??0
       h.items.push(...page.items);h.before=page.before;room.notify()
@@ -139,6 +154,9 @@ export function ProjectScene({room,back,projects,global,demo,navigate}:{room:Roo
   async function submit(){
     const text=cursor.value.trim()
     if(!room.photos.length){
+      if(/^(?:另开|新开)(?:一个)?(?:独立)?(?:讨论|对话|现场)[。！!]?$/u.test(text)){
+        room.edit({value:'',start:0,end:0});nextScene();return
+      }
       const kind=/^(?:打开|看看|调出)?节点电压实验[。！!]?$/u.test(text)?'balance':
         /^(?:打开|对照|查看)(?:上次的?)?(?:原图|题图)[。！!]?$/u.test(text)?'figure':undefined
       if(kind){
@@ -162,7 +180,19 @@ export function ProjectScene({room,back,projects,global,demo,navigate}:{room:Roo
     bottom();void room.ask()
   }
   const ready=!room.conflict&&!busy&&!room.staging&&!!(cursor.value.trim()||room.photos.length)
-  return <div className={'scene '+(tool!=='closed'?'split':'')} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();add([...e.dataTransfer.files])}}>
+  return <div className="sceneStack">
+    {scenes.size>1&&<div className="sceneTabs" aria-label="项目内的讨论">
+      {[...scenes].map(([id,title],i)=>{
+        const r=room.group.get(id)
+        const label=r?.position.tool==='book'?(r.position.spot?.open?'教材实验':'阅读'):r?.position.tool==='activity'&&r.position.activity?catalog[r.position.activity.kind]?.title:title
+        return <div key={id} aria-current={room.scene===id}>
+          <button title={title} onClick={()=>{if(room.scene!==id)switchScene(id)}}>
+            <small>{String(i+1).padStart(2,'0')}</small><span>{label}</span>{r?.busy?' …':r?.unread?' ●':''}</button>
+          {id&&<button className="hideScene" title="收起讨论，可从项目资料找回" onClick={()=>hideScene(id)}><Icon icon={X} size={13}/></button>}
+        </div>
+      })}
+    </div>}
+    <div className={'scene '+(tool!=='closed'?'split':'')+(wide?' contentFirst':'')} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();add([...e.dataTransfer.files])}}>
     {file&&<Importer file={file} project={room.project} close={()=>setFile(undefined)} read={(ref,r)=>{
       setFile(undefined)
       if(room.history.draft.epoch===r.previous)room.history.draft.epoch=r.epoch
@@ -177,6 +207,7 @@ export function ProjectScene({room,back,projects,global,demo,navigate}:{room:Roo
         <div className="threadHead">
           <button onClick={back}><Icon icon={ArrowLeft} size={16}/>首页</button>
           <h1 title={h.name}>{h.name}</h1>
+          <button className="newScene" disabled={room.staging||room.conflict} title="同项目另开讨论 Alt+N" onClick={()=>nextScene()}><Icon icon={Plus} size={17}/></button>
           <button className="original" title="项目资料 Alt+R" aria-expanded={tool!=='closed'}
             onClick={()=>room.tool(tool==='closed'?'shelf':'closed')}><Icon icon={BookOpen} size={17}/>{tool==='closed'?'资料与工具':'收起'}</button>
         </div>
@@ -240,6 +271,6 @@ export function ProjectScene({room,back,projects,global,demo,navigate}:{room:Roo
         </div>
       </div>
     </main>
-    {tool!=='closed'&&<Suspense fallback={<aside className="toolbox">正在打开…</aside>}><Tools room={room}/></Suspense>}
-  </div>
+    {tool!=='closed'&&<Suspense fallback={<aside className="toolbox">正在打开…</aside>}><Tools room={room} branch={()=>nextScene(true)} switchScene={switchScene}/></Suspense>}
+  </div></div>
 }

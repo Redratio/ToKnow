@@ -55,10 +55,10 @@ export function validPractice(raw,prompt){
   }catch{return false}
 }
 
-export function practiceGuide(sql,project,epoch,after,text){
+export function practiceGuide(sql,project,epoch,after,text,scene=''){
   // Bound work even when one project contains years of practice.
-  const rows=sql('SELECT id,created,practice FROM project_log WHERE project=? AND epoch=? AND id>? AND practice IS NOT NULL ORDER BY id DESC LIMIT 64')
-    .all(project,epoch,after).map(r=>({...JSON.parse(r.practice),version:r.id,happened:r.created,basis:'observed'}))
+  const rows=sql('SELECT id,created,practice FROM project_log WHERE project=? AND scene=? AND epoch=? AND id>? AND practice IS NOT NULL ORDER BY id DESC LIMIT 64')
+    .all(project,scene,epoch,after).map(r=>({...JSON.parse(r.practice),version:r.id,happened:r.created,basis:'observed'}))
     .filter(r=>r.part)
   const node=rows.find(r=>text.includes(r.part.node))?.part.node??rows[0]?.part.node
   if(!node)return

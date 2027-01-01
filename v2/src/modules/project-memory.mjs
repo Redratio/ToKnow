@@ -18,9 +18,10 @@ const safe=s=>typeof s==='string'&&s.isWellFormed()&&!likelySensitive(s)&&record
 const clip=(s,n)=>s.length<=n?s:s.slice(0,n).replace(/[\uD800-\uDBFF]$/,'')+'…'
 const scope=z.object({project:uid,head:z.number().int().nonnegative().safe()}).strict()
 const counter=z.number().int().nonnegative().safe()
-export const projectDraft=z.object({project:uid,revision:counter,epoch:counter,value:z.string().max(16000),
+export const projectDraft=z.object({project:uid,scene:uid.optional(),revision:counter,epoch:counter,value:z.string().max(16000),
   start:counter,end:counter}).strict().refine(q=>q.start<=q.end&&q.end<=q.value.length)
 export const projectAsk=scope.extend({text:z.string().trim().min(1).max(16000),
+  scene:uid.optional(),
   passage:materialRef.required().extend({length:counter.min(1).max(800),linkRevision:counter.min(1),figure:z.boolean().optional()}).optional(),
   skipReading:z.boolean().optional(),
   instrument:instrument.optional(),
@@ -31,7 +32,7 @@ export const projectAsk=scope.extend({text:z.string().trim().min(1).max(16000),
   citation:uid.optional(),
   since:z.number().int().nonnegative().safe(),fresh:z.boolean().default(false)})
 export const projectDecision=scope.extend({text:z.string().trim().max(600).refine(safe)})
-export const projectHistory=z.object({project:uid,before:z.number().int().positive().safe().optional()}).strict()
+export const projectHistory=z.object({project:uid,scene:uid.optional(),before:z.number().int().positive().safe().optional()}).strict()
 export const projectNote=z.object({project:uid,revision:z.number().int().positive().safe(),
   text:z.string().trim().min(1).max(2000).refine(safe),requestId:uid}).strict()
 export const withdrawNote=z.object({project:uid,requestId:uid}).strict()
@@ -46,9 +47,9 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
   }
   const latest=id=>sql('SELECT id FROM project_log WHERE project=? ORDER BY id DESC LIMIT 1').get(id)?.id??0
   const canStore=()=>policy.kindRules().find(r=>r.kind==='turn').allow.store
-  const draftRow=id=>sql('SELECT revision,body AS value,caret AS start,tail AS end FROM project_drafts WHERE project=?').get(id)
-  function draft(id){
-    const row=draftRow(id)
+  const draftRow=(id,scene='')=>sql('SELECT revision,body AS value,caret AS start,tail AS end FROM project_drafts WHERE project=? AND scene=?').get(id,scene)
+  function draft(id,scene){
+    const row=draftRow(id,scene)
     const state={revision:row?.revision??0,epoch:policy.guard.epoch()}
     return canStore()&&row&&safe(row.value)?{...state,...row}:state
   }
@@ -57,15 +58,15 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
     return transaction(()=>{
       const p=active(q.project)
       if(!p||!canStore())return skipped
-      const old=draftRow(p.id)
+      const old=draftRow(p.id,q.scene)
       if(q.epoch!==policy.guard.epoch()||q.revision!==(old?.revision??0))return conflict
       const blocked=!safe(q.value)
       const {value,start,end}=blocked?{value:'',start:0,end:0}:q
       if((old?.value??'')===value&&(old?.start??0)===start&&(old?.end??0)===end)
         return {status:blocked?'blocked':'unchanged',revision:q.revision}
-      sql('INSERT INTO project_drafts VALUES(?,?,?,?,?,?) ON CONFLICT(project) DO UPDATE SET '+
+      sql('INSERT INTO project_drafts VALUES(?,?,?,?,?,?,?) ON CONFLICT(project,scene) DO UPDATE SET '+
         'revision=excluded.revision,body=excluded.body,caret=excluded.caret,tail=excluded.tail,touched=excluded.touched')
-        .run(p.id,q.revision+1,value,start,end,Date.now())
+        .run(p.id,q.revision+1,value,start,end,Date.now(),q.scene??'')
       return {status:blocked?'blocked':'saved',revision:q.revision+1}
     })
   }
@@ -93,19 +94,30 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
       return p?[{uid:p.uid,name:p.name,workspace:p.workspace,state:'active'}]:[]
     })}))
   }
+  function scenePage(id,before=Number.MAX_SAFE_INTEGER){
+    const rows=sql("SELECT d.rowid AS id,d.scene,d.touched,(SELECT substr(l.prompt,1,28) FROM project_log l WHERE l.project=d.project AND l.scene=d.scene ORDER BY l.id LIMIT 1) AS label FROM project_drafts d WHERE d.project=? AND d.scene<>'' AND d.rowid<? ORDER BY d.rowid DESC LIMIT 21").all(id,before)
+    return {items:rows.slice(0,20),before:rows.length>20?rows[19].id:undefined}
+  }
+  function scenes({project,before}){
+    return view(()=>{
+      const p=active(project)
+      return p?scenePage(p.id,before):skipped
+    })
+  }
   function history(input){
     const q=projectHistory.parse(input)
     return view(()=>{
       const p=active(q.project)
       if(!p)return skipped
-      const rows=sql("SELECT id,uid,created,kind,prompt,answer,route,output_title AS outputTitle,output_state AS outputState,CASE WHEN progress_guess=1 THEN progress_left END AS proposed,json_extract(practice,'$.part.node') AS skill FROM project_log WHERE project=? AND id<? ORDER BY id DESC LIMIT 9")
-        .all(p.id,q.before??Number.MAX_SAFE_INTEGER)
+      const rows=sql("SELECT id,uid,created,kind,prompt,answer,route,output_title AS outputTitle,output_state AS outputState,CASE WHEN progress_guess=1 THEN progress_left END AS proposed,json_extract(practice,'$.part.node') AS skill FROM project_log WHERE project=? AND scene=? AND id<? ORDER BY id DESC LIMIT 9")
+        .all(p.id,q.scene??'',q.before??Number.MAX_SAFE_INTEGER)
       for(const row of rows)if(row.route)row.route=JSON.parse(row.route)
       const book=!q.before&&sql('WITH recent AS (SELECT * FROM project_reading WHERE project=? ORDER BY touched DESC LIMIT 16) '+
         'SELECT o.id,o.uid FROM recent r JOIN project_books b ON b.project=r.project AND b.book=r.book AND b.topic=r.topic AND b.edition=r.edition '+
         'JOIN available o ON o.id=r.book WHERE b.enabled=1 ORDER BY r.touched DESC').all(p.id)
         .find(o=>policy.guard.permitted(o.id,undefined,'reference'))
-      return {head:latest(p.id),revision:p.revision,priority:!!p.priority,...(!q.before?{draft:draft(p.id),name:p.name,workspace:p.workspace,...(p.purpose&&safe(p.purpose)?{goal:clip(p.purpose,480)}:{}),...(book?{lastBook:book.uid}:{})}:{}),
+      const scenes=!q.before&&sql("SELECT d.scene,d.touched,(SELECT substr(l.prompt,1,28) FROM project_log l WHERE l.project=d.project AND l.scene=d.scene ORDER BY l.id LIMIT 1) AS label FROM project_drafts d WHERE d.project=? AND d.scene<>'' ORDER BY d.touched DESC LIMIT 4").all(p.id)
+      return {head:latest(p.id),revision:p.revision,priority:!!p.priority,...(!q.before?{draft:draft(p.id,q.scene),...(scenes.length?{scenes}:{}),name:p.name,workspace:p.workspace,...(p.purpose&&safe(p.purpose)?{goal:clip(p.purpose,480)}:{}),...(book&&!q.scene?{lastBook:book.uid}:{})}:{}),
         exploration:q.before?undefined:directory.explorationFor(p.id),
         decision:decision(p.id)?.prompt??'',items:rows.slice(0,8),before:rows.length>8?rows[7].id:null}
     })
@@ -136,7 +148,7 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
         const hit=!q.fresh&&!q.citation&&policy.receiptAllowed(p.uid,'local')&&
           impacts(p.id,epoch,rule).find(r=>!r.wait&&r.ref.title===keep[1])
         event=hit?{checked:hit.ref.id,title:keep[1]}:{error:'未找到可核对的成果，请重新查看项目成果。'}
-        return {project:p.uid,head:q.head,epoch,revision:p.revision,parentRevision:p.parentRevision,data,event,draftRevision:q.draftRevision}
+        return {project:p.uid,scene:q.scene,head:q.head,epoch,revision:p.revision,parentRevision:p.parentRevision,data,event,draftRevision:q.draftRevision}
       }
       const revise=/^按新要求修订「([^」]+)」[。！!]?$/u.exec(q.text)
       if(revise)event={error:'当前无法修订，请在项目成果中核对待核对项和资料权限。'}
@@ -146,14 +158,17 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
           source=exploration.uid
           data.exploration={question:exploration.question,reply:exploration.reply}
         }
-        const practice=policy.canUse('learning',p.uid,'external')&&practiceGuide(sql,p.id,epoch,Math.max(q.since,rule?.id??0),q.text)
+        const practice=policy.canUse('learning',p.uid,'external')&&practiceGuide(sql,p.id,epoch,Math.max(q.since,rule?.id??0),q.text,q.scene)
         // Chat carry-over is optional. Adopted course evidence survives reopening.
         const lesson=study.plan(p,epoch,rule?.id??0,q.text,Date.now(),true,undefined,q.sessionUntil)
         if(lesson)data.lesson=lesson
         if(!lesson&&!q.citation){
           const after=rule?.id??0
-          let ref=outputs.select(p.id,epoch,after,q)
-          if(!revise)event=outputs.command(p.id,epoch,after,q,ref)
+          // Project head guards concurrent writes. "This version" only addresses the active scene.
+          const localHead=sql('SELECT id FROM project_log WHERE project=? AND scene=? ORDER BY id DESC LIMIT 1').get(p.id,q.scene??'')?.id??0
+          const local={...q,head:localHead}
+          let ref=outputs.select(p.id,epoch,after,local)
+          if(!revise)event=outputs.command(p.id,epoch,after,local,ref)
           if(revise||ref&&!event){
             if(deferImpact)return {deferred:true}
             const hit=impacts(p.id,epoch,rule).find(r=>r.ref.title===(revise?.[1]??ref?.title))
@@ -194,8 +209,8 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
         if(rule?.prompt&&safe(rule.prompt))data.decision=rule.prompt
         // Previous exchanges are hints, never confirmed decisions. Never
         // revive evidence from before a correction or a permission change.
-        const rows=sql("SELECT id,uid,prompt,answer,epoch,practice,output_title,output_checked,progress_subject FROM project_log WHERE project=? AND id>? ORDER BY id DESC LIMIT ?")
-          .all(p.id,Math.max(q.since,rule?.id??0),q.instrument?8:3)
+        const rows=sql("SELECT id,uid,prompt,answer,epoch,practice,output_title,output_checked,progress_subject FROM project_log WHERE project=? AND scene=? AND id>? ORDER BY id DESC LIMIT ?")
+          .all(p.id,q.scene??'',Math.max(q.since,rule?.id??0),q.instrument?8:3)
         const recent=[]
         for(const [index,row] of rows.entries()){
           if(row.practice==='{}'||row.output_checked||row.progress_subject||progressQuery.test(row.prompt)||sql('SELECT 1 FROM project_feedback WHERE turn=?').get(row.id))continue
@@ -236,7 +251,7 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
         const ref=bridge.read({project:p.uid,uid:q.citation},'assistant').ref
         if(!ref||q.fresh)return skipped
         data.reading=ref
-      }else if(!q.fresh&&!q.skipReading){
+      }else if(!q.fresh&&!q.skipReading&&!q.scene){
         const r=directory.open({uid:p.uid}).resume
         if(r){
           const {topic,uid,version,section,offset}=r
@@ -245,7 +260,7 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
         }
       }
       const inferProgress=collect&&!q.focusTask&&progressCandidate(q.text)&&!feedback.summary(p.uid,'local').length
-      return {project:p.uid,head:q.head,epoch,revision:p.revision,parentRevision:p.parentRevision,data,source,kitKey,event,collect,reference,inferProgress,citation:q.citation,draftRevision:q.draftRevision,instrumentTurn}
+      return {project:p.uid,scene:q.scene,head:q.head,epoch,revision:p.revision,parentRevision:p.parentRevision,data,source,kitKey,event,collect,reference,inferProgress,citation:q.citation,draftRevision:q.draftRevision,instrumentTurn}
     })
   }
   function valid(ticket){
@@ -260,10 +275,11 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
         p.parentRevision===ticket.parentRevision&&latest(p.id)===ticket.head
     })
   }
-  function append(p,kind,prompt,answer){
+  function append(p,kind,prompt,answer,scene=''){
     if(!policy.kindRules().find(r=>r.kind==='turn').allow.store)return skipped
-    const row=sql('INSERT INTO project_log(project,uid,created,epoch,kind,prompt,answer) VALUES(?,?,?,?,?,?,?)')
-      .run(p.id,randomUUID(),Date.now(),policy.guard.epoch(),kind,prompt,answer)
+    const row=sql('INSERT INTO project_log(project,uid,created,epoch,kind,prompt,answer,scene) VALUES(?,?,?,?,?,?,?,?)')
+      .run(p.id,randomUUID(),Date.now(),policy.guard.epoch(),kind,prompt,answer,scene)
+    if(scene)sql("INSERT INTO project_drafts VALUES(?,1,'',0,0,?,?) ON CONFLICT(project,scene) DO UPDATE SET touched=excluded.touched").run(p.id,Date.now(),scene)
     return {status:'saved',head:row.lastInsertRowid}
   }
   function report(q){
@@ -276,7 +292,7 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
         const updates=feedback.summary(p.uid,'local')
         if(!updates.length)return
         const text=updates.map(r=>r.subject+' · '+[r.remaining&&(r.unverified?'待核实 · ':'待处理 · ')+r.remaining,r.deferred&&'今天暂缓'].filter(Boolean).join('，')).join('\n')
-        const saved=append(p,'dialogue',q.text,text)
+        const saved=append(p,'dialogue',q.text,text,q.scene)
         clearDraft(p,q,q.text,saved)
         return {...saved,archive:saved.status,text}
       })
@@ -290,7 +306,7 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
       const p=active(hit.p.uid)
       if(!p)return skipped
       if(q.project&&(q.since>q.head||latest(p.id)!==q.head))return conflict
-      const saved=append(p,'dialogue',q.text,hit.text)
+      const saved=append(p,'dialogue',q.text,hit.text,q.scene)
       if(saved.status!=='saved')return saved
       const task=feedback.record(hit,saved.head)
       clearDraft(p,q,q.text,saved)
@@ -299,9 +315,9 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
   }
   function clearDraft(p,ticket,prompt,result){
     if(result.status!=='saved'||!ticket.draftRevision)return
-    const row=draftRow(p.id)
+    const row=draftRow(p.id,ticket.scene)
     if(row?.revision===ticket.draftRevision&&row.value.trim()===prompt){
-      sql("UPDATE project_drafts SET body='',caret=0,tail=0,revision=revision+1 WHERE project=?").run(p.id)
+      sql("UPDATE project_drafts SET body='',caret=0,tail=0,revision=revision+1 WHERE project=? AND scene=?").run(p.id,ticket.scene??'')
       result.draftRevision=row.revision+1
     }
   }
@@ -309,7 +325,7 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
     return transaction(()=>{
       if(!valid(ticket))return conflict
       if(!safe(prompt)||!safe(answer)||!answer.trim())return skipped
-      const p=active(ticket.project),result=append(p,'dialogue',prompt,answer)
+      const p=active(ticket.project),result=append(p,'dialogue',prompt,answer,ticket.scene)
       if(result.status==='saved'&&['sheet','ac'].includes(ticket.data.experiment?.view)&&!ticket.instrumentTurn)
         result.uid=sql('SELECT uid FROM project_log WHERE id=?').get(result.head).uid
       if(result.status==='saved'&&!evidence&&!route&&!prepared&&!limits){
@@ -438,6 +454,6 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
       return result
     })
   }
-  return {snapshot,valid,commit,report,ignorePractice,history,results,reviews,saveDraft,decide,overview,lastProject,tabs,note,notes,withdraw,prioritize,
+  return {snapshot,valid,commit,report,ignorePractice,history,scenes,results,reviews,saveDraft,decide,overview,lastProject,tabs,note,notes,withdraw,prioritize,
     exists:()=>!policy.guard.paused()&&!!sql("SELECT 1 FROM project_nodes WHERE kind='project' LIMIT 1").get()}
 }

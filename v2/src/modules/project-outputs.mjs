@@ -55,8 +55,8 @@ export function projectOutputs(sql){
       if(matches.length)ref=rows.find(r=>r.title===matches[0])
       else if(q.instrument?.kind==='offers'&&!q.passage&&!quoted&&/选|定下|按这个|落实|写进|改稿|修订|更新|改成/.test(intent)){
         // Only a still-current output explicitly named in this comparison can be resumed.
-        const source=sql('SELECT id,prompt,answer FROM (SELECT id,uid,epoch,prompt,answer FROM project_log WHERE project=? AND id>? ORDER BY id DESC LIMIT 8) WHERE uid=? AND epoch=?')
-          .get(id,Math.max(q.since,after),q.instrument.turn,epoch)
+        const source=sql('SELECT id,prompt,answer FROM (SELECT id,uid,epoch,prompt,answer FROM project_log WHERE project=? AND scene=? AND id>? ORDER BY id DESC LIMIT 8) WHERE uid=? AND epoch=?')
+          .get(id,q.scene??'',Math.max(q.since,after),q.instrument.turn,epoch)
         if(source&&safe(source.prompt)&&safe(source.answer)&&offersFrom(source.prompt,source.answer)){
           const names=[...source.prompt.matchAll(/「([^」]+)」/gu)]
           if(names.length===1){

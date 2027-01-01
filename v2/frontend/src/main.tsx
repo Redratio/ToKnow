@@ -260,11 +260,16 @@ function Studio(){
     else say('没有找到对应的项目，输入已保留。')
     return true
   }
-  async function open(p:Project){
+  async function open(p:Project,scene?:string,copyBook=false){
     const stamp=++navigation.current
     try{
-      const next=await activate(p.uid)
+      const next=await activate(p.uid,scene)
       if(stamp!==navigation.current)return
+      if(copyBook&&room&&room.uid===p.uid&&room.position.tool==='book'&&room.position.book){
+        const {book,edition,section,offset,top,spot}=room.position
+        next.remember({book,edition,section,offset,top,spot:structuredClone(spot),tool:'book',wide:true})
+        next.localSpot=structuredClone(room.localSpot)
+      }
       setTabs(old=>{
         const list=old.filter(t=>t.uid!==p.uid)
         list.splice(old.some(t=>t.uid===p.uid)?old.findIndex(t=>t.uid===p.uid):list.length,0,next.project)
@@ -278,7 +283,7 @@ function Studio(){
   }
   function dismiss(p:Project){
     const target=rooms.get(p.uid)
-    if(target?.busy||target?.dirty){say(target.busy?'项目仍在回复，可以先切走。':'草稿尚未保存，请稍后再关闭。');return}
+    if(target&&[...target.group.values()].some(r=>r.busy||r.dirty)){say('项目仍在回复或保存，可以先切走。');return}
     const next=tabs.filter(t=>t.uid!==p.uid)
     setTabs(next)
     sessionStorage.setItem('studio.projects',JSON.stringify(next.map(t=>t.uid)))
@@ -381,7 +386,7 @@ function Studio(){
       {(pinned||panel==='projects')&&<Projects pin={pin} toggle={()=>{togglePin();pop(null)}} close={()=>{if(pinned)togglePin();pop(null)}}
         active={project?.uid} open={open} global={jump}/>}
       {room?<Suspense fallback={<main>正在打开项目…</main>}>
-        <ProjectScene key={room.uid} room={room} navigate={navigate} back={back} global={jump} projects={projects} demo={home.demo}/>
+        <ProjectScene key={room.slot} room={room} switchScene={(id,copy)=>void open(room.project,id,copy)} navigate={navigate} back={back} global={jump} projects={projects} demo={home.demo}/>
       </Suspense>:<main onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();void addFiles([...e.dataTransfer.files])}}>
         {landing?<Landing now={now} home={home} last={last} resume={resume} agenda={()=>pop('agenda')} focus={()=>input.current?.focus()}/>:
           <article key={scope} onScroll={e=>{

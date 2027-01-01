@@ -5,7 +5,7 @@ import {z} from 'zod'
 const request=z.object({
   id:z.string().uuid(),project:z.string().uuid(),
   action:z.enum([
-    'projectHistory','projectAsk','projectDecision','projectDraft','projectPriority',
+    'projectHistory','projectScenes','projectAsk','projectDecision','projectDraft','projectPriority',
     'projectNotes','projectNote','withdrawNote','projectOutput','detachExploration',
     'projectShelf','projectCourse','projectPrepare','projectKit','ignorePractice',
     'projectBook','removeProjectBook','projectReader','projectPassage','projectPreview','projectFigure','advanceReading',

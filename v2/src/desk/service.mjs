@@ -65,7 +65,7 @@ const schema={
   projectPins:projectHistory,readPin:pinKey,pinFigure:pinKey,removePin:pinKey,
   projectList:z.object({name:line.max(120).refine(allowed).optional(),before:version.optional()}).strict(),
   createProject:z.object({name:line.max(120).refine(allowed),confirmed:z.literal(true),exploration:uid.optional()}).strict(),
-  projectHistory,projectDecision,projectAsk:projectAsk.extend({imageSet:uid.optional()}),projectNote,withdrawNote,projectDraft,projectNotes:projectHistory,
+  projectHistory,projectScenes:projectHistory,projectDecision,projectAsk:projectAsk.extend({imageSet:uid.optional()}),projectNote,withdrawNote,projectDraft,projectNotes:projectHistory,
   stageProjectImages:z.object({project:uid,images:z.array(z.string()).max(4),previous:uid.optional()}).strict(),
   readProjectImages:z.object({project:uid,id:uid}).strict(),
   lastProject:z.object({}).strict(),
@@ -336,6 +336,7 @@ export function desk(dataDir,{demo=false,review=false,transport,onStage,backupNo
     if(action==='projectNote')return store.projectMemory.note(q)
     if(action==='withdrawNote')return store.projectMemory.withdraw(q)
     if(action==='projectHistory')return store.projectMemory.history(q)
+    if(action==='projectScenes')return store.projectMemory.scenes(q)
     if(action==='projectDraft'){
       if(importer?.saving)await importer.saving
       return closed?{status:'closed'}:store.projectMemory.saveDraft(q)

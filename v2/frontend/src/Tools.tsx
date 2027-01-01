@@ -1,6 +1,6 @@
 import {Component,lazy,Suspense,useEffect,useReducer,useRef,useState,type ReactNode} from 'react'
 import {catalog,inputs,valid} from './activities'
-import {ArrowLeft,ArrowRight,X} from 'lucide'
+import {ArrowLeft,ArrowRight,Maximize2,Minimize2,X} from 'lucide'
 import {scoped,type Turn} from './desk'
 import {Icon} from './parts'
 import {Message} from './Message'
@@ -64,7 +64,7 @@ function Preview({value}:{value:string}){
   return <div className="toolscroll"><Message text={text||'在对话框输入公式或 Markdown，即可在这里预览。'}/></div>
 }
 
-export function Tools({room}:Props){
+export function Tools({room,branch,switchScene}:Props&{branch:()=>void,switchScene:(id:string)=>void}){
   const tool=room.position.tool
   const [shelf,set]=useState<Shelf>()
   const [book,select]=useState<Book>()
@@ -118,7 +118,12 @@ export function Tools({room}:Props){
   if(tool==='closed')return null
   return <aside className={tool==='preview'?'toolbox previewPane':'toolbox'}>
     <header>{tool!=='shelf'&&<button title="返回资料" onClick={()=>room.tool('shelf')}><Icon icon={ArrowLeft} size={17}/></button>}
-      <b>{tool==='activity'&&room.position.activity&&Object.hasOwn(catalog,room.position.activity.kind)?catalog[room.position.activity.kind].title:label[tool]}</b><button title="收起工具" onClick={()=>room.tool('closed')}><Icon icon={X}/></button></header>
+      <b>{tool==='activity'&&room.position.activity&&Object.hasOwn(catalog,room.position.activity.kind)?catalog[room.position.activity.kind].title:label[tool]}</b>
+      <div className="fill"/>
+      {tool==='book'&&book&&<button className="branch" title="保留原稿，从当前页另开讨论" onClick={branch}>另开讨论</button>}
+      {tool!=='shelf'&&tool!=='notes'&&<button className="expandWork" title={room.position.wide?'恢复对话布局 Alt+W':'放大工作内容 Alt+W'} aria-pressed={!!room.position.wide}
+        onClick={()=>{room.remember({wide:!room.position.wide});room.notify()}}><Icon icon={room.position.wide?Minimize2:Maximize2} size={16}/></button>}
+      <button title="收起工具" onClick={()=>room.tool('closed')}><Icon icon={X}/></button></header>
     {tool==='activity'&&<ActivityView room={room}/>}
     {tool==='work'&&room.work&&<ToolBoundary><Suspense fallback={<small>正在比较…</small>}><Workbench room={room} work={room.work}/></Suspense></ToolBoundary>}
     {error&&<p role="alert">{error}</p>}
@@ -139,6 +144,7 @@ export function Tools({room}:Props){
       {room.history.goal&&<p><small>项目目标</small><br/>{room.history.goal}</p>}
       {room.history.decision&&<p><small>当前约定</small><br/>{room.history.decision}</p>}
       <Recent room={room}/>
+      {!!room.history.scenes?.length&&<SceneHistory room={room} open={switchScene}/>}
       {shelf?.lesson?.node&&<small>{shelf.lesson.due?'复习':'接下来'} · {shelf.lesson.node}</small>}
       <button onClick={()=>room.tool('notes')}>项目想法</button>
       {room.work&&<button onClick={()=>room.tool('work')}>继续本机对照<small>仅本次打开</small></button>}
@@ -156,6 +162,25 @@ export function Tools({room}:Props){
       {shelf?.loose.map(b=><button key={b.uid} disabled={room.busy} onClick={()=>void add(b)}>{b.title}<small>加入 · 仅本机</small></button>)}
     </div>}
   </aside>
+}
+
+function SceneHistory({room,open}:Props&{open:(id:string)=>void}){
+  type Item={scene:string,label:string|null,touched:number}
+  const [items,set]=useState<Item[]>([]),[more,page]=useState<number>()
+  const [busy,wait]=useState(false)
+  async function load(){
+    wait(true)
+    try{
+      const r=await scoped<{items:Item[],before?:number}>(room.uid,'projectScenes',{before:more})
+      set(old=>[...old,...r.items]);page(r.before)
+    }catch{room.message='暂时无法读取讨论。';room.notify()}finally{wait(false)}
+  }
+  return <details className="recentWork sceneHistory" onToggle={e=>{if(e.currentTarget.open&&!items.length&&!busy)void load()}}>
+    <summary>全部讨论</summary>
+    {items.map(item=><div key={item.scene}><button disabled={room.scene===item.scene} onClick={()=>open(item.scene)}>
+      {item.label||'独立草稿'} · {new Date(item.touched).toLocaleString()}</button></div>)}
+    {more&&<button disabled={busy} onClick={()=>void load()}>更早的讨论</button>}
+  </details>
 }
 
 function Recent({room}:Props){
@@ -194,7 +219,7 @@ function Passage({room,book,explicit}:Props&{book:Book,explicit:boolean}){
   const [stack,set]=useState<Mark[]>([])
   const body=useRef<HTMLDivElement>(null)
   const seq=useRef(0)
-  const mark=book.reading
+  const mark=book.reading&&page?{...book.reading,section:page.section,offset:page.offset}:book.reading
   async function load(section:number,offset?:number,preview=false,back=false){
     const token=++seq.current
     wait(true);warn('')
@@ -218,7 +243,10 @@ function Passage({room,book,explicit}:Props&{book:Book,explicit:boolean}){
     finally{if(seq.current===token)wait(false)}
   }
   useEffect(()=>{
-    void load(mark?.section??1,mark?.offset,!!mark&&(!explicit||room.history.lastBook===book.uid))
+    const pos=room.position
+    if(!explicit&&pos.book===book.uid&&pos.edition===book.version&&pos.section)
+      void load(pos.section,pos.offset,true)
+    else void load(mark?.section??1,mark?.offset,!!mark&&(!explicit||room.history.lastBook===book.uid))
     return ()=>{seq.current++}
   },[book.uid,book.version])
   useEffect(()=>{if(body.current)body.current.scrollTop=room.position.top??0},[page])

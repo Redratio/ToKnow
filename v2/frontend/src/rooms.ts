@@ -8,10 +8,18 @@ export type Cursor={value:string,start:number,end:number}
 export type Spot={key:string,start:number,length:number,open:boolean,state?:Activity}
 export type Reader={passage:Ref&{length:number,linkRevision:number,figure?:boolean},state?:Activity,apply:(v:ToolView)=>void,clearFigure:()=>void}
 type Position={tool:Tool,offer?:string,book?:string,edition?:number,section?:number,offset?:number,top?:number,scroll?:number,head?:number,
-  spot?:Spot,
+  spot?:Spot,wide?:boolean,
   controls?:number,views?:(ToolView&{answer:string})[],
   activity?:Activity,states?:Activity[],imageSet?:string,index?:number,previous?:Tool,output?:string,muted?:boolean,sent?:{uid:string,id:string}[]}
 const key=(uid:string)=>'studio.position.'+uid
+const activeKey=(uid:string)=>'studio.scene.'+uid
+function openScenes(uid:string,history:History){
+  try{
+    const ids=JSON.parse(sessionStorage.getItem('studio.tabs.'+uid)??'null')
+    if(Array.isArray(ids))return ids.filter(id=>typeof id==='string'&&id.length===36).slice(-5) as string[]
+  }catch{}
+  return history.scenes?.map(s=>s.scene).reverse()??[]
+}
 function position(uid:string,h:History):Position{
   try{
     const p=JSON.parse(sessionStorage.getItem(key(uid))??'null')
@@ -23,7 +31,7 @@ const caret=(d:History['draft']):Cursor=>({value:d.value??'',start:d.start??0,en
 const equal=(a:Cursor,b:Cursor)=>a.value===b.value&&a.start===b.start&&a.end===b.end
 export const rooms=new Map<string,Room>()
 export function resetRooms(){
-  for(const r of rooms.values())r.dispose()
+  for(const r of rooms.values())for(const sub of r.group.values())sub.dispose()
   rooms.clear()
   sessionStorage.removeItem('studio.projects')
   sessionStorage.removeItem('studio.active')
@@ -34,31 +42,66 @@ export function storedIds():string[]{
     return Array.isArray(keys)?keys.filter(k=>typeof k==='string').slice(-6):[]
   }catch{return []}
 }
-export async function activate(uid:string){
-  const old=rooms.get(uid)
-  await old?.flush()
-  const h=await scoped<History>(uid,'projectHistory')
+export async function activate(uid:string,target?:string){
+  const previous=rooms.get(uid)
+  const pending=interrupted(uid)
+  const id=target??previous?.scene??sessionStorage.getItem(activeKey(uid))??pending?.scene??''
+  const old=previous?.group.get(id)
+  await previous?.flush()
+  if(old!==previous)await old?.flush()
+  const h=await scoped<History>(uid,'projectHistory',{scene:id||undefined})
   if(!h.items||!h.draft){
-    old?.dispose();rooms.delete(uid)
+    previous?.group.forEach(r=>r.dispose());rooms.delete(uid)
     throw Error('项目已不可用。')
   }
-  const room=old??new Room(uid,h)
+  const room=old??new Room(uid,h,id,previous?.group)
   if(old&&!old.busy)old.accept(h)
+  // Reattach an in-flight answer without switching away from the user's current draft.
+  if(!previous&&pending&&(pending.scene??'')!==id){
+    const other=await scoped<History>(uid,'projectHistory',{scene:pending.scene})
+    if(other.items&&other.draft){
+      const background=new Room(uid,other,pending.scene,room.group)
+      room.group.set(background.scene,background)
+      if(background.position.imageSet)await background.restoreImages()
+      void background.ask(true)
+    }
+  }
   if(!old&&room.position.imageSet){
     if(interrupted(uid))await room.restoreImages()
     else void room.restoreImages()
   }
   rooms.delete(uid);rooms.set(uid,room)
+  sessionStorage.setItem(activeKey(uid),id)
+  room.group.delete(id);room.group.set(id,room)
+  const tabs=previous?.tabs??openScenes(uid,h)
+  if(id&&!tabs.includes(id))tabs.push(id)
+  room.showTabs(tabs)
+  for(const [k,r] of room.group){
+    if(room.group.size<=6)break
+    if(k!==id&&r.idle&&!r.work&&r!==previous){room.group.delete(k);r.dispose()}
+  }
   for(const [id,r] of rooms){
     if(rooms.size<=6)break
-    if(!r.busy&&!r.staging&&!r.dirty&&!r.idea&&id!==uid){rooms.delete(id);r.dispose()}
+    if([...r.group.values()].every(t=>t.idle)&&id!==uid){rooms.delete(id);r.group.forEach(t=>t.dispose())}
   }
-  if(!room.busy&&interrupted(uid))void room.ask(true)
+  if(!room.busy&&pending&&(pending.scene??'')===id)void room.ask(true)
   return room
 }
 
 // Per-project editor and stream. Only the mounted editor subscribes to token updates.
 export class Room{
+  tabs:string[]=[]
+  showTabs(ids:string[]){
+    const next=ids.slice(-5)
+    sessionStorage.setItem('studio.tabs.'+this.uid,JSON.stringify(next))
+    for(const r of this.group.values())r.tabs=next
+    this.notify()
+  }
+  readonly scene:string
+  readonly group:Map<string,Room>
+  get slot(){return this.uid+(this.scene?'.'+this.scene:'')}
+  get idle(){return !this.busy&&!this.staging&&!this.dirty&&!this.idea}
+  get siblingBusy(){return [...this.group.values()].some(r=>r!==this&&r.busy)}
   uid:string
   history:History
   cursor:Cursor
@@ -95,9 +138,10 @@ export class Room{
   private writing?:Promise<void>
   private listeners=new Set<()=>void>()
   private version=0
-  constructor(uid:string,h:History){
+  constructor(uid:string,h:History,scene='',group=new Map<string,Room>()){
+    this.scene=scene;this.group=group
     this.uid=uid;this.history=h;this.cursor=this.saved=caret(h.draft)
-    this.position=position(uid,h)
+    this.position=position(this.slot,h)
     this.title=h.items.find(t=>t.uid===this.position.output)?.outputTitle
     if(this.position.tool==='output'&&!this.title)this.position.tool='shelf'
   }
@@ -114,7 +158,7 @@ export class Room{
     if(this.disposed)return
     clearTimeout(this.savingControls)
     Object.assign(this.position,p)
-    sessionStorage.setItem(key(this.uid),JSON.stringify(this.position))
+    sessionStorage.setItem(key(this.slot),JSON.stringify(this.position))
   }
   tool(tool:Tool,automatic=false){
     const p=this.position
@@ -220,7 +264,7 @@ export class Room{
       const next=this.cursor
       if(equal(next,this.saved)){this.dirty=false;return}
       const {epoch,revision}=this.history.draft
-      const r=await scoped<{status:string,revision:number}>(this.uid,'projectDraft',{...next,epoch,revision})
+      const r=await scoped<{status:string,revision:number}>(this.uid,'projectDraft',{...next,epoch,revision,scene:this.scene||undefined})
       if(this.disposed)return
       if(r.status==='conflict'){
         this.conflict=true;this.message='草稿或权限已变化，未覆盖其他窗口。';return
@@ -238,7 +282,7 @@ export class Room{
     }
   }
   async reconcile(keep:boolean){
-    const h=await scoped<History>(this.uid,'projectHistory')
+    const h=await scoped<History>(this.uid,'projectHistory',{scene:this.scene||undefined})
     if(!h.draft)throw Error('项目不可用。')
     if(keep&&!confirm('将本窗口的输入替换到本机草稿？当前草稿：\n'+(h.draft.value||'空')))return
     const local=this.cursor
@@ -247,6 +291,7 @@ export class Room{
     if(keep){this.edit(local);await this.flush()}
   }
   async ask(resume=false){
+    if(this.siblingBusy){this.message='同一项目正在回复，输入已保留。';this.notify();return}
     if(this.busy||this.staging||this.disposed||this.conflict||this.position.imageSet&&!this.photos.length&&!resume)return
     const text=this.cursor.value.trim()||(this.photos.length?'请帮我看看附图。':''),project=this.uid
     if(!text&&!resume)return
@@ -259,16 +304,21 @@ export class Room{
     try{
       await this.flush()
       if(this.disposed||this.conflict||this.dirty)return
-      const ticket=resume?interrupted(project):{id:crypto.randomUUID(),project,controls}
+      const scene=this.scene||undefined
+      const ticket=resume?interrupted(project):{id:crypto.randomUUID(),project,scene,controls}
       if(!ticket)return
-      const r=await follow(ticket,resume?undefined:{text,instrument,passage,skipReading:reading&&!passage,canView,head:this.history.head,since:0,draftRevision:this.history.draft.revision,imageSet:this.position.imageSet},
+      const r=await follow(ticket,resume?undefined:{text,scene,instrument,passage,skipReading:reading&&!passage,canView,head:this.history.head,since:0,draftRevision:this.history.draft.revision,imageSet:this.position.imageSet},
         s=>{this.stream=s;this.notify()})
       if(this.disposed)return
       if(!r.text)throw Error(r.status==='busy'?'已有两个项目正在处理，请稍后再发。':'项目记录已变化，输入已保留。请重新打开项目。')
       if(r.archive==='saved'){
-        const next=await scoped<History>(project,'projectHistory')
+        const next=await scoped<History>(project,'projectHistory',{scene})
         if(!next.items)throw Error('请重新核对项目。')
         this.accept(next)
+        for(const other of this.group.values())if(other!==this&&next.head===r.head){
+          other.history.head=next.head
+          other.history.scenes=next.scenes
+        }
       }else{
         this.history.items.unshift({prompt:text,answer:r.text} as Turn)
         this.message='回复未归档，请保留此窗口。'
@@ -308,6 +358,7 @@ export class Room{
     }catch(e){this.message=(e as Error).message;this.unread=!this.listeners.size}
     finally{
       this.stream='';this.busy=false;this.notify()
+      for(const other of this.group.values())if(other!==this)other.notify()
       if(!this.disposed)window.dispatchEvent(new Event('studio-project-change'))
     }
   }

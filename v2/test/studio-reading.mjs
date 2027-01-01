@@ -9,6 +9,7 @@ import {checkWindow} from './desk-window.mjs'
 
 const live=process.argv.includes('--use-subscription')
 const teaching=process.argv.includes('--teaching')
+const scenes=process.argv.includes('--scenes')
 const f=trial({empty:true}),out=resolve('.tmp')
 mkdirSync(out,{recursive:true})
 const name='国家电网二批电工类考试'
@@ -42,10 +43,23 @@ const app=live?desk(f.root,{transport:async(...args)=>{
     return client.request(method,data)
   }}
 }}):f.app
+if(scenes){
+  const reply=f.control.wait
+  f.control.wait=async()=>{
+    reply()
+    if(f.calls.length===2)await new Promise(resolve=>setTimeout(resolve,4500))
+  }
+}
 const server=await serve(app,{studio:true})
 try{
-  await checkWindow(f.root,server.url,check,{out,live,teaching},teaching?460000:172000)
+  await checkWindow(f.root,server.url,check,{out,live,teaching,scenes},teaching?460000:172000)
   if(!live)contexts.push(...f.calls.map(c=>c.context))
+  if(scenes){
+    assert.equal(contexts.length,2)
+    assert.doesNotMatch(contexts[1],/例1|试验分支|主稿|selection|experiment/)
+    assert.equal(f.db.projectMemory.history({project}).draft.value,'主稿 · 还没写完')
+    console.log('Scenes OK')
+  }else{
   const packets=contexts.map(s=>JSON.parse(s.slice(s.indexOf('{'))).experiment)
   assert.equal(packets[0].original.Hz,50)
   const tuned=packets[teaching?2:1]
@@ -77,9 +91,10 @@ try{
   }
   for(const row of f.db.projectMemory.history({project}).items)console.log(row.answer.slice(0,200))
   console.log('reading OK')
+  }
 }finally{await server.close();await f.close()}
 
-async function check(wc,{out,live,teaching}){
+async function check(wc,{out,live,teaching,scenes}){
   const win=BrowserWindow.fromWebContents(wc)
   win.setContentSize(1340,900)
   const read=s=>wc.executeJavaScript(s)
@@ -114,6 +129,44 @@ async function check(wc,{out,live,teaching}){
   assert.ok(!await read('performance.getEntriesByType("resource").some(r=>/\\/(Alternating|Sheet|Balance)-/.test(r.name))'))
   await read('(()=>{const p=document.querySelector(".readingBlock p[data-start]"),n=p.firstChild;getSelection().setBaseAndExtent(n,0,n,n.length);p.dispatchEvent(new MouseEvent("mouseup",{bubbles:true}))})()')
   await until('!!document.querySelector(".pickedLab")&&!!document.querySelector(".linkControls")')
+  if(scenes){
+    const write=text=>read('(()=>{const t=document.querySelector("main textarea");Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(t,'+JSON.stringify(text)+');t.dispatchEvent(new Event("input",{bubbles:true}))})()')
+    await write('主稿 · 还没写完')
+    await click('.branch')
+    await until('!!document.querySelector(".contentFirst .pickedLab")&&document.querySelector("main textarea").value===""')
+    await send('试验分支 · 看看波形')
+    await until('!!document.querySelector(".acLab .resonate")')
+    await click('.resonate')
+    await until('document.querySelector(".acHead")?.innerText.includes("同相")')
+    await write('这里的峰值为什么重合？')
+    await shot('scenes')
+    assert.ok(await read('document.querySelector(".toolbox").clientWidth>document.querySelector(".scene main").clientWidth*1.5'))
+    await click('.newScene')
+    await until('document.querySelectorAll(".sceneTabs>div").length===3&&!document.querySelector(".toolbox")')
+    await send('另一个问题')
+    await until('!!document.querySelector(".stop")')
+    await click('.sceneTabs button:first-child')
+    await until('!!document.querySelector(".pickedLab")&&document.querySelector("main textarea").value==="主稿 · 还没写完"')
+    await read('[...document.querySelectorAll(".sceneTabs button")].find(b=>b.innerText.includes("教材实验")).click()')
+    await until('document.querySelector(".acHead")?.innerText.includes("同相")&&document.querySelector("main textarea").value.includes("峰值")')
+    await reload()
+    await until('document.querySelector(".acHead")?.innerText.includes("同相")&&document.querySelector("main textarea").value.includes("峰值")')
+    await until('!document.querySelector(".sceneTabs").innerText.includes("…")')
+    assert.ok(!await read('document.querySelector("article").innerText.includes("另一个问题")'))
+    await click('.expandWork')
+    await until('!document.querySelector(".contentFirst")')
+    win.setContentSize(760,740);await delay(300)
+    await click('button[title="收起工具"]')
+    await until('document.querySelector("main textarea").value.includes("峰值")&&!document.querySelector(".toolbox")')
+    await click('.sceneTabs [aria-current=true] .hideScene')
+    await until('document.querySelector("main textarea").value.includes("主稿")')
+    await click('button[title="返回资料"]')
+    await click('.sceneHistory summary')
+    await until('document.querySelector(".sceneHistory").innerText.includes("试验分支")')
+    await read('[...document.querySelectorAll(".sceneHistory button")].find(b=>b.innerText.includes("试验分支")).click()')
+    await until('document.querySelector("main textarea").value.includes("峰值")')
+    return
+  }
   if(teaching){
     let n=0
     const ask=async text=>{
