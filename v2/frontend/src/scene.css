@@ -32,6 +32,13 @@
 .shelf h3{margin-top:24px;color:var(--light)}
 .passage{border-top:1px solid var(--line);padding-top:12px}
 .passage p{line-height:2.05}
+.compare img{display:block;width:100%;max-height:90%;object-fit:contain}
+.compare [aria-pressed=true]{color:var(--light);text-decoration:underline}
+.candidates{display:grid;gap:8px}
+.candidates button{background:#123056;padding:12px 18px}
+.scene .composer small{font-size:12px;color:var(--muted)}
+.scene .composer .gallery{max-height:12vh}
+.scene .composer .gallery img{max-height:10vh}
 @container(max-width:820px){
   .split .toolbox{position:absolute;inset:0;width:100%;max-width:none}
   .split .toolbox.previewPane{bottom:calc(20vh + 100px)}

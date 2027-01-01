@@ -13,6 +13,7 @@ import {day,request,saved,watchAgenda,type Home,type Project,type Study,type Tur
 import '@fontsource/barlow-condensed/latin-500.css'
 import './theme.css'
 import {activate,rooms,resetRooms,storedIds,type Room} from './rooms'
+import {destination,resolveDestination} from './navigation'
 import './scene.css'
 const ProjectScene=lazy(()=>import('./ProjectScene').then(m=>({default:m.ProjectScene})))
 
@@ -58,6 +59,8 @@ function Studio(){
   const project=room?.project
   const [tabs,setTabs]=useState<Project[]>([])
   const [returnTo,remember]=useState<Project>()
+  const [choices,pick]=useState<{items:Project[],select:(p:Project)=>void}>()
+  const lookup=useRef(0)
   const [,redraw]=useState(0)
   useEffect(()=>{
     const change=()=>redraw(n=>n+1)
@@ -222,6 +225,7 @@ function Studio(){
     go({kind:'chat'})
   }
   function go(v:View){
+    pick(undefined)
     if(v.kind==='project'){
       sessionStorage.setItem('studio.active',v.room.uid)
       remember(undefined)
@@ -233,6 +237,28 @@ function Studio(){
     void recovery.flush()
     navigation.current++;pop(null);inspect(false);choose('对话');say('');setView(v)
     requestAnimationFrame(()=>input.current?.focus())
+  }
+  async function navigate(text:string){
+    const target=destination(text)
+    if(!target)return false
+    const seq=++lookup.current,stamp=navigation.current
+    const current=()=>seq===lookup.current&&stamp===navigation.current&&
+      (room?room.cursor.value:input.current?.value)?.trim()===text
+    const result=await resolveDestination(target)
+    if(!current())return true
+    if(!result)return false
+    const select=(p:Project)=>{
+      pick(undefined)
+      if(!current())return
+      if(room)room.edit({value:'',start:0,end:0})
+      else change('')
+      if(project?.uid===p.uid){say('已经在这个项目中。');return}
+      void open(p)
+    }
+    if(result.direct)select(result.direct)
+    else if(result.options?.length)pick({items:result.options,select})
+    else say('没有找到对应的项目，输入已保留。')
+    return true
   }
   async function open(p:Project){
     const stamp=++navigation.current
@@ -282,6 +308,7 @@ function Studio(){
       return
     }
     if(landing&&!images.length&&/^(今天(有什么安排|的日程|的安排)|查看日程)[？?]?$/.test(text)){change('');pop('agenda');return}
+    if(!study&&await navigate(text))return
     if(home?.demo)throw Error('演示不连接模型。可以用 ＋ 记一笔、添加待办，或打开练习保存思路。')
     if(landing){pop(null);setView({kind:'chat'})}
     const stamp=navigation.current
@@ -354,7 +381,7 @@ function Studio(){
       {(pinned||panel==='projects')&&<Projects pin={pin} toggle={()=>{togglePin();pop(null)}} close={()=>{if(pinned)togglePin();pop(null)}}
         active={project?.uid} open={open} global={jump}/>}
       {room?<Suspense fallback={<main>正在打开项目…</main>}>
-        <ProjectScene key={room.uid} room={room} back={back} global={jump} projects={projects} demo={home.demo}/>
+        <ProjectScene key={room.uid} room={room} navigate={navigate} back={back} global={jump} projects={projects} demo={home.demo}/>
       </Suspense>:<main onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();void addFiles([...e.dataTransfer.files])}}>
         {landing?<Landing now={now} home={home} last={last} resume={resume} agenda={()=>pop('agenda')} focus={()=>input.current?.focus()}/>:
           <article key={scope} onScroll={e=>{
@@ -420,6 +447,10 @@ function Studio(){
           quote(old=>({...old,[target]:ref}));go({kind:'study',study:s})
         }
       }:undefined}/>}
+      {choices&&<Overlay close={()=>pick(undefined)}><div className="candidates">
+        <h3>要回到哪个项目？</h3>
+        {choices.items.map(p=><button key={p.uid} data-project={p.uid} onClick={()=>choices.select(p)}>{p.workspace||'独立项目'} / {p.name}</button>)}
+      </div></Overlay>}
       {room&&notice&&<button className="roomNotice" role="status" onClick={()=>say('')}>{notice}</button>}
       {(panel==='agenda'||panel==='settings')&&<aside className="right">
         <header><b>{panel==='agenda'?'今日安排':'设置'}</b><button title="关闭" onClick={()=>pop(null)}><Icon icon={X}/></button></header>

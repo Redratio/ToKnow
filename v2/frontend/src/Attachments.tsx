@@ -40,29 +40,29 @@ export const Gallery=memo(function Gallery({items,remove}:{items?:Picture[],remo
   </div>
 })
 
-export function Importer({file,study,close,read,insert}:{file:File,study?:Study,close:()=>void,
-  read:(r:Ref)=>void,insert?:(s:string)=>void}){
-  const [topic,set]=useState(study?.topic??file.name.replace(/\.[^.]+$/,''))
+export function Importer({file,study,project,close,read,insert}:{file:File,study?:Study,project?:{uid:string,name:string},close:()=>void,
+  read:(r:Ref,receipt:{previous:number,epoch:number})=>void,insert?:(s:string)=>void}){
+  const [topic,set]=useState(project?.name??study?.topic??file.name.replace(/\.[^.]+$/,''))
   const [share,allow]=useState(false)
   const [busy,wait]=useState(false)
   const [message,say]=useState('')
   async function save(){
     wait(true)
     try{
-      const meta={topic:topic.trim(),version:study?.version,name:file.name,share}
+      const meta={topic:topic.trim(),version:study?.version,name:file.name,share,project:project?.uid}
       const res=await fetch('/importBook',{method:'POST',body:file,headers:{
         Authorization:'Bearer '+key,'Content-Type':'application/octet-stream','X-Book':encodeURIComponent(JSON.stringify(meta))}})
       const result=await res.json()
       if(!['saved','duplicate'].includes(result.status)){
-        say(result.status==='NO_TEXT_LAYER'?'当前 PDF 没有文字层，可以截图提问。':'未导入，请核对文件、同名版本或学习进度。')
+        say(result.status==='unlinked'?'已存入本机库，未重新关联。请在项目资料中查找。':result.status==='NO_TEXT_LAYER'?'当前 PDF 没有文字层，可以截图提问。':'未导入，请核对文件、同名版本或学习进度。')
         return
       }
-      read({topic:meta.topic,uid:result.uid,version:result.version,section:1})
+      read({topic:meta.topic,uid:result.uid,version:result.version,section:1},result)
     }catch{say('连接中断，请先核对是否已经导入。')}finally{wait(false)}
   }
   return <Overlay close={close}><h2>{file.name}</h2>
     <p>将原件存入本机资料库。不会自动发给模型。</p>
-    <input aria-label="资料主题" value={topic} maxLength={120} disabled={!!study||busy} onChange={e=>set(e.target.value)}/>
+    {project?<p>加入「{project.name}」 · 仅本机阅读</p>:<input aria-label="资料主题" value={topic} maxLength={120} disabled={!!study||busy} onChange={e=>set(e.target.value)}/>}
     {study&&<label><input type="checkbox" checked={share} disabled={busy} onChange={e=>allow(e.target.checked)}/>
       允许模型按需读取书名、来源和文字摘录</label>}
     {message&&<p role="alert">{message}</p>}

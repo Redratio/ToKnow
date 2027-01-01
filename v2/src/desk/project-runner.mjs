@@ -14,11 +14,11 @@ export function projectRunner(store,dataDir,transport=connect,reads){
   const jobs=new Map(),memory=store.projectMemory
   const excluded=new Set()
   let closed=false
-  async function run(q,io){
+  async function run(q,io,images=[]){
     io?.signal.throwIfAborted()
     const stream=io&&textEvents(io.emit)
     if(closed||jobs.has(q.project)||jobs.size>=2)return {status:'busy'}
-    const feedback=memory.report(q)
+    const feedback=!images.length&&memory.report(q)
     if(feedback)return feedback
     let ticket=memory.snapshot(q,!!reads)
     if(ticket.deferred){
@@ -30,13 +30,14 @@ export function projectRunner(store,dataDir,transport=connect,reads){
     io?.signal.throwIfAborted()
     if(!ticket.data)return ticket
     if(ticket.event){
+      if(images.length)return {error:'项目操作不能同时附图。图片仍在输入框中。'}
       const {state,title,error,checked}=ticket.event
       const text=error??(checked?'本次保留原样 · '+title:{draft:'已留作草稿',accepted:'已采用',retired:'已停止复用，原文保留在对话中'}[state]+' · '+title)
       const saved=memory.commit(ticket,q.text,text)
       if(saved.status!=='saved')return saved
       return {text,archive:saved.status,head:saved.head,draftRevision:saved.draftRevision,outputTitle:saved.outputTitle,outputState:saved.outputState,checked:!!checked}
     }
-    const plan=store.projectStudy.reply(q,ticket.data.lesson)
+    const plan=!images.length&&store.projectStudy.reply(q,ticket.data.lesson)
     if(plan){
       const saved=memory.commit(ticket,q.text,plan.text,undefined,undefined,undefined,plan.limits)
       if(saved.status!=='saved')return saved
@@ -44,7 +45,7 @@ export function projectRunner(store,dataDir,transport=connect,reads){
     }
     const accept=/^(?:行[，, ]*)?就做这个[。！!]?$/u.test(q.text.trim())&&
       ticket.data.recent?.at(-1)?.reply.endsWith('说“继续练习”就能开始。')
-    const prepared=store.projectReady.answer(accept?{...q,text:'继续练习'}:q)
+    const prepared=!images.length&&store.projectReady.answer(accept?{...q,text:'继续练习'}:q)
     if(prepared){
       const saved=memory.commit(ticket,q.text,prepared.text,undefined,undefined,prepared)
       if(saved.status!=='saved')return saved
@@ -120,7 +121,7 @@ export function projectRunner(store,dataDir,transport=connect,reads){
       guard()
       const raw=await new Promise((resolve,reject)=>{
         finish=resolve;fail=reject
-        client.request('turn/start',{threadId,...selection,input:[{type:'text',text:q.text}]}).catch(reject)
+        client.request('turn/start',{threadId,...selection,input:[{type:'text',text:q.text},...images]}).catch(reject)
       })
       guard()
       const pending=splitPending(raw,q.text)

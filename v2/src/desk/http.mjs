@@ -94,7 +94,7 @@ export async function serve(service,{onIdle,graceMs=15000,initialMs=90000,studio
       let bytes=0
       for await(const chunk of req){
         bytes+=chunk.length
-        if(bytes>(book?128*1024*1024:['/ask','/checkpoint','/similar','/studioTurn'].includes(req.url)?45*1024*1024:100000)) return send(413,'{}')
+        if(bytes>(book?128*1024*1024:['/ask','/checkpoint','/similar','/studioTurn','/stageProjectImages'].includes(req.url)?45*1024*1024:100000)) return send(413,'{}')
         chunks.push(chunk)
       }
       const body=book?{...JSON.parse(decodeURIComponent(req.headers['x-book'])),bytes:Buffer.concat(chunks)}:

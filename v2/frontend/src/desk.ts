@@ -9,10 +9,10 @@ export type Project={uid:string,name:string,state:string,workspace?:string,works
 export type List={items:Project[],before?:number}
 export type Picture={url:string,size:number,digest?:string,source?:string}
 export type Ref={uid:string,version:number,section:number,topic:string,offset?:number}
-export type Turn={uid?:string,prompt:string,answer:string,pictures?:Picture[],sources?:Ref[]}
+export type Turn={uid?:string,prompt:string,answer:string,pictures?:Picture[],sources?:Ref[],outputTitle?:string}
 export type History={items:Turn[],head:number,name:string,workspace?:string,revision:number,lastBook?:string,before?:number,
   draft:{revision:number,epoch:number,value?:string,start?:number,end?:number}}
-export type Result={status?:string,uid?:string,text?:string,head?:number,archive?:string,error?:string,
+export type Result={status?:string,uid?:string,text?:string,head?:number,archive?:string,error?:string,outputTitle?:string,
   checkpointRevision?:number,sources?:Ref[],privateMode?:boolean,once?:boolean,
   approval?:{id:string,message:string},recall?:{choices?:{id:string,label:string}[]}}
 
@@ -26,7 +26,7 @@ export async function request<T=Result>(action:string,data:object={}):Promise<T>
   return value
 }
 
-type Operation='projectHistory'|'projectDraft'|'projectShelf'|'projectNotes'|'projectNote'|'projectOutput'|'projectPreview'|'projectPassage'|'projectBook'
+type Operation='projectHistory'|'projectDraft'|'projectShelf'|'projectReader'|'projectNotes'|'projectNote'|'projectOutput'|'projectPreview'|'projectPassage'|'projectBook'
 export async function scoped<T=Result>(project:string,action:Operation,data:object={}){
   const id=crypto.randomUUID()
   const reply=await request<{id:string,project:string,action:string,result:T&{error?:string,paused?:boolean}}>(

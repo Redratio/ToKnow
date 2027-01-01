@@ -10,6 +10,7 @@ import {readDatabase} from '../maintenance/check.mjs'
 import {workspace} from '../paths.mjs'
 import {chat} from '../chat.mjs'
 import {projectRunner} from './project-runner.mjs'
+import {projectImages} from './project-images.mjs'
 import {backgroundReads} from './background-reads.mjs'
 import {bookTarget} from './book-target.mjs'
 import {projectAsk,projectDecision,projectHistory,projectNote,withdrawNote,projectDraft} from '../modules/project-memory.mjs'
@@ -64,11 +65,14 @@ const schema={
   projectPins:projectHistory,readPin:pinKey,pinFigure:pinKey,removePin:pinKey,
   projectList:z.object({name:line.max(120).refine(allowed).optional(),before:version.optional()}).strict(),
   createProject:z.object({name:line.max(120).refine(allowed),confirmed:z.literal(true),exploration:uid.optional()}).strict(),
-  projectHistory,projectDecision,projectAsk,projectNote,withdrawNote,projectDraft,projectNotes:projectHistory,
+  projectHistory,projectDecision,projectAsk:projectAsk.extend({imageSet:uid.optional()}),projectNote,withdrawNote,projectDraft,projectNotes:projectHistory,
+  stageProjectImages:z.object({project:uid,images:z.array(z.string()).max(4),previous:uid.optional()}).strict(),
+  readProjectImages:z.object({project:uid,id:uid}).strict(),
   lastProject:z.object({}).strict(),
   projectTabs:z.object({ids:z.array(uid).max(6)}).strict(),
   ignorePractice:z.object({project:uid,uid}).strict(),
   projectShelf:z.object({project:uid,topic:line.max(120).refine(allowed).optional()}).strict(),
+  projectReader:z.object({project:uid,book:uid}).strict(),
   projectOutput:z.object({project:uid,title:line.max(42).refine(allowed)}).strict(),
   projectKit:z.object({project:uid,revision:version,grant:uid.optional(),enabled:z.boolean(),topic:line.max(60).refine(allowed).optional()}).strict(),
   projectPrepare:z.object({project:uid,revision:version,enabled:z.boolean(),year:z.string().regex(/^20\d\d$/).optional(),
@@ -109,7 +113,7 @@ const schema={
   read:z.object({uid}),
   image:z.object({uid,digest:z.string().regex(/^[a-f0-9]{64}$/)}),
   materials:materialQuery,material:materialRef,original:materialRef,figure:materialRef,allowExcerpts:materialRef,
-  importBook:z.object({topic:line.max(120).refine(allowed),version:version.optional(),share:z.boolean().default(false),
+  importBook:z.object({topic:line.max(120).refine(allowed),version:version.optional(),share:z.boolean().default(false),project:uid.optional(),
     name:line.max(180).regex(/^[^\\/:\x00-\x1f]+\.(?:pdf|txt|md)$/i),bytes:z.instanceof(Buffer).refine(b=>b.length>0&&b.length<=128*1024*1024)}).strict(),
   draft:z.object({topic:line.max(120),version,question:line.max(2000),attempt:line.max(2000).refine(allowed)}),
   reconnect:z.object({requestId:uid}).strict(),
@@ -169,6 +173,7 @@ export function desk(dataDir,{demo=false,review=false,transport,onStage,backupNo
   const api=store.conversation()
   const reads=backgroundReads(join(dataDir,workspace,databaseName),store.readStamp)
   const runner=projectRunner(store,dataDir,transport,reads)
+  const trays=projectImages(store)
   let session,pending,deliver,importer,flight,busy=false,closed=false
   const life=q=>session?session.isDaily(q):!q.material&&!q.previous&&dailyTurn(q.text)
   function related(q,daily){
@@ -252,6 +257,7 @@ export function desk(dataDir,{demo=false,review=false,transport,onStage,backupNo
       return reply
     }
     const paused=store.access.paused()
+    if(paused)trays.clear()
     if(paused && action!=='ask') return {paused,demo,...(review?{review:true}:{})}
     if(action==='projectList')return store.projectMemory.overview(q)
     if(action==='createProject')return store.projects.start(q.name,q.exploration)
@@ -280,6 +286,7 @@ export function desk(dataDir,{demo=false,review=false,transport,onStage,backupNo
     }
     if(action==='lastProject')return store.projectMemory.lastProject()
     if(action==='projectTabs')return store.projectMemory.tabs(q.ids)
+    if(action==='projectReader')return store.projects.materials({...q,limit:1})
     if(action==='ignorePractice')return store.projectMemory.ignorePractice(q)
     if(action==='projectOutput')return {items:store.projectMemory.results(q.project,q.title)}
     if(action==='projectKit'){
@@ -332,6 +339,8 @@ export function desk(dataDir,{demo=false,review=false,transport,onStage,backupNo
       planning?.touch()
       return result
     }
+    if(action==='stageProjectImages')return trays.stage(q)
+    if(action==='readProjectImages')return {images:trays.get(q.project,q.id)}
     if(action==='projectAsk'){
       if(recordingIntent(q.text)==='pause'){
         store.access.pause(true)
@@ -339,7 +348,14 @@ export function desk(dataDir,{demo=false,review=false,transport,onStage,backupNo
       }
       if(demo)return {error:'演示仅开放本地操作。'}
       if(busy)return {status:'busy'}
-      try{return await runner.run({...q,fresh:q.fresh||wantsFresh(q.text)},io)}catch(e){return {error:turnFailure(e)}}
+      const {imageSet,...query}=q
+      const images=imageSet?trays.get(q.project,imageSet,true):[]
+      if(!images)return {error:'暂存图片或权限已变化，未发送。请重新添加。'}
+      try{
+        const result=await runner.run({...query,fresh:q.fresh||wantsFresh(q.text)},io,images.map(({type,url})=>({type,url})))
+        if(imageSet&&result.text)trays.sent(imageSet)
+        return result
+      }catch(e){return {error:turnFailure(e)}}
       finally{planning?.touch()}
     }
     if(action==='reconnect'){
@@ -715,6 +731,7 @@ export function desk(dataDir,{demo=false,review=false,transport,onStage,backupNo
     if(closed)return
     closed=true
     runner.close()
+    trays.clear()
     planning?.close()
     await reads.close()
     if(importer)await (importer.saving??importer.terminate())

@@ -1,14 +1,16 @@
-import {scoped,type History,type Project,type Turn} from './desk'
+import {request,scoped,type History,type Project,type Turn,type Picture} from './desk'
+import {pictures} from './Attachments'
 import {follow,interrupted} from './stream'
 
-export type Tool='closed'|'shelf'|'book'|'notes'|'output'|'preview'
+export type Tool='closed'|'shelf'|'book'|'notes'|'output'|'preview'|'image'
 export type Cursor={value:string,start:number,end:number}
-type Position={tool:Tool,book?:string,edition?:number,section?:number,offset?:number,top?:number,from?:number,to?:number,scroll?:number,head?:number}
+type Position={tool:Tool,book?:string,edition?:number,section?:number,offset?:number,top?:number,scroll?:number,head?:number,
+  imageSet?:string,index?:number,previous?:Tool,output?:string,muted?:boolean,sent?:{uid:string,id:string}[]}
 const key=(uid:string)=>'studio.position.'+uid
 function position(uid:string,h:History):Position{
   try{
     const p=JSON.parse(sessionStorage.getItem(key(uid))??'null')
-    if(p&&['closed','shelf','book','notes','preview'].includes(p.tool))return p
+    if(p&&['closed','shelf','book','notes','preview','image','output'].includes(p.tool))return p
   }catch{ /* Discard malformed window hints. */ }
   return h.lastBook?{tool:'book',book:h.lastBook}:{tool:'closed'}
 }
@@ -37,10 +39,14 @@ export async function activate(uid:string){
   }
   const room=old??new Room(uid,h)
   if(old&&!old.busy)old.accept(h)
+  if(!old&&room.position.imageSet){
+    if(interrupted(uid))await room.restoreImages()
+    else void room.restoreImages()
+  }
   rooms.delete(uid);rooms.set(uid,room)
   for(const [id,r] of rooms){
     if(rooms.size<=6)break
-    if(!r.busy&&!r.dirty&&!r.idea&&id!==uid){rooms.delete(id);r.dispose()}
+    if(!r.busy&&!r.staging&&!r.dirty&&!r.idea&&id!==uid){rooms.delete(id);r.dispose()}
   }
   if(!room.busy&&interrupted(uid))void room.ask(true)
   return room
@@ -53,6 +59,8 @@ export class Room{
   cursor:Cursor
   position:Position
   title?:string
+  photos:Picture[]=[]
+  staging=false
   idea=''
   busy=false
   dirty=false
@@ -69,6 +77,8 @@ export class Room{
   constructor(uid:string,h:History){
     this.uid=uid;this.history=h;this.cursor=this.saved=caret(h.draft)
     this.position=position(uid,h)
+    this.title=h.items.find(t=>t.uid===this.position.output)?.outputTitle
+    if(this.position.tool==='output'&&!this.title)this.position.tool='shelf'
   }
   get project():Project{return {uid:this.uid,name:this.history.name,workspace:this.history.workspace,state:'active'}}
   subscribe=(fn:()=>void)=>{this.listeners.add(fn);return ()=>{this.listeners.delete(fn)}}
@@ -82,12 +92,41 @@ export class Room{
   remember(p:Partial<Position>){
     if(this.disposed)return
     Object.assign(this.position,p)
-    const tool=this.position.tool==='output'?'shelf':this.position.tool
-    sessionStorage.setItem(key(this.uid),JSON.stringify({...this.position,tool}))
+    sessionStorage.setItem(key(this.uid),JSON.stringify(this.position))
   }
-  tool(tool:Tool){
-    this.remember({tool})
+  tool(tool:Tool,automatic=false){
+    const p=this.position
+    const previous=automatic&&tool!==p.tool?p.tool:undefined
+    if(tool==='closed'&&p.previous)tool=p.previous
+    const output=tool==='output'?this.history.items.find(t=>t.outputTitle===this.title)?.uid:p.output
+    this.remember({tool,previous,output,muted:!automatic})
     this.notify()
+  }
+  async restoreImages(){
+    this.staging=true
+    try{
+      const r=await request<{images?:Picture[]}>('readProjectImages',{project:this.uid,id:this.position.imageSet})
+      if(r.images){this.photos=r.images;return}
+      this.remember({imageSet:undefined})
+      if(this.position.tool==='image')this.tool('closed')
+      this.message='暂存图片已过期或权限已变化，请重新添加。'
+    }catch{this.message='暂存图片读取失败，请刷新或重新添加。'}
+    finally{this.staging=false;this.notify()}
+  }
+  async stage(files:File[],remove?:number){
+    if(this.busy||this.staging||this.disposed)return
+    this.staging=true;this.notify()
+    try{
+      const next=remove==null?[...this.photos,...await pictures(files,this.photos)]:this.photos.filter((_,i)=>i!==remove)
+      const r=await request<{id?:string,status?:string}>('stageProjectImages',{project:this.uid,previous:this.position.imageSet,images:next.map(p=>p.url)})
+      if(this.disposed)return
+      if(!r.id&&r.status!=='cleared')throw Error('未能暂存图片，请核对项目。')
+      this.photos=next
+      this.remember({imageSet:r.id,index:Math.max(0,next.length-1)})
+      if(next.length&&remove==null&&this.position.tool==='closed'&&innerWidth>920)this.tool('image',true)
+      if(!next.length&&this.position.tool==='image')this.tool('closed')
+    }catch(e){this.message=(e as Error).message}
+    finally{this.staging=false;this.notify()}
   }
   accept(h:History){
     if(this.disposed)return
@@ -101,6 +140,7 @@ export class Room{
   }
   edit(next:Cursor){
     if(this.busy||this.disposed||equal(this.cursor,next))return
+    if(!next.value)this.position.muted=false
     this.cursor=next;this.dirty=true;clearTimeout(this.timer)
     if(!this.conflict)this.timer=window.setTimeout(()=>void this.flush(),400)
     this.notify()
@@ -146,8 +186,8 @@ export class Room{
     if(keep){this.edit(local);await this.flush()}
   }
   async ask(resume=false){
-    if(this.busy||this.disposed||this.conflict)return
-    const text=this.cursor.value.trim(),project=this.uid
+    if(this.busy||this.staging||this.disposed||this.conflict||this.position.imageSet&&!this.photos.length&&!resume)return
+    const text=this.cursor.value.trim()||(this.photos.length?'请帮我看看附图。':''),project=this.uid
     if(!text&&!resume)return
     this.busy=true;this.stream='';this.message='';this.notify()
     try{
@@ -155,7 +195,7 @@ export class Room{
       if(this.disposed||this.conflict||this.dirty)return
       const ticket=resume?interrupted(project):{id:crypto.randomUUID(),project}
       if(!ticket)return
-      const r=await follow(ticket,resume?undefined:{text,head:this.history.head,since:0,draftRevision:this.history.draft.revision},
+      const r=await follow(ticket,resume?undefined:{text,head:this.history.head,since:0,draftRevision:this.history.draft.revision,imageSet:this.position.imageSet},
         s=>{this.stream=s;this.notify()})
       if(this.disposed)return
       if(!r.text)throw Error(r.status==='busy'?'已有两个项目正在处理，请稍后再发。':'项目记录已变化，输入已保留。请重新打开项目。')
@@ -167,6 +207,19 @@ export class Room{
         this.history.items.unshift({prompt:text,answer:r.text} as Turn)
         this.message='回复未归档，请保留此窗口。'
       }
+      if(this.photos.length){
+        const uid=r.uid??(r.head===this.history.head?this.history.items[0]?.uid:undefined)
+        const id=this.position.imageSet
+        const sent=(this.position.sent??[]).slice(-7)
+        if(uid&&id&&r.archive==='saved')sent.push({uid,id})
+        this.photos=[]
+        this.remember({imageSet:undefined,index:undefined,sent})
+      }
+      if(this.position.tool==='image'||this.position.tool==='preview'&&this.position.previous)this.tool('closed')
+      if(r.outputTitle&&this.position.tool==='closed'&&!this.position.muted&&innerWidth>920){
+        this.title=r.outputTitle;this.tool('output',true)
+      }
+      this.position.muted=false
       this.unread=!this.listeners.size
     }catch(e){this.message=(e as Error).message;this.unread=!this.listeners.size}
     finally{

@@ -10,7 +10,7 @@ type Book={title:string,uid:string,topic:string,version:number,revision:number,l
 type Page={quote:string,heading?:string,revision?:number,offset:number,nextOffset?:number,nextSection?:number}
 type Shelf={books:Book[],loose:Book[],outputs?:{title:string,state:string}[],lesson?:{node?:string,due?:boolean}}
 type Props={room:Room}
-const label={shelf:'项目资料',notes:'项目想法',book:'阅读',output:'成果版本',preview:'实时预览',closed:''}
+const label={shelf:'项目资料',notes:'项目想法',book:'阅读',output:'成果版本',preview:'实时预览',image:'对照图片',closed:''}
 
 function Preview({value}:{value:string}){
   const [text,set]=useState(value)
@@ -35,7 +35,7 @@ export function Tools({room}:Props){
   useEffect(()=>{
     let live=true
     warn('')
-    if(tool==='preview'||tool==='closed'||(tool==='book'&&book&&book.uid===room.position.book))return
+    if(tool==='preview'||tool==='image'||tool==='closed'||(tool==='book'&&book&&book.uid===room.position.book))return
     async function load(){
       if(tool==='notes'){
         const r=await scoped<{items:{body:string}[]}>(room.uid,'projectNotes')
@@ -43,21 +43,21 @@ export function Tools({room}:Props){
       }else if(tool==='output'){
         const r=await scoped<{items:Turn[]}>(room.uid,'projectOutput',{title:room.title})
         if(live)versions(r.items)
+      }else if(tool==='book'){
+        const r=await scoped<{items?:Book[]}>(room.uid,'projectReader',{book:room.position.book})
+        if(!live)return
+        if(r.items?.length)select(r.items[0])
+        else room.tool('shelf')
       }else{
         const r=await scoped<Shelf>(room.uid,'projectShelf',{topic:filter||undefined})
         if(!live)return
         if(!r.books)throw Error('资料已变化，请重新打开。')
         set(r)
-        if(tool==='book'){
-          const b=r.books.find(item=>item.uid===room.position.book)
-          if(b)select(old=>old?.uid===b.uid&&old.version===b.version&&old.revision===b.revision?old:b)
-          else room.tool('shelf')
-        }
       }
     }
     void load().catch(e=>{if(live)warn(e.message)})
     return ()=>{live=false}
-  },[room,tool,filter,refresh,room.history.head])
+  },[room,tool,filter,refresh,room.history.head,room.position.book,room.title])
   async function add(b:Book){
     try{
       await room.flush()
@@ -76,14 +76,20 @@ export function Tools({room}:Props){
       <b>{label[tool]}</b><button title="收起工具" onClick={()=>room.tool('closed')}><Icon icon={X}/></button></header>
     {error&&<p role="alert">{error}</p>}
     {tool==='preview'&&<Preview value={room.cursor.value}/>}
+    {tool==='image'&&<div className="toolscroll compare">
+      <img src={room.photos[room.position.index??0]?.url} alt="待发送的图片"/>
+      {room.photos.length>1&&room.photos.map((_,i)=><button key={i} aria-pressed={room.position.index===i}
+        onClick={()=>{room.remember({index:i});room.notify()}}>图 {i+1}</button>)}
+    </div>}
     {tool==='notes'&&<Ideas room={room} notes={notes} reload={()=>tick(n=>n+1)}/>}
     {tool==='output'&&<div className="toolscroll"><h3>{room.title}</h3>
       {outputs?.map((v,i)=>i?<details key={i}><summary>较早版本 · {i}</summary><Message text={v.answer}/></details>:<Message key={i} text={v.answer}/>)}
       {outputs?.length===0&&<small>该成果已不可用。</small>}</div>}
-    {tool==='book'&&book&&<Passage key={book.uid+book.version} room={room} book={book} explicit={picked.current===book}/>}
+    {tool==='book'&&book&&book.uid===room.position.book&&<Passage key={book.uid+book.version} room={room} book={book} explicit={picked.current===book}/>}
     {tool==='shelf'&&<div className="toolscroll shelf">
       {shelf?.lesson?.node&&<small>{shelf.lesson.due?'复习':'接下来'} · {shelf.lesson.node}</small>}
       <button onClick={()=>room.tool('notes')}>项目想法</button>
+      {room.photos.length>0&&<button onClick={()=>room.tool('image')}>对照图片</button>}
       {room.cursor.value&&<button onClick={()=>room.tool('preview')}>实时预览</button>}
       {shelf?.outputs?.map(o=><button key={o.title} onClick={()=>{versions(undefined);room.title=o.title;room.tool('output')}}>{o.title}<small>{o.state==='accepted'?'已采用':'草稿'}</small></button>)}
       <h3>已关联资料</h3>

@@ -20,7 +20,7 @@ const key=materialRef.pick({uid:true,version:true,topic:true})
 const bind=key.extend({project:uid,expectedRevision:revision,excerpts:z.boolean().default(false),figures:z.boolean().default(false)})
 const unbind=z.object({project:uid,uid,topic:label,expectedRevision:pos}).strict()
 const mark=materialRef.extend({project:uid,linkRevision:pos,expectedRevision:revision,note:detail.optional()})
-const shelf=z.object({project:uid,topic:label.optional(),detached:z.boolean().default(false),...page}).strict()
+const shelf=z.object({project:uid,book:uid.optional(),topic:label.optional(),detached:z.boolean().default(false),...page}).strict()
 const membership=z.object({project:uid,uid,version:pos,enabled:z.boolean(),expectedRevision:revision}).strict()
 const contents=z.object({project:uid,detached:z.boolean().default(false),...page}).strict()
 export const projectQuery=materialQuery.extend({bookBefore:pos.optional()})
@@ -138,7 +138,9 @@ export function projects({sql,transaction,view},policy,library){
       sql('INSERT INTO project_books(project,book,edition,topic,excerpts,figures,revision,enabled) VALUES(?,?,?,?,?,?,1,1) '+
         'ON CONFLICT(project,book,topic) DO UPDATE SET edition=excluded.edition,excerpts=excluded.excerpts,figures=excluded.figures,revision=revision+1,enabled=1')
         .run(p,book,q.version,q.topic,+q.excerpts,+q.figures)
-      policy.guard.bump()
+      // A first local-only link neither grants model access nor revokes any
+      // prior link. Don't invalidate unrelated in-flight answers or drafts.
+      if(old||q.excerpts||q.figures)policy.guard.bump()
       return {status:'saved',revision:q.expectedRevision+1}
     })
   }
@@ -218,7 +220,8 @@ export function projects({sql,transaction,view},policy,library){
       const rows=sql('SELECT l.id,l.book,l.topic,l.edition,l.revision,l.excerpts,l.figures,o.uid,o.version AS latest,b.metadata '+
         'FROM project_books l CROSS JOIN available o ON o.id=l.book CROSS JOIN books b ON b.object_id=l.book AND b.version=l.edition '+
         'WHERE l.project=? AND l.enabled=? AND l.id<? '+(q.topic?'AND l.topic=? ':'')+(external?'AND l.excerpts=1 ':'')+
-        'ORDER BY l.id DESC LIMIT ?').all(p,+!q.detached,q.before,...(q.topic?[q.topic]:[]),q.limit+1)
+        (q.book?'AND l.book=(SELECT id FROM available WHERE uid=?) ':'')+
+        'ORDER BY l.id DESC LIMIT ?').all(p,+!q.detached,q.before,...(q.topic?[q.topic]:[]),...(q.book?[q.book]:[]),q.limit+1)
       const items=[]
       for(const row of rows.slice(0,q.limit)){
         if(!policy.guard.permitted(row.book,undefined,'reference'))continue
