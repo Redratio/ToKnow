@@ -105,7 +105,7 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
         'SELECT o.id,o.uid FROM recent r JOIN project_books b ON b.project=r.project AND b.book=r.book AND b.topic=r.topic AND b.edition=r.edition '+
         'JOIN available o ON o.id=r.book WHERE b.enabled=1 ORDER BY r.touched DESC').all(p.id)
         .find(o=>policy.guard.permitted(o.id,undefined,'reference'))
-      return {head:latest(p.id),revision:p.revision,priority:!!p.priority,...(!q.before?{draft:draft(p.id),name:p.name,workspace:p.workspace,...(book?{lastBook:book.uid}:{})}:{}),
+      return {head:latest(p.id),revision:p.revision,priority:!!p.priority,...(!q.before?{draft:draft(p.id),name:p.name,workspace:p.workspace,...(p.purpose&&safe(p.purpose)?{goal:clip(p.purpose,480)}:{}),...(book?{lastBook:book.uid}:{})}:{}),
         exploration:q.before?undefined:directory.explorationFor(p.id),
         decision:decision(p.id)?.prompt??'',items:rows.slice(0,8),before:rows.length>8?rows[7].id:null}
     })

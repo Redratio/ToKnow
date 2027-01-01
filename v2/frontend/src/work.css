@@ -26,3 +26,13 @@
 .redline del:before{content:"−　"}
 .redline details summary{color:var(--muted)}
 .scene .toolbox .revise{margin:6px 0}
+.offers .limits,.offer>div{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.offers .limits label{display:block;flex:1;min-width:115px;margin:14px 0 0;padding:0;background:none;color:var(--muted)}
+.offers .limits input{font:24px var(--num);color:var(--ink);text-align:left;padding-left:10px}
+.offer{padding:16px 0;border-bottom:1px solid var(--line)}
+.offer>div:first-child{font-size:16px;margin-bottom:4px}
+.offer>div:last-child{color:#ffbc99}
+.offer[data-fit=true]>div:last-child,.offer button{color:var(--light)}
+.offer button{border-bottom:1px solid;border-radius:0;padding:5px 0}
+.offers>small{display:block;margin-top:15px}
+.offers .gaps{border-top:1px solid #bfd5e8;padding-top:6px;margin-top:6px;color:#923c22}

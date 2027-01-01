@@ -39,6 +39,9 @@ export function ProjectScene({room,back,projects,global,demo,navigate}:{room:Roo
     const t=h.items[0]?.uid===position.offer?h.items[0]:undefined
     room.remember({offer:undefined})
     if(!t?.uid||cursor.value||!article.current||innerWidth<960)return
+    if(inputs(t).offers&&(tool==='closed'||tool==='output'&&room.title&&t.prompt.includes(room.title))){
+      launch(t.uid,'offers',true);return
+    }
     const view=position.views?.find(v=>v.answer===t.uid)
     if(view&&(tool==='closed'||tool==='activity'&&position.activity?.turn===view.turn)){
       if(view.mode==='sheet'||view.mode==='ac')launch(view.turn,view.mode,true,undefined,view.snapshot)
@@ -185,7 +188,10 @@ export function ProjectScene({room,back,projects,global,demo,navigate}:{room:Roo
         </div>}
         {h.items.slice().reverse().map((t,i)=><div key={t.uid??h.items.length-i}>
           {t.prompt.includes('$')?<div className="mine"><Block text={t.prompt}/></div>:<p className="mine">{t.prompt}</p>}
-          {t.answer&&<Message text={t.answer}/>}
+          {t.answer&&<Message compactQuotes={!!inputs(t).offers&&tool==='activity'&&position.activity?.turn===t.uid}
+            text={t.uid&&inputs(t).offers?t.answer.slice(0,t.answer.lastIndexOf('试算上限 · ')).trim()||'报价已整理。':t.answer}/>}
+          {t.uid&&inputs(t).offers&&!(tool==='activity'&&position.activity?.kind==='offers'&&position.activity.turn===t.uid)&&
+            <button className="experiment" onClick={()=>launch(t.uid!,'offers')}>试改预算和交期 ↗</button>}
           {t.outputTitle&&<button className="experiment" onClick={()=>{room.title=t.outputTitle;room.tool('output')}}>查看成果 · {t.outputTitle} ↗</button>}
           {t.uid&&inputs(t,position.sent).ac&&(position.states?.some(s=>s.turn===t.uid&&s.kind==='ac')||!position.views?.some(v=>v.answer===t.uid&&v.mode==='ac'))&&
             <button className="experiment" onClick={()=>launch(t.uid!,'ac')}>交流实验 ↗</button>}

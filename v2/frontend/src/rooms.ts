@@ -158,6 +158,7 @@ export class Room{
     if((tool!=='activity'&&tool!=='book')||this.omitControls||!s||this.photos.length||s.v!==1)return
     const {kind,turn,v,step}=s
     if(tool!=='book'&&!this.history.items.slice(0,8).some(t=>t.uid===turn))return
+    if(kind==='offers')return {kind,turn,v,budget:s.budget,days:s.days}
     if(kind==='sheet')return {kind,turn,v,index:s.index,parts:s.parts,edits:s.edits}
     if(kind==='ac')return {kind,turn,v,index:s.index,parts:s.parts,values:s.values,before:s.before,sampleFrom:s.sampleFrom,shortcut:s.shortcut}
     return kind==='balance'?{kind,turn,v,step,plot:!!s.plot,trace:s.trace??[]}:{kind,turn,v,step,index:s.index}
@@ -293,9 +294,11 @@ export class Room{
       }
       this.omitControls=false
       if(this.position.tool==='image'||this.position.tool==='preview'&&!this.cursor.value)this.tool('closed')
-      if(allow&&r.archive==='saved'&&r.head===this.history.head&&this.position.tool==='closed')
+      if(allow&&r.archive==='saved'&&r.head===this.history.head&&(this.position.tool==='closed'||this.position.tool==='output'))
         this.remember({offer:this.history.items[0]?.uid})
-      if(r.outputTitle&&this.position.tool==='work'&&stable&&this.work?.title===r.outputTitle&&innerWidth>920){
+      if(r.outputTitle&&this.position.tool==='activity'&&this.position.activity?.kind==='offers'&&stable&&innerWidth>920){
+        this.title=r.outputTitle;this.tool('output',true)
+      }else if(r.outputTitle&&this.position.tool==='work'&&stable&&this.work?.title===r.outputTitle&&innerWidth>920){
         this.title=r.outputTitle;this.tool('output',true)
       }else if(r.outputTitle&&this.position.tool==='closed'&&!this.position.muted&&innerWidth>920){
         this.title=r.outputTitle;this.tool('output',true)

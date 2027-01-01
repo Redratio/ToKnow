@@ -29,6 +29,11 @@ function ActivityView({room}:Props){
   const data=source&&inputs(source,room.position.sent)
   if(!data||!valid(s,data))return <small>原对话不在当前记录中或工具已换版，请从原回答重新打开。</small>
   const Panel=catalog[s.kind].Panel
+  if(s.kind==='offers'){
+    const title=/「([^」]+)」/.exec(source!.prompt)?.[1]
+    const latest=title&&room.history.items.find(t=>t.outputTitle===title)
+    if(latest&&latest.outputState!=='retired')data.title=title
+  }
   function insert(line:string){
     const {value,end}=room.cursor
     const text=value.slice(0,end)+line+value.slice(end)
@@ -44,9 +49,9 @@ function ActivityView({room}:Props){
     })
   }
   return <ToolBoundary key={s.kind+s.turn}><Suspense fallback={<small>正在打开…</small>}>
-    <Panel inputs={data} state={s} project={room.uid} change={(next,action,replace)=>{
+    <Panel inputs={data} state={s} project={room.uid} revision={room.history.revision} change={(next,action,replace)=>{
       if(next.kind===s.kind&&next.turn===s.turn&&valid(next,data)){room.adjust(next,action,replace);redraw()}
-    }} insert={insert}/>
+    }} insert={s.kind==='offers'?line=>room.appendDraft(line):insert}/>
   </Suspense></ToolBoundary>
 }
 
@@ -131,6 +136,9 @@ export function Tools({room}:Props){
       {outputs?.length===0&&<small>该成果已不可用。</small>}</div>}
     {tool==='book'&&book&&book.uid===room.position.book&&<Passage key={book.uid+book.version} room={room} book={book} explicit={picked.current===book}/>}
     {tool==='shelf'&&<div className="toolscroll shelf">
+      {room.history.goal&&<p><small>项目目标</small><br/>{room.history.goal}</p>}
+      {room.history.decision&&<p><small>当前约定</small><br/>{room.history.decision}</p>}
+      <Recent room={room}/>
       {shelf?.lesson?.node&&<small>{shelf.lesson.due?'复习':'接下来'} · {shelf.lesson.node}</small>}
       <button onClick={()=>room.tool('notes')}>项目想法</button>
       {room.work&&<button onClick={()=>room.tool('work')}>继续本机对照<small>仅本次打开</small></button>}
@@ -148,6 +156,16 @@ export function Tools({room}:Props){
       {shelf?.loose.map(b=><button key={b.uid} disabled={room.busy} onClick={()=>void add(b)}>{b.title}<small>加入 · 仅本机</small></button>)}
     </div>}
   </aside>
+}
+
+function Recent({room}:Props){
+  const events=room.history.items.slice(0,8).filter(t=>t.outputTitle||inputs(t).offers).slice(0,4)
+  if(!events.length)return null
+  return <details className="recentWork"><summary>最近动态 · {events.length}</summary>
+    {events.map(t=><div key={t.uid}>{t.outputTitle?
+      (t.outputState==='accepted'?'采用':t.outputState==='retired'?'停用':'草拟')+' · '+t.outputTitle:
+      '比较报价 · '+inputs(t).offers!.rows.map(([name])=>name).join('、')}</div>)}
+  </details>
 }
 
 function Ideas({room,notes,reload}:Props&{notes?:{body:string}[],reload:()=>void}){

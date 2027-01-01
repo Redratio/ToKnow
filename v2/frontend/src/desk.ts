@@ -9,8 +9,8 @@ export type Project={uid:string,name:string,state:string,workspace?:string,works
 export type List={items:Project[],before?:number}
 export type Picture={url:string,size:number,digest?:string,source?:string}
 export type Ref={uid:string,version:number,section:number,topic:string,offset?:number}
-export type Turn={uid?:string,prompt:string,answer:string,pictures?:Picture[],sources?:Ref[],outputTitle?:string}
-export type History={items:Turn[],head:number,name:string,workspace?:string,revision:number,lastBook?:string,before?:number,
+export type Turn={uid?:string,prompt:string,answer:string,pictures?:Picture[],sources?:Ref[],outputTitle?:string,outputState?:string}
+export type History={items:Turn[],head:number,name:string,goal?:string,decision?:string,workspace?:string,revision:number,lastBook?:string,before?:number,
   draft:{revision:number,epoch:number,value?:string,start?:number,end?:number}}
 export type ToolView={turn:string,mode:'curve'|'circuit'|'sheet'|'ac',snapshot?:import('./activities').Activity}
 export type Result={status?:string,uid?:string,text?:string,head?:number,archive?:string,error?:string,outputTitle?:string,

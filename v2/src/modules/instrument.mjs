@@ -1,4 +1,5 @@
 import {z} from 'zod'
+import {offersFrom,evaluate} from '../core/offers.mjs'
 import {measure,parseEquation} from '../core/experiment.mjs'
 import {series,plan,applyEdits,choices} from '../core/series.mjs'
 import {acData,acPlan,acParts} from '../core/ac.mjs'
@@ -7,6 +8,7 @@ const step=z.number().int().min(-20).max(20)
 const base={turn:z.string().uuid(),v:z.literal(1)}
 const params=z.object({V:z.number(),Hz:z.number(),R:z.number(),L:z.number(),C:z.number()}).strict()
 export const instrument=z.discriminatedUnion('kind',[
+  z.object({...base,kind:z.literal('offers'),budget:z.number().positive().max(1e8),days:z.number().int().min(1).max(3650)}).strict(),
   z.object({...base,kind:z.literal('ac'),parts:z.string().max(32),values:params,before:params.optional(),shortcut:z.literal('resonance').optional(),
     index:z.number().int().min(0).max(360),sampleFrom:z.number().int().min(0).max(360).optional()}).strict(),
   z.object({...base,kind:z.literal('sheet'),parts:z.string().max(24),index:z.number().int().min(-1).max(63),
@@ -26,6 +28,7 @@ export function sheetData(prompt,state){
     selected:state.index<0?undefined:state.index+1,changes:state.edits.map(([i,y])=>[i+1,source.rows[i][1],y])}:{})}
 }
 export function instrumentData(answer,state,prompt){
+  if(state?.kind==='offers')return evaluate(offersFrom(prompt,answer),state.budget,state.days)
   if(state?.kind==='ac')return acData(prompt,state)
   if(state?.kind==='sheet')return sheetData(prompt,state)
   if(state?.kind==='figure')return {view:'figure',number:state.index+1,zoomPercent:100+50*state.step}

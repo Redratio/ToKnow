@@ -35,6 +35,8 @@
 .toolscroll{overflow:auto;scrollbar-width:thin;scrollbar-color:#345784 transparent;flex:1;min-height:0}
 .shelf>button{width:100%;justify-content:space-between;flex-wrap:wrap;border-bottom:1px solid var(--line);border-radius:0;padding:15px 4px}
 .shelf h3{margin-top:24px;color:var(--light)}
+.recentWork{margin:12px 0;color:var(--muted);font-size:14px;line-height:1.9;overflow-wrap:anywhere}
+.recentWork summary{cursor:pointer;color:var(--light)}
 .passage{border-top:1px solid var(--line);padding-top:12px}
 .passage p{line-height:2.05}
 .compare img{display:block;width:100%;max-height:90%;object-fit:contain}

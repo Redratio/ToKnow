@@ -23,6 +23,22 @@ function setup(t){
   return {...f,ask,data,decide,head:()=>head,reviews:()=>f.db.projectMemory.reviews(f.a)}
 }
 
+test('a spoken selection follows only its linked, still-current quote draft',async t=>{
+  const f=setup(t)
+  await f.ask('起草交付方案','两台一起交付','交付方案')
+  await f.ask('比较「交付方案」。预算100元，交期5天。甲厂 95 元，5 天；乙厂 90 元，4 天。',
+    '乙厂更快。\nTK_OFFERS {"budget":100,"days":5,"rows":[["甲厂",95,0,5],["乙厂",90,0,4]]}')
+  const turn=f.db.projectMemory.history({project:f.a}).items[0].uid
+  const instrument={kind:'offers',v:1,budget:100,days:5,turn}
+  const read=(text,opts={})=>f.data(text,{since:0,instrument,...opts})
+  assert.equal(read('就选乙厂').output.body,'两台一起交付')
+  assert.equal(read('不沿用，选乙厂').output,undefined)
+  assert.equal(read('就选乙厂',{since:f.head()}).output,undefined)
+  assert.equal(read('就选乙厂',{instrument:undefined}).output,undefined)
+  await f.ask('修改「交付方案」','规格已变','交付方案')
+  assert.equal(read('就选乙厂').output,undefined)
+})
+
 test('changed requirement prepares targeted local edits and follows the actual version chain',async t=>{
   const f=setup(t)
   await f.ask('起草交接单','要求双人签名 W17','交接单')

@@ -1,4 +1,5 @@
 import {containsSecret,likelySensitive,recordingIntent} from '../core/privacy.mjs'
+import {offersFrom} from '../core/offers.mjs'
 
 const safe=s=>!!s&&s.isWellFormed()&&!containsSecret(s)&&!likelySensitive(s)&&recordingIntent(s)==='normal'
 export const titleOK=s=>typeof s==='string'&&/^[\p{L}\p{N} _·（）()-]{2,42}$/u.test(s)&&safe(s)
@@ -52,6 +53,18 @@ export function projectOutputs(sql){
       }
       if(matches.length>1)return
       if(matches.length)ref=rows.find(r=>r.title===matches[0])
+      else if(q.instrument?.kind==='offers'&&!q.passage&&!quoted&&/选|定下|按这个|落实|写进|改稿|修订|更新|改成/.test(intent)){
+        // Only a still-current output explicitly named in this comparison can be resumed.
+        const source=sql('SELECT id,prompt,answer FROM (SELECT id,uid,epoch,prompt,answer FROM project_log WHERE project=? AND id>? ORDER BY id DESC LIMIT 8) WHERE uid=? AND epoch=?')
+          .get(id,Math.max(q.since,after),q.instrument.turn,epoch)
+        if(source&&safe(source.prompt)&&safe(source.answer)&&offersFrom(source.prompt,source.answer)){
+          const names=[...source.prompt.matchAll(/「([^」]+)」/gu)]
+          if(names.length===1){
+            const linked=rows.find(r=>r.title===names[0][1])
+            if(linked&&linked.id<source.id)ref=linked
+          }
+        }
+      }
       else if(/这版|上一版|这份|在此基础上|^(?:再加|再改|改成|删掉|补上|继续改|继续用这|接着它|为什么这么|把.{1,24}(?:改成|改为|删掉|去掉|移到))/.test(text)&&rows[0]?.id===q.head&&q.since<q.head)ref=rows[0]
     }
     if(!ref||ref.state==='retired')return
