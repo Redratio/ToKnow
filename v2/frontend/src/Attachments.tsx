@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState,type ReactNode} from 'react'
+import {memo,useEffect,useRef,useState,type ReactNode} from 'react'
 import {X,ArrowLeft,ArrowRight} from 'lucide'
 import {Icon} from './parts'
 import {key,request,type Picture,type Ref,type Study} from './desk'
@@ -23,15 +23,22 @@ export function Overlay({close,children}:{close:()=>void,children:ReactNode}){
   </dialog>
 }
 
-export function Gallery({items,remove}:{items?:Picture[],remove?:(i:number)=>void}){
+export const Gallery=memo(function Gallery({items,remove}:{items?:Picture[],remove?:(i:number)=>void}){
   const [zoom,set]=useState<Picture>()
+  useEffect(()=>{
+    if(!zoom?.source)return
+    let live=true
+    void request<Picture>('image',{uid:zoom.source,digest:zoom.digest})
+      .then(p=>{if(live)set(p.url?p:undefined)}).catch(()=>{if(live)set(undefined)})
+    return ()=>{live=false}
+  },[zoom])
   if(!items?.length)return null
   return <div className={'gallery '+(remove?'tray':'')}>{items.map((p,i)=><div key={i}>
     <button title="查看大图" onClick={()=>set(p)}><img loading="lazy" decoding="async" src={p.url} alt={'图片 '+(i+1)}/></button>
     {remove&&<button title="移除图片" onClick={()=>remove(i)}><Icon icon={X} size={14}/></button>}</div>)}
     {zoom&&<Overlay close={()=>set(undefined)}><img className="zoom" src={zoom.url} alt="图片预览"/></Overlay>}
   </div>
-}
+})
 
 export function Importer({file,study,close,read,insert}:{file:File,study?:Study,close:()=>void,
   read:(r:Ref)=>void,insert?:(s:string)=>void}){

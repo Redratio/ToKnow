@@ -234,6 +234,7 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
         approvalPolicy:privateMode?'never':'on-request',developerInstructions:privateMode?'本次对话不记录，禁止使用记忆工具。':
           instructions+teachingPolicy+'\n本线程由 ToKnow 托管。随手记联想和主动建议由宿主按设置提供，未提供时不主动调用工具补查，用户直接要求查找时才按要求查。不要提及系统的建议机制。'+(dailyOnly?'\n本轮处理生活事务。只使用本线程提供的日常工具，不接续课程、不评估掌握程度、不追加练习或复习建议。':'')})
       if(model && result.model!==model) throw Error('内容模型与请求不符，已停止发送。')
+      if(model)onStage?.('verified_'+model)
       return result
     }
     if (privateMode) {
@@ -515,7 +516,10 @@ export async function chat({dir=cwd,dataDir=root,archive=false,confirm,confirmSe
     const item=store.prep.read(topic,'question',activePrep)
     if(item.status==='ready') return item
   }
-  return {ask,isDaily,finishStudy,preparedQuestion,invalidateProfile(){invalidateProfile=true},releaseQuestion(){activePrep=undefined},async close(){
+  function inContext(uid){
+    return !!client&&!closed&&!disconnected&&!privateMode&&!invalidateProfile&&epoch===store.access.epoch()&&inThread.has(uid)
+  }
+  return {ask,isDaily,inContext,finishStudy,preparedQuestion,invalidateProfile(){invalidateProfile=true},releaseQuestion(){activePrep=undefined},async close(){
     if(closed) return
     closed=true
     current?.fail(Error('会话已关闭'))

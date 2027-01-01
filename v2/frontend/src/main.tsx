@@ -6,7 +6,7 @@ import {Paperclip,Square} from 'lucide'
 import {Message} from './Message'
 import {Gallery,Importer,Overlay,Reader,pictures} from './Attachments'
 import {follow,interrupted,stop} from './stream'
-import {Recovery,projectCheckpoint,studyKey,locator,original} from './recovery'
+import {Recovery,projectCheckpoint,studyKey,locator,original,recentTurns,rememberTurns} from './recovery'
 import type {Picture,Ref} from './desk'
 import {Icon,Landing,Projects,useClock} from './parts'
 import {day,request,saved,scoped,watchAgenda,type Home,type Project,type Study,type Turn,type List,type History} from './desk'
@@ -41,6 +41,7 @@ function Studio(){
   const [book,importFile]=useState<File>()
   const [reader,read]=useState<Ref>()
   const [preview,previewing]=useState(false)
+  const [reference,inspect]=useState(false)
   const [above,scrolled]=useState(false)
   const [stream,paint]=useState<string>()
   const [sending,sendIn]=useState<string>()
@@ -60,6 +61,8 @@ function Studio(){
   const landing=view.kind==='home'
   const write=(text:string)=>edit(old=>({...old,[slot]:text}))
   const images=photos[slot]??[],citation=citations[slot]
+  const recentPictures=sending===scope&&photos[scope]?.length?photos[scope]:
+    turns.slice(-6).reverse().find(t=>t.pictures?.length)?.pictures
   const snapshot=(text=value,items=images,ref=citation)=>({text,images:items,citation:ref,topic:study?.topic,version:study?.version})
   function change(text:string,items=images,ref:Ref|null|undefined=citation){
     write(text)
@@ -120,11 +123,11 @@ function Studio(){
         if(matching&&!ticket)go({kind:'study',study:matching})
       }
     }
+    const anchor=sessionStorage.getItem('studio.last')
     if(!ticket){
-      const anchor=sessionStorage.getItem('studio.last')
       if(anchor&&s.last?.uid===anchor&&!matching&&!d?.topic&&navigation.current===0){
-        const turn=await original(anchor)
-        if(navigation.current===0){update(old=>({...old,global:[turn]}));go({kind:'chat'})}
+        const previous=await recentTurns(anchor)
+        if(navigation.current===0){update(old=>({...old,global:previous}));go({kind:'chat'})}
       }
       return
     }
@@ -139,9 +142,12 @@ function Studio(){
     const stamp=navigation.current
     wait(target);sendIn(target);paint('')
     try{
+      const previous=target==='global'&&anchor?await recentTurns(anchor).catch(()=>[]):[]
+      if(previous.length)update(old=>({...old,[target]:previous}))
       const result=await follow(ticket,undefined,paint)
       if(result.checkpointRevision)recovery.advance(result.checkpointRevision,result.uid)
-      if(!ticket.lesson&&!projectId&&result.uid&&result.checkpointRevision)sessionStorage.setItem('studio.last',result.uid)
+      if(!ticket.lesson&&!projectId&&result.uid&&result.checkpointRevision&&stamp===navigation.current)
+        rememberTurns(previous,result.uid)
       if(projectId){
         if(stamp===navigation.current){
           const h=await scoped<History&{name:string}>(projectId,'projectHistory')
@@ -151,7 +157,7 @@ function Studio(){
         }
       }else if(result.text){
         const turn=result.uid?await original(result.uid):{prompt:d?.text??'',answer:result.text,pictures:d?.images}
-        update(old=>({...old,[target]:[turn]}))
+        update(old=>({...old,[target]:[...previous.filter(t=>t.uid!==turn.uid),turn]}))
         if(result.checkpointRevision&&result.checkpointRevision>=s.revision){
           edit(old=>({...old,[target]:''}));attach(old=>({...old,[target]:[]}));quote(old=>({...old,[target]:undefined}))
         }
@@ -194,9 +200,9 @@ function Studio(){
     else pop(panel==='projects'?null:'projects')
   }
   function go(v:View){
-    if(v.kind!=='chat')sessionStorage.removeItem('studio.last')
+    if(v.kind!=='chat'){sessionStorage.removeItem('studio.last');sessionStorage.removeItem('studio.chain')}
     void recovery.flush()
-    navigation.current++;pop(null);choose('对话');say('');setView(v)
+    navigation.current++;pop(null);inspect(false);choose('对话');say('');setView(v)
     requestAnimationFrame(()=>input.current?.focus())
   }
   async function open(p:Project){
@@ -236,6 +242,7 @@ function Studio(){
     const data=view.kind==='project'
       ?{text,head:view.history.head,since:0,draftRevision:await projectCheckpoint(view.p.uid,view.history,value)}
       :{text,topic:study?.topic,version:study?.version,images:images.map(p=>p.url),material:citation&&locator(citation),
+        visibleTurns:turns.slice(-6).flatMap(t=>t.uid?[t.uid]:[]),
         submitted:await recovery.submit(snapshot())}
     const send=(payload:object)=>follow({id:crypto.randomUUID(),project:project?.uid,lesson:!!study},payload,paint)
     sendIn(scope);paint('');stick.current=true
@@ -250,10 +257,10 @@ function Studio(){
     }finally{sendIn(undefined);paint(undefined)}
     if(result.checkpointRevision)recovery.advance(result.checkpointRevision,result.uid)
     if(!study&&!project&&result.uid&&result.checkpointRevision&&stamp===navigation.current)
-      sessionStorage.setItem('studio.last',result.uid)
+      rememberTurns(turns,result.uid)
     if(!result.text){void refresh();throw Error('没有收到回复，请核对当前状态。输入已保留。')}
     const answer=result.text
-    update(old=>({...old,[scope]:[...(old[scope]??[]),{prompt:text,answer,pictures:images,sources:result.sources}]}))
+    update(old=>({...old,[scope]:[...(old[scope]??[]),{uid:result.uid,prompt:text,answer,pictures:images,sources:result.sources}]}))
     clearSent()
     if(!project&&!result.checkpointRevision&&result.archive!=='incomplete'&&!result.privateMode&&!result.once)
       await recovery.submit({...snapshot('',[]),citation:undefined})
@@ -300,20 +307,24 @@ function Studio(){
             scrolled(!stick.current)
           }}>
             <div className="threadHead"><button onClick={back}><Icon icon={ArrowLeft} size={16}/>首页</button>
-              <h1>{project?.name??study?.node??study?.topic??'全局助手'}</h1></div>
+              <h1>{project?.name??study?.node??study?.topic??'全局助手'}</h1>
+              {recentPictures&&<button className="original" aria-expanded={reference} onClick={()=>inspect(!reference)}>
+                {reference?'收起图片':'看原图'}</button>}
+              {reference&&recentPictures&&<div className="reference"><Gallery items={recentPictures}/></div>}
+            </div>
             {study&&(study.needsCheck?<p>教材依据有更新，<a href="/">去经典界面核对原文</a></p>:<p>{study.question}</p>)}
             {!study&&!turns.length&&!sending&&<p>{project?'在这里接着讨论这个项目。':'想从哪里开始？'}</p>}
-            {turns.map((t,i)=><div key={i}><Gallery items={t.pictures}/>{t.prompt&&<p className="mine">{t.prompt}</p>}<Message text={t.answer}/>
+            {(sending===scope?[...turns,{prompt:drafts[scope]||'正在处理',pictures:photos[scope],answer:stream||'正在等待回复…',sources:undefined}]:turns).map((t,i)=>
+              <div key={i} className={i===turns.length?'live':undefined}>
+              <Gallery items={t.pictures}/>{t.prompt&&<p className="mine">{t.prompt}</p>}<Message text={t.answer} streaming={i===turns.length}/>
               {t.sources?.map((ref,j)=><button key={j} onClick={()=>read(locator(ref))}>来源 {j+1} · 第 {ref.section} 节</button>)}</div>)}
-            {sending===scope&&<div className="live"><p className="mine">{drafts[scope]||'正在处理'}</p>
-              <p>{stream||'正在等待回复…'}</p></div>}
             <div ref={end}/>
           </article>}
         <div className="dock">
           {!landing&&above&&!notice&&<button className="latest" onClick={()=>{stick.current=true;end.current?.scrollIntoView({block:'end'})}}>回到最新 ↓</button>}
           {notice&&<button role="status" onClick={()=>say('')}>{notice}<Icon icon={X} size={14}/></button>}
           <div className="composer">
-            <Gallery items={images} remove={i=>{if(!pending)change(value,images.filter((_,j)=>j!==i))}}/>
+            {sending!==slot&&<Gallery items={images} remove={i=>{if(!pending)change(value,images.filter((_,j)=>j!==i))}}/>}
             {citation&&<button disabled={pending} onClick={()=>change(value,images,null)}>引用第 {citation.section} 节 <Icon icon={X} size={14}/></button>}
             <input hidden ref={picker} type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,.pdf,.md,.txt"
               onChange={e=>{void addFiles([...(e.target.files??[])]);e.target.value=''}}/>

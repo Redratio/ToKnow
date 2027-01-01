@@ -485,6 +485,25 @@ function detourFixture(t,options={}){
   return {ask,threads,db,call}
 }
 
+test('a visible diagram in the live thread needs no history import, a detached one still asks',async t=>{
+  const stages=[]
+  const {ask,threads,call}=detourFixture(t,{onStage:s=>stages.push(s)})
+  const sharp=(await import('sharp')).default
+  const bytes=await sharp({create:{width:50,height:40,channels:3,background:'#357cff'}}).png().toBuffer()
+  const url='data:image/png;base64,'+bytes.toString('base64')
+  await call('recallMode',{mode:'ask'})
+  const first=await ask('看一下这张电路图',{images:[url],submitted:{revision:0}})
+  const text='刚才原图左边那条支路呢？'
+  assert.ok((await ask(text)).recall?.choices?.length)
+  const before=threads[0].items.length
+  const reply=await ask(text,{visibleTurns:[first.uid]})
+  assert.ok(reply.uid)
+  assert.ok(stages.includes('already_in_thread'))
+  assert.equal(threads[0].items.length,before)
+  await ask('换个话题，重新开始')
+  assert.ok((await ask(text,{visibleTurns:[first.uid]})).recall?.choices?.length)
+})
+
 test('only a new public subject crosses into research, with no file or profile context',async t=>{
   const seen=[]
   const {call,threads}=detourFixture(t,{researcher:async name=>{

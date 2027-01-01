@@ -5,13 +5,30 @@ type State={revision:number,draft?:Snapshot,last?:{uid:string},picture?:{uid:str
 export function locator({topic,uid,version,section,offset}:Ref){return {topic,uid,version,section,offset}}
 export function studyKey(s:Pick<Study,'topic'|'version'>){return 'study:'+s.topic+':'+s.version}
 
-export async function original(uid:string):Promise<Turn>{
+export async function original(uid:string,compact=false):Promise<Turn>{
   const r=await request<{user:string,assistant:string,images:string[]}>('read',{uid})
   const pictures=await Promise.all(r.images.map(async digest=>{
-    const {url}=await request<Picture>('image',{uid,digest})
-    return {url,digest,size:Math.ceil((url?.length??0)*.75)}
+    const {url}=await request<Picture>(compact?'thumbnail':'image',{uid,digest})
+    return {url,digest,source:compact?uid:undefined,size:Math.ceil((url?.length??0)*.75)}
   }))
-  return {prompt:r.user,answer:r.assistant,pictures:pictures.filter(p=>p.url)}
+  return {uid,prompt:r.user,answer:r.assistant,pictures:pictures.filter(p=>p.url)}
+}
+
+// Same-tab identifiers only. The service rechecks visibility on every read.
+export function rememberTurns(turns:Turn[],uid:string){
+  const ids=turns.slice(-5).flatMap(t=>t.uid&&t.uid!==uid?[t.uid]:[])
+  sessionStorage.setItem('studio.chain',JSON.stringify([...ids,uid]))
+  sessionStorage.setItem('studio.last',uid)
+}
+export async function recentTurns(anchor:string){
+  let ids:string[]=[]
+  try{
+    const list=JSON.parse(sessionStorage.getItem('studio.chain')??'[]')
+    if(Array.isArray(list)&&list.at(-1)===anchor)ids=list.slice(-6,-1).filter(id=>typeof id==='string')
+  }catch{ /* A missing index cannot invalidate the active turn. */ }
+  const latest=await original(anchor)
+  const previous=await Promise.all(ids.map(id=>original(id,true).catch(()=>null)))
+  return [...previous.filter((t):t is Turn=>!!t),latest]
 }
 
 // The classic desk has one shared, versioned checkpoint. Never silently overwrite

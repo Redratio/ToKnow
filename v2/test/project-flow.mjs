@@ -18,7 +18,8 @@ export function trial({empty=false}={}){
   async function transport(_dir,emit,options){
     const call={options:[...options.options]}
     calls.push(call)
-    const threadId='thread'+calls.length,turnId='turn1'
+    const threadId='thread'+calls.length
+    let turnId,sequence=0
     const send=(method,data)=>emit({method,params:{threadId,turnId,...data}})
     return {async close(){call.closed=true},async request(method,args){
       if(method==='account/read')return {account:{type:'chatgpt'}}
@@ -29,6 +30,7 @@ export function trial({empty=false}={}){
       if(method==='thread/start'){call.thread=args;return {thread:{id:threadId},model:control.model??args.model}}
       if(method==='thread/inject_items'){call.context=args.items[0].content[0].text;return {}}
       if(method!=='turn/start')throw Error('UNEXPECTED_REQUEST')
+      turnId='turn'+(++sequence)
       call.turn=args
       send('turn/started',{turn:{id:turnId}})
       control.stream?.(send,args)

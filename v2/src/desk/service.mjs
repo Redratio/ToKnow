@@ -113,6 +113,7 @@ const schema={
   draft:z.object({topic:line.max(120),version,question:line.max(2000),attempt:line.max(2000).refine(allowed)}),
   reconnect:z.object({requestId:uid}).strict(),
   ask:z.object({requestId:uid.optional(),text:z.string().trim().max(16000),topic:line.max(120).optional(),version:version.optional(),
+    visibleTurns:z.array(uid).max(6).optional(),
     pick:z.string().regex(/^[a-f0-9]{20}$/).optional(),skipRecall:z.boolean().optional(),
     previewed:z.string().max(20).optional(),
     submitted:checkpoint.pick({revision:true,picture:true,reader:true,folded:true}).optional(),
@@ -162,7 +163,7 @@ function turnFailure(e){
     default:return '对话未完成。教材、历史和日程仍可用。若已确认保存，请先核对进度再重试。'
   }
 }
-export function desk(dataDir,{demo=false,review=false,transport,backupNotice,classifier=demo||transport?null:inferRecall,researcher=demo||transport?null:investigate,budget=semanticBudget(),expand=demo||transport?null:expandProject}={}){
+export function desk(dataDir,{demo=false,review=false,transport,onStage,backupNotice,classifier=demo||transport?null:inferRecall,researcher=demo||transport?null:investigate,budget=semanticBudget(),expand=demo||transport?null:expandProject}={}){
   const store=review?services(wrapDatabase(readDatabase(join(dataDir,databaseName)))):openStore(dataDir,workspace)
   const api=store.conversation()
   const reads=backgroundReads(join(dataDir,workspace,databaseName),store.readStamp)
@@ -610,8 +611,16 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
       const s=q.topic && !paused&&!daily&&!start?api.resume({topic:q.topic}):undefined
       if(s && (!s.version || s.version!==q.version)) return {error:'学习进度已变化，请刷新后核对。'}
       let plan=!start&&!paused&&!q.skipRecall?related(q,daily):undefined
+      // A visible exchange still in the same live model thread needs no retrieval,
+      // consent to attach history or extra model call. Never inject anything here.
+      const here=!daily&&!q.pick&&!q.previous&&!q.material&&!q.images.length&&
+        plan?.choices?.length===1&&plan.choices[0]
+      const continuing=here?.previous&&!here.material&&!here.note&&!here.prediction&&
+        q.visibleTurns?.includes(here.previous)&&session?.inContext(here.previous)&&
+        (!here.image||original(here.previous)?.images.length===1)
+      if(continuing){onStage?.('already_in_thread');plan=undefined}
       if(plan?.pending)plan=undefined
-      if(!start && !daily && !paused && !q.skipRecall && classifier && store.deskState.mode()==='smart' && !plan?.auto&&!plan?.visual&&!plan?.notes){
+      if(!continuing && !start && !daily && !paused && !q.skipRecall && classifier && store.deskState.mode()==='smart' && !plan?.auto&&!plan?.visual&&!plan?.notes){
         if(q.pick){
           if(!plan?.choices.some(c=>c.id===q.pick))plan=recall(store,original,q,true)
         }else{
@@ -649,7 +658,7 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
           if(report.status==='skipped')throw Error('restricted')
           opening={topic:start,sources:report.sources??[]}
         }
-        session??=await chat({dataDir,archive:!demo,infer:demo||transport?undefined:inferPreference,budget,
+        session??=await chat({dataDir,onStage,archive:!demo,infer:demo||transport?undefined:inferPreference,budget,
           ...(demo?{transport:async()=>{throw Error('offline')},prepare:async()=>'skip'}:{transport}),
           confirm:update=>confirm(describeUpdate(update)),
           confirmSensitive:()=>confirm('可能含敏感内容。仅本轮发送至当前模型且不记入 ToKnow？')})
