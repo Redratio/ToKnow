@@ -53,6 +53,10 @@ test('project conversation requests views only, with scoped recomputation and re
   const q={project:a,head:first.head,since:0,text:'刚刚为什么反过来了？',instrument}
   const packet=more=>db.projectMemory.snapshot({...q,...more}).data.experiment
   const result=describe(packet())
+  const assisted={...instrument,before:p,values:instrument.before,shortcut:'resonance'}
+  assert.equal(describe(packet({instrument:assisted})).shortcut,'resonance')
+  assert.equal(packet({instrument:{...instrument,shortcut:'resonance'}}),undefined)
+  assert.equal(packet({instrument:{...assisted,before:{...p,R:60}}}),undefined)
   assert.equal(result.previous.phaseDeg,0)
   const moved=describe(packet({instrument:{...instrument,sampleFrom:0}}))
   assert.equal(moved.cursorFrom.voltsAt,0)

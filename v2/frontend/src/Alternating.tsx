@@ -83,11 +83,11 @@ export default function Alternating({inputs,state,change}:PanelProps){
   const r=solve(p,angle)
   const [error,warn]=useState('')
   const drag=useRef<AC|undefined>(undefined)
-  function set(k:keyof AC,value:number){
+  function set(k:keyof AC,value:number,shortcut?:'resonance'){
     const [lo,hi]=bounds[k]
     if(!Number.isFinite(value)||value<lo||value>hi){warn(labels[k]+'超出范围，保留原值。');return}
     warn('')
-    if(value!==p[k])change({...state,before:drag.current??p,values:{...p,[k]:value},sampleFrom:undefined})
+    if(value!==p[k])change({...state,before:drag.current??p,values:{...p,[k]:value},sampleFrom:undefined,shortcut})
   }
   const start=useRef<number|undefined>(undefined)
   const move=(index:number)=>{if(angle!==index)change({...state,index,sampleFrom:start.current??angle})}
@@ -123,8 +123,8 @@ export default function Alternating({inputs,state,change}:PanelProps){
     {error&&<div role="alert">{error}</div>}
     <div className="acActions">
       {has('tune')&&!!r.resonance&&r.resonance>=bounds.Hz[0]&&r.resonance<=bounds.Hz[1]&&
-        <button className="resonate" onClick={()=>set('Hz',r.resonance!)}>调到谐振 · {f(r.resonance)} Hz</button>}
-      <button onClick={()=>{warn('');change({...state,index:0,values:source,before:p,sampleFrom:undefined})}}>还原题设</button>
+        <button className="resonate" disabled={r.x===0} onClick={()=>set('Hz',r.resonance!,'resonance')}>{r.x===0?'已达谐振':'一键调到谐振'}</button>}
+      <button onClick={()=>{warn('');change({...state,index:0,values:source,before:p,sampleFrom:undefined,shortcut:undefined})}}>还原题设</button>
     </div>
     {has('derive')&&<Derivation p={p} r={r}/>}
   </div>

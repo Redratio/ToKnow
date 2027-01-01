@@ -37,5 +37,10 @@ export function acData(prompt,state){
   if(!original)return
   if(!state)return {view:'ac',original}
   if(!acPlan(state.parts)||!validAC(state.values,original)||state.before&&!validAC(state.before,original))return
-  return {view:'ac',original,values:state.values,before:state.before,angle:state.index,sampleFrom:state.sampleFrom,parts:state.parts}
+  if(state.shortcut){
+    const {values:p,before}=state
+    if(!before||!p.L||!p.C||['V','R','L','C'].some(k=>p[k]!==before[k])||
+      p.Hz===before.Hz||Math.abs(2*Math.PI*p.Hz*Math.sqrt(p.L*p.C)-1)>1e-12)return
+  }
+  return {view:'ac',original,values:state.values,before:state.before,angle:state.index,sampleFrom:state.sampleFrom,parts:state.parts,shortcut:state.shortcut}
 }

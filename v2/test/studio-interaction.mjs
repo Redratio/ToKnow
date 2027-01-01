@@ -18,7 +18,10 @@ const ticket=f.db.projectMemory.snapshot({project,text:prompt,head:0,since:0})
 assert.equal(f.db.projectMemory.commit(ticket,prompt,'按流入为正，电阻支路流出的电流之和等于注入电流。\n\\[\\frac{U_A-18}{3}+\\frac{U_A}{6}=2\\Rightarrow U_A=16\\,\\mathrm{V}\\]').status,'saved')
 const contexts=[]
 f.control.reply='你先把电流反向，节点电压从 16 V 降到 8 V。随后反向电流减小到 1 A，电压回到 10 V。每增加 1 A 的注入电流，电压升高 2 V。\nTK_VIEW curve'
-f.control.wait=()=>new Promise(resolve=>setTimeout(resolve,550))
+f.control.wait=()=>{
+  if(f.calls.at(-1).turn.input[0].text==='只核对节点方程。')f.control.reply='方程正确。\\[\\frac{U_A-18}{3}+\\frac{U_A}{6}=2\\]'
+  return new Promise(resolve=>setTimeout(resolve,550))
+}
 const app=live?desk(f.root,{transport:async(...args)=>{
   const client=await connect(...args)
   return {...client,async request(method,data){
@@ -31,7 +34,7 @@ const server=await serve(app,{studio:true})
 try{
   await checkWindow(f.root,server.url,check,{out,live},172000)
   if(!live)contexts.push(...f.calls.map(c=>c.context))
-  assert.equal(contexts.length,live?1:3)
+  assert.equal(contexts.length,live?1:4)
   const packet=JSON.parse(contexts[0].slice(contexts[0].indexOf('{'))).experiment
   console.log('snapshot',JSON.stringify(packet))
   assert.deepEqual(packet.trail.map(p=>[p.amps,p.volts]),[[2,16],[-2,8],[-1,10]])
@@ -98,5 +101,13 @@ async function check(wc,{out,live}){
     await click('.ruler button')
     await until('document.querySelectorAll("article .reply").length===4&&!document.querySelector(".stop")')
     assert.ok(!await read('!!document.querySelector(".transfer")'))
+    await send('切到样机交付项目')
+    await until('document.querySelector("article h1")?.innerText==="样机交付"')
+    await send('只核对节点方程。')
+    await until('!!document.querySelector(".experiment")&&!document.querySelector(".stop")')
+    await delay(180)
+    assert.ok(!await read('!!document.querySelector(".toolbox")'))
+    await click('.experiment')
+    await until(output+'==="16 V"')
   }
 }

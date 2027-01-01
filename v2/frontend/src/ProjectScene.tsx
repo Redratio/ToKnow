@@ -47,7 +47,8 @@ export function ProjectScene({room,back,projects,global,demo,navigate}:{room:Roo
     }
     if(tool!=='closed'||article.current.clientWidth<660)return
     const data=inputs(t,position.sent)
-    if(data.circuit)launch(t.uid,'balance',true)
+    // An equation in ordinary prose makes a lab available, not an instruction to open it.
+    if(data.circuit&&data.image)launch(t.uid,'balance',true)
     else if(data.image)launch(t.uid,'figure',true)
   },[room,busy,h.head])
   function add(files:File[]){

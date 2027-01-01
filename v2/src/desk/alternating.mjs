@@ -20,5 +20,5 @@ export function describe(ac){
   }
   const cursorFrom=ac.sampleFrom!=null&&ac.sampleFrom!==angle?
     {angle:ac.sampleFrom,...point(values,ac.sampleFrom)}:undefined
-  return {view:'ac',original,parts,angle,values,before,previous:before&&point(before),cursorFrom,now:point(values??original)}
+  return {view:'ac',original,parts,angle,values,before,previous:before&&point(before),shortcut:ac.shortcut,cursorFrom,now:point(values??original)}
 }

@@ -7,7 +7,8 @@ import {serve} from '../src/desk/http.mjs'
 import {connect} from '../src/rpc.mjs'
 import {checkWindow} from './desk-window.mjs'
 
-const live=process.argv[2]==='--use-subscription'
+const live=process.argv.includes('--use-subscription')
+const teaching=process.argv.includes('--teaching')
 const f=trial({empty:true}),out=resolve('.tmp')
 mkdirSync(out,{recursive:true})
 const name='国家电网二批电工类考试'
@@ -23,6 +24,16 @@ for(const share of [false,true]){
 }
 const contexts=[]
 f.control.wait=()=>{f.control.reply=f.calls.length===1?'电流超前电压 47.07°，升高频率试试。\nTK_VIEW phasor+wave+tune+derive':'此时同相，感抗和容抗抵消。'}
+if(teaching&&!live)f.control.wait=()=>{
+  const evidence=(result,support)=>'\nTK_EVIDENCE '+JSON.stringify({node:'同相与有效值',probe:'explain',assistance:'hint',support,result})
+  f.control.reply=[
+    '同周期里电流更早达到正峰值。',
+    '只调频率，比较同周期正峰。\nTK_VIEW wave+tune',
+    '同相只说明时间关系。看一下两个有效值。'+evidence('partial','所以电流和电压的有效值相等'),
+    '对，高度已经归一化。'+evidence('correct','曲线各自除了自己的峰值'),
+    '电源电压不变时成立。'
+  ][f.calls.length-1]
+}
 const app=live?desk(f.root,{transport:async(...args)=>{
   const client=await connect(...args)
   return {...client,async request(method,data){
@@ -33,17 +44,34 @@ const app=live?desk(f.root,{transport:async(...args)=>{
 }}):f.app
 const server=await serve(app,{studio:true})
 try{
-  await checkWindow(f.root,server.url,check,{out,live},172000)
+  await checkWindow(f.root,server.url,check,{out,live,teaching},teaching?460000:172000)
   if(!live)contexts.push(...f.calls.map(c=>c.context))
   const packets=contexts.map(s=>JSON.parse(s.slice(s.indexOf('{'))).experiment)
   assert.equal(packets[0].original.Hz,50)
-  assert.equal(packets[1].now.phaseDeg,0)
-  assert.equal(packets[1].previous.phaseDeg>47,true)
+  const tuned=packets[teaching?2:1]
+  assert.equal(tuned.now.phaseDeg,0)
+  assert.equal(tuned.previous.phaseDeg>47,true)
   for(const context of contexts.slice(0,2)){
     assert.equal(JSON.parse(context.slice(context.indexOf('{'))).selection.text,example)
     assert.doesNotMatch(context,/例2|例3/)
   }
-  if(!live){
+  if(teaching){
+    assert.equal(packets.length,5)
+    assert.equal(tuned.shortcut,'resonance')
+    assert.equal(packets[3].shortcut,'resonance')
+    assert.equal(packets[4].shortcut,undefined)
+    assert.equal(packets[4].values.R,60)
+    assert.equal(packets[4].before.R,30)
+    if(!live){
+      const states=contexts.map(c=>JSON.parse(c.slice(c.indexOf('{'))).practice)
+      assert.deepEqual(states.slice(0,3),[undefined,undefined,undefined])
+      assert.equal(states[4].lastHelp,'hint')
+    }
+    for(const c of contexts){
+      const {practice,experiment}=JSON.parse(c.slice(c.indexOf('{')))
+      console.log('teaching',experiment?.parts,experiment?.angle,practice?.node,practice?.state,practice?.lastHelp)
+    }
+  }else if(!live){
     assert.equal(packets.length,4)
     for(const c of contexts.slice(2))assert.doesNotMatch(c,/"selection"|"experiment"|"reading"/)
   }
@@ -51,7 +79,7 @@ try{
   console.log('reading OK')
 }finally{await server.close();await f.close()}
 
-async function check(wc,{out,live}){
+async function check(wc,{out,live,teaching}){
   const win=BrowserWindow.fromWebContents(wc)
   win.setContentSize(1340,900)
   const read=s=>wc.executeJavaScript(s)
@@ -86,6 +114,35 @@ async function check(wc,{out,live}){
   assert.ok(!await read('performance.getEntriesByType("resource").some(r=>/\\/(Alternating|Sheet|Balance)-/.test(r.name))'))
   await read('(()=>{const p=document.querySelector(".readingBlock p[data-start]"),n=p.firstChild;getSelection().setBaseAndExtent(n,0,n,n.length);p.dispatchEvent(new MouseEvent("mouseup",{bubbles:true}))})()')
   await until('!!document.querySelector(".pickedLab")&&!!document.querySelector(".linkControls")')
+  if(teaching){
+    let n=0
+    const ask=async text=>{
+      await send(text)
+      await until('document.querySelectorAll("article .reply").length==='+ (++n)+'&&!document.querySelector(".stop")',live?88000:12000)
+      await delay(400)
+      console.log(n,await read('[...document.querySelectorAll(".sheetParts [aria-pressed=true]")].map(e=>e.textContent).join("/")||"阅读"'),
+        await read('[...document.querySelectorAll("article .reply")].at(-1).innerText.slice(0,350)'))
+    }
+    await ask('电流超前到底是什么意思？一句话就好。')
+    assert.ok(!await read('!!document.querySelector(".acLab")'))
+    await ask('我还是没法把频率变化和两条曲线的先后对上，想自己试出分界点。')
+    await until('!!document.querySelector(".resonate")&&!!document.querySelector(".scope")')
+    assert.ok(!await read('document.querySelector(".resonate").innerText.includes("71.")'))
+    await click('.resonate')
+    await until('document.querySelector(".acHead")?.innerText.includes("同相")')
+    await ask('我找到了，图上的两条线重合，所以电流和电压的有效值相等，对吗？')
+    await shot('misconception')
+    await send('切到样机交付项目')
+    await until('document.querySelector("article h1")?.innerText==="样机交付"')
+    await reload()
+    await click('.spaces>div:first-child button')
+    await until('document.querySelector(".acHead")?.innerText.includes("同相")')
+    await ask('我重新看了，实际是同相。曲线各自除了自己的峰值，所以高度不能用来比有效值。')
+    await read('(()=>{const t=document.querySelector(".acParam input[aria-label=电阻]");t.value="60";t.dispatchEvent(new FocusEvent("focusout",{bubbles:true}))})()')
+    await until('document.querySelector(".acLegend")?.innerText.includes("3.6667")')
+    await ask('我只改了一项，电流有效值减半，但归一化的两条线仍然重合，因为感抗容抗仍然抵消。这个推理成立吗？')
+    return
+  }
   await send('这里电流超前还是滞后？让我调频率对照相量和波形，简答。')
   await until('!!document.querySelector(".acLab .resonate")',live?100000:12000)
   await click('.resonate')

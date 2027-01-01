@@ -8,7 +8,7 @@ import type {Turn} from './desk'
 // from an authorized turn or an image handle for this project.
 export type ActivityId='balance'|'figure'|'sheet'|'ac'
 export type Move='reverse'|'reset'|'adjust'|'pick'
-export type Activity={kind:ActivityId,turn:string,v:number,step:number,index:number,plot?:boolean,trace?:[Move,number,number][],parts?:string,edits?:Point[],values?:AC,before?:AC,sampleFrom?:number}
+export type Activity={kind:ActivityId,turn:string,v:number,step:number,index:number,plot?:boolean,trace?:[Move,number,number][],parts?:string,edits?:Point[],values?:AC,before?:AC,sampleFrom?:number,shortcut?:'resonance'}
 export type Circuit={source:number,left:number,ground:number,injection:number}
 export type Inputs={circuit?:Circuit,image?:string,sheet?:Series,ac?:AC}
 export type PanelProps={inputs:Inputs,state:Activity,change:(s:Activity,action?:Move,replace?:boolean)=>void,insert?:(line:string)=>void,project:string}
