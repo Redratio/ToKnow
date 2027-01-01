@@ -59,8 +59,11 @@ function setup(t){
   return x
 }
 test('project intent requires an explicit destination and preserves note content',()=>{
-  const source=readFileSync(new URL('../src/desk/project.js',import.meta.url),'utf8')
-  const parse=runInNewContext(source+'\nprojectCommand',{$:()=>({}),window:{addEventListener(){}}})
+  const source=readFileSync(new URL('../src/desk/project-intent.js',import.meta.url),'utf8')
+  const {projectCommand:parse,subjectHint}=runInNewContext(source+'\nprojectIntent')
+  assert.equal(subjectHint('我想备考国家电网二批电工类考试。'),'国家电网二批电工类考试')
+  assert.equal(subjectHint('我在考虑国家电网二批电工类，先看要求'),'国家电网二批电工类')
+  assert.equal(subjectHint('我在考虑换个键盘。'),'')
   assert.equal(parse('继续上次的项目').last,true)
   assert.equal(parse('打开选材项目').name,'选材')
   assert.equal(parse('继续项目「电路」').resume,true)

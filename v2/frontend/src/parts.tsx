@@ -44,13 +44,14 @@ export function Landing({now,home,last,resume,agenda,focus}:{now:Date,home:Home,
   </section>
 }
 
-export function Projects({pin,toggle,close,open,active,global}:{pin:boolean,toggle:()=>void,
-  close:()=>void,open:(p:Project)=>void,active?:string,global:()=>void}){
-  const [query,search]=useState('')
+export function Projects({pin,toggle,close,open,active,global,seed}:{pin:boolean,toggle:()=>void,seed?:import('./desk').Seed,
+  close:()=>void,open:(p:Project,studyStart?:boolean)=>void,active?:string,global:()=>void}){
+  const [query,search]=useState(seed?.name??'')
+  const [share,allow]=useState(!!seed?.origin)
   const [list,set]=useState<List>()
   const [before,page]=useState<number>()
   const [message,say]=useState('')
-  const [creating,create]=useState(false)
+  const [creating,create]=useState(!!seed)
   const [saving,save]=useState(false)
   useEffect(()=>{
     let live=true
@@ -63,16 +64,17 @@ export function Projects({pin,toggle,close,open,active,global}:{pin:boolean,togg
     },query?160:0)
     return ()=>{live=false;clearTimeout(id)}
   },[query,before,creating])
-  function change(value:string){search(value);page(undefined);set(undefined);say('')}
+  function change(value:string){allow(false);search(value);page(undefined);set(undefined);say('')}
   async function submit(){
     const name=query.trim()
     if(!name||saving)return
     save(true)
     try{
-      const r=await request('createProject',{name,confirmed:true})
+      const r=await request('createProject',{name,confirmed:true,exploration:share?seed?.origin?.uid:undefined})
+      if(r.status==='duplicate'){create(false);change(name);say('同名项目已存在，可以直接打开。');return}
       saved(r)
       if(!r.uid)throw Error('请在项目列表中核对。')
-      change('');create(false);open({uid:r.uid,name,state:'active'})
+      change('');create(false);open({uid:r.uid,name,state:'active'},seed?.study&&seed.name===name)
     }catch(e){say((e as Error).message)}finally{save(false)}
   }
   return <aside className="projects">
@@ -85,6 +87,10 @@ export function Projects({pin,toggle,close,open,active,global}:{pin:boolean,togg
         else if(list?.items.length===1)open(list.items[0])
       }}}/></label>
     {message&&<p role="alert">{message}</p>}
+    {creating&&seed?.origin&&query.trim()===seed.name&&<div className="origin">
+      <label><input type="checkbox" checked={share} disabled={saving} onChange={e=>allow(e.target.checked)}/>允许项目参考上一轮片段</label>
+      <details><summary>查看引用范围</summary>{seed.origin.question}<p>{seed.origin.reply}</p></details>
+    </div>}
     {creating?<div className="row"><button disabled={saving} onClick={()=>{create(false);change('')}}>取消</button>
       <button disabled={saving||!query.trim()} onClick={submit}>确认创建</button></div>:<>
       <button onClick={global}>全局助手</button>

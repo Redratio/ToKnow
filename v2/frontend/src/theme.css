@@ -122,6 +122,9 @@ dialog::backdrop{background:#010818bf}
 .threadHead h1{min-width:0;font-size:18px;line-height:1.6;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;margin:0;border-left:1px solid var(--line);padding-left:18px}
 .threadHead button{flex:none;font-size:14px}
 .threadHead .original{margin-left:auto;color:var(--light)}
+.startProject{font-size:14px;color:var(--light);padding:6px 0}
+.projects .origin{font-size:14px;color:var(--muted);line-height:1.7}
+.projects .origin input{flex:none;width:16px;accent-color:var(--light)}
 .threadHead:has(.reference){flex-wrap:wrap;gap:6px}
 .reference{flex-basis:100%;max-height:28vh;overflow:auto}
 .reference .gallery{justify-content:center}

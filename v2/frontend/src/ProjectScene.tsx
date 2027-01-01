@@ -10,6 +10,8 @@ import type {Room} from './rooms'
 import './scene.css'
 
 const Tools=lazy(()=>import('./Tools').then(m=>({default:m.Tools})))
+const Step=lazy(()=>import('./Study').then(m=>({default:m.Step})))
+const Evidence=lazy(()=>import('./Study').then(m=>({default:m.Evidence})))
 
 export function ProjectScene({room,back,projects,global,demo,navigate,switchScene}:{room:Room,back:()=>void,projects:()=>void,global:()=>void,demo:boolean,navigate:(text:string)=>Promise<boolean>,switchScene:(id:string,copy?:boolean)=>void}){
   useSyncExternalStore(room.subscribe,room.snapshot)
@@ -125,7 +127,15 @@ export function ProjectScene({room,back,projects,global,demo,navigate,switchScen
       window.removeEventListener('pagehide',keep)
     }
   },[room])
-  useEffect(()=>{if(sticky.current)bottom()},[room.stream,h.head,busy])
+  useLayoutEffect(()=>{if(sticky.current)bottom()},[room.stream,h.head,busy])
+  useLayoutEffect(()=>{
+    // Both lazy message content and a delayed course step can move the bottom.
+    const a=article.current!
+    const resize=new ResizeObserver(()=>{if(sticky.current)bottom()})
+    resize.observe(a)
+    if(a.lastElementChild)resize.observe(a.lastElementChild)
+    return ()=>resize.disconnect()
+  },[room,h.head,busy])
   useEffect(()=>{
     const keys=(e:KeyboardEvent)=>{
       if(e.isComposing||document.querySelector('dialog[open]'))return
@@ -214,7 +224,7 @@ export function ProjectScene({room,back,projects,global,demo,navigate,switchScen
         {h.before&&<button disabled={loading} onClick={earlier}>更早的讨论</button>}
         {!h.items.length&&!busy&&<div className="startHere">
           {h.workspace&&<small>{h.workspace}</small>}
-          <p>{h.lastBook?'上次读到的资料已保留。':'在这里讨论这个项目。'}</p>
+          <p>{h.lastBook?'上次读到的资料已保留。':h.exploration?h.exploration.question:'在这里讨论这个项目。'}</p>
           {tool==='closed'&&<button onClick={()=>room.tool(h.lastBook?'book':'shelf')}>{h.lastBook?'接着读':'查看资料'}</button>}
         </div>}
         {h.items.slice().reverse().map((t,i)=><div key={t.uid??h.items.length-i}>
@@ -223,6 +233,7 @@ export function ProjectScene({room,back,projects,global,demo,navigate,switchScen
             text={t.uid&&inputs(t).offers?t.answer.slice(0,t.answer.lastIndexOf('试算上限 · ')).trim()||'报价已整理。':t.answer}/>}
           {t.uid&&inputs(t).offers&&!(tool==='activity'&&position.activity?.kind==='offers'&&position.activity.turn===t.uid)&&
             <button className="experiment" onClick={()=>launch(t.uid!,'offers')}>试改预算和交期 ↗</button>}
+          {t.uid&&(t.route||t.skill)&&<Suspense fallback={null}><Evidence room={room} turn={t}/></Suspense>}
           {t.outputTitle&&<button className="experiment" onClick={()=>{room.title=t.outputTitle;room.tool('output')}}>查看成果 · {t.outputTitle} ↗</button>}
           {t.uid&&inputs(t,position.sent).ac&&(position.states?.some(s=>s.turn===t.uid&&s.kind==='ac')||!position.views?.some(v=>v.answer===t.uid&&v.mode==='ac'))&&
             <button className="experiment" onClick={()=>launch(t.uid!,'ac')}>交流实验 ↗</button>}
@@ -237,6 +248,7 @@ export function ProjectScene({room,back,projects,global,demo,navigate,switchScen
         {busy&&<div className="live"><p className="mine">{cursor.value}</p><Message streaming text={room.stream||'正在等待回复…'}/></div>}
       </article>
       <div className="dock">
+        {(h.course||(h.exploration||room.studyStart)&&!h.items.length)&&<Suspense fallback={null}><Step room={room}/></Suspense>}
         {above&&!room.message&&<button className="latest" onClick={bottom}>回到最新 ↓</button>}
         {room.message&&<div className="draftStatus" role="status">{room.message}
           {room.conflict?<><button onClick={()=>void room.reconcile(false).catch(report)}>读取本机版本</button>

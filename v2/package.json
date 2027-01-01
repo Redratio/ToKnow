@@ -17,7 +17,7 @@
     "studio:build": "npm --prefix frontend run build",
     "studio": "npm run studio:build && node src/desk/start.mjs --studio",
     "studio:demo": "npm run studio:build && node src/desk/start.mjs --studio --demo",
-    "test:studio": "npm run studio:build && node --test test/studio-work-core.mjs && node test/studio-work.mjs && node test/studio-decision.mjs && node test/studio-reading.mjs --scenes && node test/studio-reading.mjs && node test/studio-reading.mjs --teaching && node test/studio-ac.mjs && node test/studio-sheet.mjs && node test/studio-interaction.mjs && node test/studio-project-live.mjs --sample && node test/studio-files-probe.mjs && node test/studio-rooms-probe.mjs && node test/studio-probe.mjs && node test/studio-chat-probe.mjs",
+    "test:studio": "npm run studio:build && node test/studio-study.mjs && node --test test/studio-work-core.mjs && node test/studio-work.mjs && node test/studio-decision.mjs && node test/studio-reading.mjs --scenes && node test/studio-reading.mjs && node test/studio-reading.mjs --teaching && node test/studio-ac.mjs && node test/studio-sheet.mjs && node test/studio-interaction.mjs && node test/studio-project-live.mjs --sample && node test/studio-files-probe.mjs && node test/studio-rooms-probe.mjs && node test/studio-probe.mjs && node test/studio-chat-probe.mjs",
     "probe:course": "node test/course-probe.mjs",
     "library": "node src/book-cli.mjs",
     "bench:library": "node test/library-bench.mjs",

@@ -119,6 +119,7 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
       const scenes=!q.before&&sql("SELECT d.scene,d.touched,(SELECT substr(l.prompt,1,28) FROM project_log l WHERE l.project=d.project AND l.scene=d.scene ORDER BY l.id LIMIT 1) AS label FROM project_drafts d WHERE d.project=? AND d.scene<>'' ORDER BY d.touched DESC LIMIT 4").all(p.id)
       return {head:latest(p.id),revision:p.revision,priority:!!p.priority,...(!q.before?{draft:draft(p.id,q.scene),...(scenes.length?{scenes}:{}),name:p.name,workspace:p.workspace,...(p.purpose&&safe(p.purpose)?{goal:clip(p.purpose,480)}:{}),...(book&&!q.scene?{lastBook:book.uid}:{})}:{}),
         exploration:q.before?undefined:directory.explorationFor(p.id),
+        course:q.before?undefined:sql('SELECT l.uid AS proposal FROM project_courses c LEFT JOIN project_log l ON l.id=c.proposal AND l.project=c.project WHERE c.project=?').get(p.id),
         decision:decision(p.id)?.prompt??'',items:rows.slice(0,8),before:rows.length>8?rows[7].id:null}
     })
   }

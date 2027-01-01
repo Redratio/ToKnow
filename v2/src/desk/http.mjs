@@ -27,6 +27,7 @@ export async function serve(service,{onIdle,graceMs=15000,initialMs=90000,studio
     '/icons.js':'../../node_modules/lucide/dist/umd/lucide.min.js',
     '/media.js':'media.js',
     '/profile.js':'profile.js',
+    '/project-intent.js':'project-intent.js',
     '/project.js':'project.js',
     '/sessions.js':'sessions.js',
     '/bridge.js':'bridge.js',

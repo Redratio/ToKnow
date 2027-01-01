@@ -7,7 +7,9 @@ import {Message} from './Message'
 import {Gallery,Importer,Overlay,Reader,pictures} from './Attachments'
 import {follow,interrupted,stop} from './stream'
 import {Recovery,studyKey,locator,original,recentTurns,rememberTurns} from './recovery'
-import type {Picture,Ref} from './desk'
+import type {Picture,Ref,Seed} from './desk'
+import '../../src/desk/project-intent.js'
+declare const projectIntent:{subjectHint:(text:string)=>string,projectCommand:(text:string)=>{create?:string}|undefined}
 import {Icon,Landing,Projects,useClock} from './parts'
 import {day,request,saved,watchAgenda,type Home,type Project,type Study,type Turn,type List} from './desk'
 import '@fontsource/barlow-condensed/latin-500.css'
@@ -49,6 +51,9 @@ function Studio(){
   const [above,scrolled]=useState(false)
   const [stream,paint]=useState<string>()
   const [sending,sendIn]=useState<string>()
+  const [seed,propose]=useState<Seed>()
+  function startProject(s:Seed){propose(s);pop('projects')}
+  useEffect(()=>{if(panel!=='projects')propose(undefined)},[panel])
   const [recovery]=useState(()=>new Recovery())
   const restoring=useRef(false),stick=useRef(true)
   const picker=useRef<HTMLInputElement>(null)
@@ -260,7 +265,7 @@ function Studio(){
     else say('没有找到对应的项目，输入已保留。')
     return true
   }
-  async function open(p:Project,scene?:string,copyBook=false){
+  async function open(p:Project,scene?:string,copyBook=false,studyStart=false){
     const stamp=++navigation.current
     try{
       const next=await activate(p.uid,scene)
@@ -278,6 +283,7 @@ function Studio(){
         return list
       })
       next.unread=false
+      if(studyStart)next.studyStart=true
       go({kind:'project',room:next})
     }catch(e){if(stamp===navigation.current)fail(e)}
   }
@@ -313,6 +319,14 @@ function Studio(){
       return
     }
     if(landing&&!images.length&&/^(今天(有什么安排|的日程|的安排)|查看日程)[？?]?$/.test(text)){change('');pop('agenda');return}
+    if(!study&&!project&&!images.length&&!citation){
+      const name=projectIntent.projectCommand(text)?.create
+      if(name!==undefined){
+        const prior=turns.at(-1)?.seed
+        startProject(prior&&(!name||name===prior.name)?prior:{name})
+        change('');return
+      }
+    }
     if(!study&&await navigate(text))return
     if(home?.demo)throw Error('演示不连接模型。可以用 ＋ 记一笔、添加待办，或打开练习保存思路。')
     if(landing){pop(null);setView({kind:'chat'})}
@@ -336,7 +350,11 @@ function Studio(){
       rememberTurns(turns,result.uid)
     if(!result.text){void refresh();throw Error('没有收到回复，请核对当前状态。输入已保留。')}
     const answer=result.text
-    update(old=>({...old,[scope]:[...(old[scope]??[]),{uid:result.uid,prompt:text,answer,pictures:images,sources:result.sources}]}))
+    const name=!study&&!project&&!images.length&&!citation&&!result.privateMode&&!result.once&&result.archive==='saved'
+      ?projectIntent.subjectHint(text):''
+    const origin=name&&result.uid&&!result.sources?.length&&!result.used&&!result.profileRefs?.length
+      ?{uid:result.uid,question:text.slice(0,220),reply:answer.slice(0,480)}:undefined
+    update(old=>({...old,[scope]:[...(old[scope]??[]),{uid:result.uid,prompt:text,answer,pictures:images,sources:result.sources,seed:name?{name,origin,study:true}:undefined}]}))
     clearSent()
     if(!project&&!result.checkpointRevision&&result.archive!=='incomplete'&&!result.privateMode&&!result.once)
       await recovery.submit({...snapshot('',[]),citation:undefined})
@@ -382,9 +400,9 @@ function Studio(){
       <button title="设置" onClick={()=>pop('settings')}><Icon icon={Settings2} size={20}/></button>
     </nav>:<button className="exit" title="退出沉浸 Esc" onClick={()=>immerse(false)}><Icon icon={Expand}/></button>}
     <div className={pinned?'body pinned':'body'}>
-      {panel&&<button className="mask" aria-label="关闭浮层" onClick={()=>pop(null)}/>}
-      {(pinned||panel==='projects')&&<Projects pin={pin} toggle={()=>{togglePin();pop(null)}} close={()=>{if(pinned)togglePin();pop(null)}}
-        active={project?.uid} open={open} global={jump}/>}
+      {panel&&!(pinned&&panel==='projects')&&<button className="mask" aria-label="关闭浮层" onClick={()=>pop(null)}/>}
+      {(pinned||panel==='projects')&&<Projects key={seed?'create':'list'} seed={seed} pin={pin} toggle={()=>{togglePin();pop(null)}} close={()=>{if(pinned)togglePin();pop(null)}}
+        active={project?.uid} open={(p,start)=>void open(p,undefined,false,start)} global={jump}/>}
       {room?<Suspense fallback={<main>正在打开项目…</main>}>
         <ProjectScene key={room.slot} room={room} switchScene={(id,copy)=>void open(room.project,id,copy)} navigate={navigate} back={back} global={jump} projects={projects} demo={home.demo}/>
       </Suspense>:<main onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();void addFiles([...e.dataTransfer.files])}}>
@@ -406,6 +424,7 @@ function Studio(){
             {(sending===scope?[...turns,{prompt:drafts[scope]||'正在处理',pictures:photos[scope],answer:stream||'正在等待回复…',sources:undefined}]:turns).map((t,i)=>
               <div key={i} className={i===turns.length?'live':undefined}>
               <Gallery items={t.pictures}/>{t.prompt&&<p className="mine">{t.prompt}</p>}<Message text={t.answer} streaming={i===turns.length}/>
+              {!pending&&i===turns.length-1&&turns[i].seed&&<button className="experiment startProject" onClick={()=>startProject(turns[i].seed!)}>把「{turns[i].seed?.name}」建为项目 ↗</button>}
               {t.sources?.map((ref,j)=><button key={j} onClick={()=>read(locator(ref))}>来源 {j+1} · 第 {ref.section} 节</button>)}</div>)}
             <div ref={end}/>
           </article>}

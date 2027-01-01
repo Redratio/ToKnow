@@ -120,6 +120,8 @@ export class Room{
   }
   photos:Picture[]=[]
   staging=false
+  studying=false
+  studyStart=false
   omitControls=false
   idea=''
   reader?:Reader

@@ -33,6 +33,12 @@ function read(action,q,now){
     return result
   }
   if(action!=='projectShelf')throw Error('INVALID_READ')
+  if(q.stepOnly){
+    const lesson=store.projectStudy.forProject(q.project,now)
+    if(!lesson?.node)return {}
+    const {node,due,schedule,reviewAt,reviewNode}=lesson
+    return {lesson:{node,due,schedule,reviewAt,reviewNode}}
+  }
   const shelf=store.projectStudy.shelf(q,now)
   if(shelf.books){
     shelf.outputs=store.projectMemory.results(q.project)

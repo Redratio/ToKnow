@@ -1,0 +1,9 @@
+.studyStep,.studyRoute{display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap;font-size:14px;color:var(--muted);margin-bottom:8px}
+.studyStep{justify-content:space-between}
+.studyStep button,.studyRoute button,.practice button{padding:6px 2px;color:var(--muted);text-align:left}
+.studyStep .studyNext,.studyRoute .adopt,.practice button,.course summary{color:var(--light)}
+.studyRoute details[open]{flex-basis:100%;line-height:2}
+.practice,.course{font-size:14px;line-height:1.75;color:var(--muted);margin-bottom:12px}
+.practice summary,.studyRoute summary,.course summary{cursor:pointer}
+.course p{margin:6px 0;white-space:pre-wrap}
+.course select{background:#132b4e;color:inherit;border:0;padding:4px}

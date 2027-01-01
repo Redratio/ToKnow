@@ -10,7 +10,8 @@ import {ReadingLab} from './ReadingLab'
 type Mark={revision:number,section:number,offset:number}
 export type Book={title:string,uid:string,topic:string,version:number,revision:number,latest?:number,excerpts?:boolean,figures?:boolean,reading?:Mark}
 export type Page={quote:string,heading?:string,revision?:number,section:number,offset:number,nextOffset?:number,nextSection?:number,page?:number,hasImage?:boolean,canQuote?:boolean}
-type Shelf={books:Book[],loose:Book[],outputs?:{title:string,state:string}[],lesson?:{node?:string,due?:boolean}}
+import {Course,type StudyShelf} from './Study'
+type Shelf=StudyShelf&{books:Book[],loose:Book[],outputs?:{title:string,state:string}[]}
 type Props={room:Room}
 const label={shelf:'项目资料',notes:'项目想法',book:'阅读',output:'成果版本',preview:'实时预览',image:'对照图片',activity:'本轮工具',closed:'',work:'本机对照'}
 const Workbench=lazy(()=>import('./Workbench'))
@@ -102,7 +103,7 @@ export function Tools({room,branch,switchScene}:Props&{branch:()=>void,switchSce
     }
     void load().catch(e=>{if(live)warn(e.message)})
     return ()=>{live=false}
-  },[room,tool,filter,refresh,room.history.head,room.position.book,room.title])
+  },[room,tool,filter,refresh,room.history.head,room.history.revision,room.position.book,room.title])
   async function add(b:Book){
     try{
       await room.flush()
@@ -145,7 +146,7 @@ export function Tools({room,branch,switchScene}:Props&{branch:()=>void,switchSce
       {room.history.decision&&<p><small>当前约定</small><br/>{room.history.decision}</p>}
       <Recent room={room}/>
       {!!room.history.scenes?.length&&<SceneHistory room={room} open={switchScene}/>}
-      {shelf?.lesson?.node&&<small>{shelf.lesson.due?'复习':'接下来'} · {shelf.lesson.node}</small>}
+      {shelf&&<Course room={room} shelf={shelf} reload={()=>tick(n=>n+1)}/>}
       <button onClick={()=>room.tool('notes')}>项目想法</button>
       {room.work&&<button onClick={()=>room.tool('work')}>继续本机对照<small>仅本次打开</small></button>}
       {room.photos.length>0&&<button onClick={()=>room.tool('image')}>对照图片</button>}

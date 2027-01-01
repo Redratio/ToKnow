@@ -71,7 +71,7 @@ const schema={
   lastProject:z.object({}).strict(),
   projectTabs:z.object({ids:z.array(uid).max(6)}).strict(),
   ignorePractice:z.object({project:uid,uid}).strict(),
-  projectShelf:z.object({project:uid,topic:line.max(120).refine(allowed).optional()}).strict(),
+  projectShelf:z.object({project:uid,topic:line.max(120).refine(allowed).optional(),stepOnly:z.literal(true).optional()}).strict(),
   projectReader:z.object({project:uid,book:uid}).strict(),
   projectOutput:z.object({project:uid,title:line.max(42).refine(allowed)}).strict(),
   projectKit:z.object({project:uid,revision:version,grant:uid.optional(),enabled:z.boolean(),topic:line.max(60).refine(allowed).optional()}).strict(),

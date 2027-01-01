@@ -36,12 +36,20 @@ function setup(t){
 }
 
 test('project route is opt-in, gates prerequisites, schedules delayed checks and reacts to corrections',async t=>{
-  const {db,a,b,context,adopt,propose,attempt,ask,call,shelf}=setup(t)
+  const {db,a,b,history,context,adopt,propose,attempt,ask,call,shelf}=setup(t)
   const proposal=await propose()
   assert.equal(context().lesson,undefined)
+  assert.equal(history().course,undefined)
   await assert.rejects(call('projectCourse',{project:a,revision:1,proposal}))
   assert.equal((await adopt({proposal},b)).status,'skipped')
   assert.equal((await adopt({proposal})).status,'saved')
+  assert.equal(history().course.proposal,proposal)
+  const step=await call('projectShelf',{project:a,stepOnly:true})
+  assert.deepEqual(Object.keys(step),['lesson'])
+  assert.equal(step.lesson.node,context().lesson.node)
+  assert.equal(step.lesson.prompt,undefined)
+  assert.equal(step.lesson.material,undefined)
+  assert.deepEqual(await call('projectShelf',{project:b,stepOnly:true}),{})
   assert.equal(context(b).lesson,undefined)
   assert.equal(context().lesson.node,'串联电阻')
   assert.equal(context().lesson.verified,false)
