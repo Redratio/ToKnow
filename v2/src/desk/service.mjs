@@ -236,7 +236,7 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
         time:key==='25'?'全天':key,description:text.slice(t.title.length+3)}))
     return {tasks,demo,...(review?{review:true}:{}),paused:store.access.paused()}
   }
-  async function handle(action,input){
+  async function handle(action,input,io){
     if(closed || !Object.hasOwn(schema,action)) throw Error('invalid')
     if(review&&!inspectionReads.has(action))return {status:'readonly',error:'恢复核对仅可查看。'}
     const q=schema[action].parse(input)
@@ -335,7 +335,7 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
       }
       if(demo)return {error:'演示仅开放本地操作。'}
       if(busy)return {status:'busy'}
-      try{return await runner.run({...q,fresh:q.fresh||wantsFresh(q.text)})}catch(e){return {error:turnFailure(e)}}
+      try{return await runner.run({...q,fresh:q.fresh||wantsFresh(q.text)},io)}catch(e){return {error:turnFailure(e)}}
       finally{planning?.touch()}
     }
     if(action==='reconnect'){
@@ -654,7 +654,7 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
           confirm:update=>confirm(describeUpdate(update)),
           confirmSensitive:()=>confirm('可能含敏感内容。仅本轮发送至当前模型且不记入 ToKnow？')})
         const result=await session.ask(q.text||(images.length?'请帮我看看这张图。':'请讲解所选段落。'),
-          {visibleTopic:aside?undefined:s?.topic,images,material:ref,previousUid:choice?.previous??q.previous,
+          {io,visibleTopic:aside?undefined:s?.topic,images,material:ref,previousUid:choice?.previous??q.previous,
             recall:choice?{daily:aside,automatic,note:choice.note,image:choice.image,digest:choice.digest,word:choice.word,semantic:plan.semantic}:undefined,
             opening,freshContext:!!opening||q.skipRecall||wantsFresh(q.text)})
         if(opening&&!result.privateMode&&!result.local)result.investigation=opening
@@ -695,7 +695,11 @@ export function desk(dataDir,{demo=false,review=false,transport,backupNotice,cla
     }catch{stop()} // Focus refresh remains available on unsupported volumes.
     return stop
   }
-  return {handle,watchAgenda:review?undefined:watchAgenda,active:()=>busy||runner.active()||!!importer||!!pending,async close(){
+  function streamGuard(){
+    const epoch=store.access.epoch()
+    return ()=>!closed&&!store.access.paused()&&epoch===store.access.epoch()
+  }
+  return {handle,streamGuard,watchAgenda:review?undefined:watchAgenda,active:()=>busy||runner.active()||!!importer||!!pending,async close(){
     if(closed)return
     closed=true
     runner.close()

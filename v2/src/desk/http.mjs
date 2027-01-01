@@ -3,10 +3,12 @@ import {randomBytes} from 'node:crypto'
 import {readFileSync,readdirSync} from 'node:fs'
 import {readFile} from 'node:fs/promises'
 import {projectRequest} from './project-protocol.mjs'
+import {studioStreams} from './studio-stream.mjs'
 
 export async function serve(service,{onIdle,graceMs=15000,initialMs=90000,studio=false}={}){
   const key=randomBytes(32).toString('base64url')
   const bundle=new Map()
+  const streams=studio?studioStreams(service):null
   if(studio){
     const base=new URL('../../frontend/dist/',import.meta.url)
     bundle.set('/studio/',[new URL('index.html',base),'text/html'])
@@ -92,11 +94,12 @@ export async function serve(service,{onIdle,graceMs=15000,initialMs=90000,studio
       let bytes=0
       for await(const chunk of req){
         bytes+=chunk.length
-        if(bytes>(book?128*1024*1024:['/ask','/checkpoint','/similar'].includes(req.url)?45*1024*1024:100000)) return send(413,'{}')
+        if(bytes>(book?128*1024*1024:['/ask','/checkpoint','/similar','/studioTurn'].includes(req.url)?45*1024*1024:100000)) return send(413,'{}')
         chunks.push(chunk)
       }
       const body=book?{...JSON.parse(decodeURIComponent(req.headers['x-book'])),bytes:Buffer.concat(chunks)}:
         JSON.parse(Buffer.concat(chunks).toString())
+      if(streams&&req.url==='/studioTurn')return streams.handle(body,res)
       const result=req.url==='/projectRequest'?await projectRequest(service,body):await service.handle(req.url.slice(1),body)
       if(req.url==='/original'){
         if(result.status==='offline')return send(503,'{}')
@@ -117,6 +120,6 @@ export async function serve(service,{onIdle,graceMs=15000,initialMs=90000,studio
     if(closing)return
     closing=true;clearTimeout(timer)
     stopWatching?.();stopWatching=undefined
-    server.close();server.closeAllConnections();await service.close()
+    streams?.close();server.close();server.closeAllConnections();await service.close()
   }}
 }

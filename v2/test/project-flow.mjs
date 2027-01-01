@@ -31,6 +31,7 @@ export function trial({empty=false}={}){
       if(method!=='turn/start')throw Error('UNEXPECTED_REQUEST')
       call.turn=args
       send('turn/started',{turn:{id:turnId}})
+      control.stream?.(send,args)
       await control.wait?.()
       send('item/completed',{item:{type:'userMessage',id:'input',content:args.input}})
       send('item/completed',{item:{type:'agentMessage',id:'output',phase:'final_answer',text:control.reply??'模拟回答 · '+args.input[0].text}})

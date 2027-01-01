@@ -14,9 +14,9 @@ const request=z.object({
   data:z.record(z.string(),z.unknown())
 }).strict()
 
-export async function projectRequest(service,input){
+export async function projectRequest(service,input,io){
   const {id,project,action,data}=request.parse(input)
   if(Object.hasOwn(data,'project'))throw Error('AMBIGUOUS_PROJECT')
-  const result=await service.handle(action,{...data,project})
+  const result=await service.handle(action,{...data,project},io)
   return {id,project,action,result}
 }

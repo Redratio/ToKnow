@@ -1,4 +1,4 @@
-const key=location.hash.slice(1)||sessionStorage.getItem('desk')
+export const key=location.hash.slice(1)||sessionStorage.getItem('desk')
 if(key)sessionStorage.setItem('desk',key)
 history.replaceState(null,'',location.pathname)
 
@@ -7,9 +7,12 @@ export type Study={topic:string,node?:string,question?:string,draft?:string,vers
 export type Home={study?:Study,tasks:Task[],demo:boolean,paused:boolean,hasProjects?:boolean,managed?:boolean}
 export type Project={uid:string,name:string,state:string,workspace?:string,workspaceState?:string}
 export type List={items:Project[],before?:number}
-export type Turn={prompt:string,answer:string}
-export type History={items:Turn[],head:number,draft:{revision:number,value?:string}}
-export type Result={status?:string,uid?:string,text?:string,head?:number,archive?:string,
+export type Picture={url:string,size:number,digest?:string}
+export type Ref={uid:string,version:number,section:number,topic:string,offset?:number}
+export type Turn={prompt:string,answer:string,pictures?:Picture[],sources?:Ref[]}
+export type History={items:Turn[],head:number,draft:{revision:number,epoch:number,value?:string}}
+export type Result={status?:string,uid?:string,text?:string,head?:number,archive?:string,error?:string,
+  checkpointRevision?:number,sources?:Ref[],privateMode?:boolean,once?:boolean,
   approval?:{id:string,message:string},recall?:{choices?:{id:string,label:string}[]}}
 
 export async function request<T=Result>(action:string,data:object={}):Promise<T>{
@@ -22,7 +25,7 @@ export async function request<T=Result>(action:string,data:object={}):Promise<T>
   return value
 }
 
-export async function scoped<T=Result>(project:string,action:'projectHistory'|'projectAsk',data:object={}){
+export async function scoped<T=Result>(project:string,action:'projectHistory'|'projectAsk'|'projectDraft',data:object={}){
   const id=crypto.randomUUID()
   const reply=await request<{id:string,project:string,action:string,result:T&{error?:string,paused?:boolean}}>(
     'projectRequest',{id,action,project,data})

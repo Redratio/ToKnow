@@ -1,3 +1,4 @@
+import {textEvents} from '../core/text-events.mjs'
 import {connect} from '../rpc.mjs'
 import {outputRules,splitOutput} from '../modules/project-outputs.mjs'
 import {progressRules,splitPending} from '../modules/project-feedback.mjs'
@@ -13,7 +14,9 @@ export function projectRunner(store,dataDir,transport=connect,reads){
   const jobs=new Map(),memory=store.projectMemory
   const excluded=new Set()
   let closed=false
-  async function run(q){
+  async function run(q,io){
+    io?.signal.throwIfAborted()
+    const stream=io&&textEvents(io.emit)
     if(closed||jobs.has(q.project)||jobs.size>=2)return {status:'busy'}
     const feedback=memory.report(q)
     if(feedback)return feedback
@@ -24,6 +27,7 @@ export function projectRunner(store,dataDir,transport=connect,reads){
       finally{jobs.delete(q.project)}
       if(closed||ticket.status==='changed'||ticket.data&&!memory.valid(ticket))return {status:'conflict'}
     }
+    io?.signal.throwIfAborted()
     if(!ticket.data)return ticket
     if(ticket.event){
       const {state,title,error,checked}=ticket.event
@@ -48,7 +52,7 @@ export function projectRunner(store,dataDir,transport=connect,reads){
     }
     const job={cancel:new AbortController()}
     jobs.set(q.project,job)
-    const signal=job.cancel.signal
+    const signal=io?AbortSignal.any([job.cancel.signal,io.signal]):job.cancel.signal
     const guard=()=>{
       if(closed||signal.aborted||!memory.valid(ticket))throw Error('PROJECT_CHANGED')
     }
@@ -62,6 +66,7 @@ export function projectRunner(store,dataDir,transport=connect,reads){
       if(signal.aborted||!finish||p?.threadId!==threadId)return
       if(method==='turn/started'&&!turnId)turnId=p.turn?.id
       if(!turnId||(p.turnId??p.turn?.id)!==turnId)return
+      stream?.(method,p)
       if(method==='item/completed'&&p.item?.type==='agentMessage'&&p.item.phase!=='commentary')answer=p.item.text
       if(method==='turn/completed'){
         if(p.turn?.status==='completed'&&typeof answer==='string'&&answer.trim())finish(answer)
@@ -125,7 +130,7 @@ export function projectRunner(store,dataDir,transport=connect,reads){
       if(saved.status==='conflict')return saved
       return {text,archive:saved.status,head:saved.head??q.head,contextChars:context.length,draftRevision:saved.draftRevision,skill:saved.skill,uid:saved.uid,route:saved.route,outputTitle:saved.outputTitle,outputState:saved.outputState,feedback:saved.feedback}
     }
-    try{return await Promise.race([execute(),stopped])}
+    try{signal.throwIfAborted();return await Promise.race([execute(),stopped])}
     catch(e){
       if(!closed&&!memory.valid(ticket))return {status:'conflict'}
       throw e
