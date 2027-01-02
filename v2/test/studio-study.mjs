@@ -15,7 +15,7 @@ const route={scope:topic,nodes:[{name:'串联电阻',requires:[]},{name:'电流�
 const evidence=(probe,assistance='none')=>'已核对。\nTK_EVIDENCE '+JSON.stringify({
   node:'串联电阻',result:'correct',probe,assistance,support:probe==='transfer'?'回路电流为 2 A':'同一支路电流相同',
   ...(probe==='transfer'?{change:'从求电阻换成求电流'}:{})})
-const replies=['先了解范围，年份和大纲待核实。','试学路线\nTK_ROUTE '+JSON.stringify(route),
+const replies=['先了解范围，年份和大纲待核实。哪一届？','补充信息已收到。','试学路线\nTK_ROUTE '+JSON.stringify(route),
   evidence('routine','hint'),'请独立解释原因。',evidence('explain'),
   '换成反求电流。两个电阻串联，总电阻 6 Ω，两端电压 12 V。各流过多大电流？',evidence('transfer'),'隔天再试，请独立回答。',evidence('explain')]
 f.control.wait=()=>{f.control.reply=replies.shift()}
@@ -39,7 +39,8 @@ try{
   assert.equal(projects.length,baseline?0:1)
   if(!baseline){
     const project=projects[0].uid
-    assert.match(f.calls[1].context,/先了解范围/)
+    assert.match(f.calls[2].context,/先了解范围/)
+    assert.doesNotMatch(f.calls[2].context,/补充信息已收到/)
     const lesson=f.db.projectStudy.forProject(project)
     assert.equal(lesson.reviewNode,'串联电阻')
     // Age only the disposable fixture. Reopen through the normal UI.
@@ -90,8 +91,11 @@ async function check(wc,{topic,baseline,out,review}){
     await shot('study-review')
     await click('.studyNext')
     await until(has('隔天再试'))
+    await until(has('请出一道「串联电阻」的到期复习题。'))
+    assert.equal(await read('!!document.querySelector(".studyNext")'),false)
     await send(answer)
     await until('!!document.querySelector("article>div:last-child .practice")')
+    await until('document.querySelector(".studyNext")?.innerText.includes("电流计算")')
     await click('article>div:last-child .practice summary')
     await click('article>div:last-child .practice button')
     await until('!document.querySelector("article>div:last-child .practice")&&document.querySelector(".studyNext")?.innerText.includes("复习")')
@@ -104,9 +108,17 @@ async function check(wc,{topic,baseline,out,review}){
   await until('!!document.querySelector(".projects input:checked")')
   await click('.projects .row button:first-child')
   await click('.projects [title="关闭项目栏"]')
+  await send('先按下一届本科举例。')
+  await until('!!document.querySelector(".startProject")')
   await read('(()=>{const t=document.querySelector("main textarea");Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(t,"那就正式建项");t.dispatchEvent(new Event("input",{bubbles:true}))})()')
   await click('.send')
   await until('!!document.querySelector(".projects input:checked")')
+  await until(has('允许项目参考最初片段'))
+  await click('.origin details button')
+  await until(has('补充信息已收到'))
+  await until(has('允许项目参考补充片段'))
+  await click('.origin details button')
+  await until(has('允许项目参考最初片段'))
   await click('.projects .row button:last-child')
   await click('.studyNext')
   await click('.adopt')

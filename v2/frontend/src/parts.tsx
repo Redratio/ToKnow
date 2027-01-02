@@ -48,6 +48,8 @@ export function Projects({pin,toggle,close,open,active,global,seed}:{pin:boolean
   close:()=>void,open:(p:Project,studyStart?:boolean)=>void,active?:string,global:()=>void}){
   const [query,search]=useState(seed?.name??'')
   const [share,allow]=useState(!!seed?.origin)
+  const [latest,useLatest]=useState(false)
+  const fragment=latest?seed?.followup:seed?.origin
   const [list,set]=useState<List>()
   const [before,page]=useState<number>()
   const [message,say]=useState('')
@@ -70,7 +72,7 @@ export function Projects({pin,toggle,close,open,active,global,seed}:{pin:boolean
     if(!name||saving)return
     save(true)
     try{
-      const r=await request('createProject',{name,confirmed:true,exploration:share?seed?.origin?.uid:undefined})
+      const r=await request('createProject',{name,confirmed:true,exploration:share?fragment?.uid:undefined})
       if(r.status==='duplicate'){create(false);change(name);say('同名项目已存在，可以直接打开。');return}
       saved(r)
       if(!r.uid)throw Error('请在项目列表中核对。')
@@ -88,8 +90,10 @@ export function Projects({pin,toggle,close,open,active,global,seed}:{pin:boolean
       }}}/></label>
     {message&&<p role="alert">{message}</p>}
     {creating&&seed?.origin&&query.trim()===seed.name&&<div className="origin">
-      <label><input type="checkbox" checked={share} disabled={saving} onChange={e=>allow(e.target.checked)}/>允许项目参考上一轮片段</label>
-      <details><summary>查看引用范围</summary>{seed.origin.question}<p>{seed.origin.reply}</p></details>
+      <label><input type="checkbox" checked={share} disabled={saving} onChange={e=>allow(e.target.checked)}/>允许项目参考{seed.followup?(latest?'补充':'最初'):'上一轮'}片段</label>
+      <details open={!!seed.followup&&share}><summary>查看引用范围</summary>{fragment?.question}<p>{fragment?.reply}</p>
+        {seed.followup&&<button disabled={saving} onClick={()=>useLatest(!latest)}>改用{latest?'最初':'补充'}那轮</button>}
+      </details>
     </div>}
     {creating?<div className="row"><button disabled={saving} onClick={()=>{create(false);change('')}}>取消</button>
       <button disabled={saving||!query.trim()} onClick={submit}>确认创建</button></div>:<>

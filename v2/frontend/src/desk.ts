@@ -9,7 +9,8 @@ export type Project={uid:string,name:string,state:string,workspace?:string,works
 export type List={items:Project[],before?:number}
 export type Picture={url:string,size:number,digest?:string,source?:string}
 export type Ref={uid:string,version:number,section:number,topic:string,offset?:number}
-export type Seed={name:string,study?:boolean,origin?:{uid:string,question:string,reply:string}}
+type Fragment={uid:string,question:string,reply:string}
+export type Seed={name:string,study?:boolean,origin?:Fragment,followup?:Fragment}
 export type Turn={uid?:string,prompt:string,answer:string,pictures?:Picture[],sources?:Ref[],outputTitle?:string,outputState?:string,
   seed?:Seed,route?:{scope:string,nodes:{name:string,requires:string[]}[]},skill?:string}
 export type History={items:Turn[],head:number,name:string,goal?:string,decision?:string,workspace?:string,revision:number,lastBook?:string,before?:number,

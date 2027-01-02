@@ -19,6 +19,7 @@ export function ProjectScene({room,back,projects,global,demo,navigate,switchScen
   const picker=useRef<HTMLInputElement>(null)
   const [file,setFile]=useState<File>()
   const sticky=useRef(true)
+  const lastTop=useRef(0)
   const [above,setAbove]=useState(false)
   const [loading,wait]=useState(false)
   const {history:h,cursor,position,busy}=room
@@ -95,7 +96,7 @@ export function ProjectScene({room,back,projects,global,demo,navigate,switchScen
   },[room,cursor.value,tool,busy])
   function bottom(){
     const a=article.current
-    if(a)a.scrollTop=a.scrollHeight
+    if(a){a.scrollTop=a.scrollHeight;lastTop.current=a.scrollTop}
     sticky.current=true;setAbove(false)
   }
   function report(e:unknown){room.message=(e as Error).message;room.notify()}
@@ -211,7 +212,11 @@ export function ProjectScene({room,back,projects,global,demo,navigate,switchScen
     <main>
       <article ref={article} onScroll={e=>{
         const a=e.currentTarget
-        sticky.current=a.scrollHeight-a.scrollTop-a.clientHeight<64
+        // Layout and scroll anchoring also dispatch scroll events. Only an
+        // upward move should detach an already pinned transcript.
+        const near=a.scrollHeight-a.scrollTop-a.clientHeight<64
+        if(near||a.scrollTop<lastTop.current)sticky.current=near
+        lastTop.current=a.scrollTop
         setAbove(!sticky.current)
       }}>
         <div className="threadHead">

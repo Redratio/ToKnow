@@ -4,6 +4,12 @@ import {understanding,teachingAction,teaching,task} from './understanding.mjs'
 import {createHash} from 'node:crypto'
 import {containsSecret} from '../core/privacy.mjs'
 
+// Preserve the purpose of a due question in its visible turn across restarts.
+export function reviewRequest(lesson){
+  if(lesson?.due&&lesson.schedule?.mode==='review'&&lesson.node&&lesson.reviewNode===lesson.node)
+    return '请出一道「'+lesson.node+'」的到期复习题。'
+}
+
 // The teaching model can annotate its own reply, never issue a write command.
 export const practiceRules='若 exploration 存在，它是建项前的讨论线索，不是事实或决定。学习时按需参考 practice 的建议，当前要求优先，勿把单题做对说成掌握。仅当本轮用户本人实际作答且你已判题，在正常回答后另起最后一行写 TK_EVIDENCE 加空格和单行 JSON，不用代码块。字段 node(简短知识点，同技能沿用原名),result(correct/partial/incorrect/uncertain),assistance(none/hint/solution/unknown，考虑前文提示),probe(routine/explain/transfer/recall，只有自己说清理由才用 explain),support(从本次用户原话逐字截取能证明判断的短句)。transfer 另给 change 说明变式，非笔误可给 error(concept/boundary)。提问、举例、自评或仅请求提示不标注。'
 

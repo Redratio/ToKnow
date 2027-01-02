@@ -3,7 +3,7 @@ import {instrumentRules,sheetRules,acRules,teachingRules,splitView} from '../mod
 import {connect} from '../rpc.mjs'
 import {outputRules,splitOutput} from '../modules/project-outputs.mjs'
 import {progressRules,splitPending} from '../modules/project-feedback.mjs'
-import {splitReply,practiceRules,routeRules} from '../modules/project-practice.mjs'
+import {splitReply,practiceRules,routeRules,reviewRequest} from '../modules/project-practice.mjs'
 import {cwd,learningOptions} from '../learning.mjs'
 import {contentTurn} from '../content-model.mjs'
 import {imageInput} from '../images.mjs'
@@ -58,7 +58,7 @@ export function projectRunner(store,dataDir,transport=connect,reads){
     }
     const accept=/^(?:行[，, ]*)?就做这个[。！!]?$/u.test(q.text.trim())&&
       ticket.data.recent?.at(-1)?.reply.endsWith('说“继续练习”就能开始。')
-    const prepared=!q.passage&&!images.length&&store.projectReady.answer(accept?{...q,text:'继续练习'}:q)
+    const prepared=!q.passage&&!images.length&&store.projectReady.answer(accept||q.text===reviewRequest(ticket.data.lesson)?{...q,text:'继续练习'}:q)
     if(prepared){
       const saved=memory.commit(ticket,q.text,prepared.text,undefined,undefined,prepared)
       if(saved.status!=='saved')return saved

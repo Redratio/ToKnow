@@ -7,7 +7,7 @@ import {randomUUID} from 'node:crypto'
 import {projectOutputs,titleOK} from './project-outputs.mjs'
 import {projectImpact} from './project-impact.mjs'
 import {parseFeedback,progressCandidate} from './project-feedback.mjs'
-import {practiceGuide,checkedSample,taskKey,proposedCourse} from './project-practice.mjs'
+import {practiceGuide,checkedSample,taskKey,proposedCourse,reviewRequest} from './project-practice.mjs'
 import {z} from 'zod'
 import {containsSecret,likelySensitive,recordingIntent} from '../core/privacy.mjs'
 
@@ -142,7 +142,7 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
       const epoch=policy.guard.epoch(),rule=decision(p.id)
       const allowed=policy.receiptAllowed(p.uid,'external')
       const data={project:p.name,workspace:p.workspace,goal:clip(p.purpose,480)}
-      let source,kitKey,event,collect=false,reference,instrumentTurn
+      let source,kitKey,event,collect=false,reference,instrumentTurn,reviewSkill
       const keep=/^(?:本次保留原样|这次不用改)「([^」]+)」[。！!]?$/u.exec(q.text)
       if(keep){
         if(deferImpact)return {deferred:true}
@@ -210,13 +210,15 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
         if(rule?.prompt&&safe(rule.prompt))data.decision=rule.prompt
         // Previous exchanges are hints, never confirmed decisions. Never
         // revive evidence from before a correction or a permission change.
-        const rows=sql("SELECT id,uid,prompt,answer,epoch,practice,output_title,output_checked,progress_subject FROM project_log WHERE project=? AND scene=? AND id>? ORDER BY id DESC LIMIT ?")
+        const rows=sql("SELECT id,uid,created,prompt,answer,epoch,practice,output_title,output_checked,progress_subject FROM project_log WHERE project=? AND scene=? AND id>? ORDER BY id DESC LIMIT ?")
           .all(p.id,q.scene??'',Math.max(q.since,rule?.id??0),q.instrument?8:3)
         const recent=[]
         for(const [index,row] of rows.entries()){
           if(row.practice==='{}'||row.output_checked||row.progress_subject||progressQuery.test(row.prompt)||sql('SELECT 1 FROM project_feedback WHERE turn=?').get(row.id))continue
           if(row.output_title||sql('SELECT 1 FROM project_log WHERE output_source=? LIMIT 1').get(row.id))continue
           if(row.epoch!==epoch||!safe(row.prompt)||!safe(row.answer))break
+          if(index===0&&!q.passage&&!q.citation&&!q.instrument&&row.prompt===reviewRequest(lesson)&&
+            row.created>=Date.parse(lesson.reviewAt))reviewSkill=lesson.node
           if(!q.passage&&!q.citation&&(q.instrument?row.uid===q.instrument.turn:q.canView&&index===0)){
             const info=instrumentData(row.answer,q.instrument,row.prompt)??(!q.instrument?acData(row.prompt):undefined)
             if(info){data.experiment=info;instrumentTurn=row.uid}
@@ -261,7 +263,7 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
         }
       }
       const inferProgress=collect&&!q.focusTask&&progressCandidate(q.text)&&!feedback.summary(p.uid,'local').length
-      return {project:p.uid,scene:q.scene,head:q.head,epoch,revision:p.revision,parentRevision:p.parentRevision,data,source,kitKey,event,collect,reference,inferProgress,citation:q.citation,draftRevision:q.draftRevision,instrumentTurn}
+      return {project:p.uid,scene:q.scene,head:q.head,epoch,revision:p.revision,parentRevision:p.parentRevision,data,source,kitKey,event,collect,reference,inferProgress,citation:q.citation,draftRevision:q.draftRevision,instrumentTurn,reviewSkill}
     })
   }
   function valid(ticket){
@@ -361,7 +363,14 @@ export function projectMemory({sql,view,transaction},policy,directory,bridge,stu
         if(part){
           const help=ready.assistance(p.uid,ticket.head)
           if(help&&part.assistance!=='solution')part.assistance=help
-          sql('UPDATE project_log SET practice=? WHERE id=?').run(JSON.stringify({part,exercise}),result.head)
+          // An independent recall may also explain the reasoning. Preserve
+          // the classifier's label and leave spacing and novelty to understanding().
+          const practice={part,exercise}
+          if(ticket.reviewSkill===part.node&&part.probe==='explain'&&part.result==='correct'&&part.assistance==='none'){
+            practice.originalProbe=part.probe
+            part.probe='recall'
+          }
+          sql('UPDATE project_log SET practice=? WHERE id=?').run(JSON.stringify(practice),result.head)
           ready.wake(p.uid)
           result.skill=part.node
           result.uid=sql('SELECT uid FROM project_log WHERE id=?').get(result.head).uid

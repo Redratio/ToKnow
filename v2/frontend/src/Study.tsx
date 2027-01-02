@@ -3,7 +3,7 @@ import {scoped,saved,type History,type Turn} from './desk'
 import type {Room} from './rooms'
 import './study.css'
 
-type Lesson={node?:string,due?:boolean,reviewAt?:string,reviewNode?:string,
+type Lesson={node?:string,due?:boolean,reviewAt?:string,reviewNode?:string,reviewRequest?:string,
   schedule?:{minutes:number,paused?:boolean,mode:string}}
 export type StudyShelf={topic:string,revision:number,lesson?:Lesson,selected?:string,stale?:boolean,
   candidate?:{source:string,edition:number,scope:string},
@@ -80,15 +80,21 @@ export function Step({room}:{room:Room}){
   const s=lesson?.schedule
   if(!lesson?.node||!s)return null
   const label=(lesson.due?'复习':modes[s.mode]??'继续学习')+' · '+lesson.node
-  const waiting=h.items[0]?.prompt==='继续学习'&&!lesson.due
+  const request=lesson.reviewRequest??'继续学习'
+  const waiting=h.items[0]?.prompt===request
   const date=lesson.reviewAt&&new Date(lesson.reviewAt)
   return <div className="studyStep">
     {s.paused?<small>今天暂停学习</small>:waiting?<small>{lesson.node}</small>:
-      <button className="studyNext" title={room.position.tool==='book'?'收起教材，按课程安排继续':undefined} onClick={()=>send('继续学习')}>{label}　{s.minutes} 分钟 ↗</button>}
+      <button className="studyNext" title={room.position.tool==='book'?'收起教材，按课程安排继续':undefined} onClick={()=>send(request)}>{label}　{s.minutes} 分钟 ↗</button>}
     <button onClick={()=>room.tool('shelf')}>{date&&!lesson.due?'下次复习 '+date.toLocaleDateString('zh-CN',{month:'numeric',day:'numeric'})+' · '+lesson.reviewNode:'课程与资料'}</button>
   </div>
 }
 
+const preparationLabel:Record<string,string>={
+  ready:'练习已备好',started:'已开始练习',running:'正在准备',waiting:'等待闲时准备',
+  quota:'额度暂不可用，稍后重试',blocked:'准备暂停，请核对课程和权限',
+  failed:'准备未完成，稍后重试',invalid:'结果未通过核对，稍后重试'
+}
 export function Course({room,shelf:r,reload}:{room:Room,shelf:StudyShelf,reload:()=>void}){
   const {exploration:x}=room.history
   const {candidate:c,preparation:p,audit:a}=r
@@ -106,7 +112,8 @@ export function Course({room,shelf:r,reload}:{room:Room,shelf:StudyShelf,reload:
       {!!a?.gaps.length&&<p>尚缺资料依据 · {a.gaps.join('、')}</p>}
       {!!a?.outdated.length&&<p>版本待核对 · {a.outdated.join('、')}</p>}
       {a?.hits.map(hit=><p key={hit.name}>{hit.name} · {hit.title} 第 {hit.section} 节</p>)}
-      {p&&<details key={p.subject+p.state}><summary>{p.enabled?(p.state==='ready'?'练习已备好':'已开启闲时准备'):(p.subject?'调查考纲与备题':'闲时备题')}</summary>
+      {p&&<details key={p.subject} onToggle={e=>{if(e.currentTarget.open&&p.enabled)reload()}}>
+        <summary>{p.enabled?preparationLabel[p.state]??'已开启闲时准备':p.subject?'调查考纲与备题':'闲时备题'}</summary>
         {p.exam?.clarify.length?<p>待补充 · {p.exam.clarify.join('、')}</p>:null}
         {!!p.exam?.missing.length&&<p>尚未核实 · {p.exam.missing.map(x=>x==='notice'?'招聘公告':'考试大纲').join('、')}</p>}
         {p.exam?.sources.map((s,i)=><p key={i}>{s.usable?'可用':'待核对'} · {s.title}（{s.host}）</p>)}

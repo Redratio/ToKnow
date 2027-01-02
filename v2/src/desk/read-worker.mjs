@@ -2,6 +2,7 @@ import {parentPort,workerData} from 'node:worker_threads'
 import {wrapDatabase} from '../db/database.mjs'
 import {readDatabase} from '../maintenance/check.mjs'
 import {services} from '../store.mjs'
+import {reviewRequest} from '../modules/project-practice.mjs'
 import {imageInput} from '../images.mjs'
 
 // One read-only connection, one consistent snapshot per request. No model,
@@ -37,7 +38,7 @@ function read(action,q,now){
     const lesson=store.projectStudy.forProject(q.project,now)
     if(!lesson?.node)return {}
     const {node,due,schedule,reviewAt,reviewNode}=lesson
-    return {lesson:{node,due,schedule,reviewAt,reviewNode}}
+    return {lesson:{node,due,schedule,reviewAt,reviewNode,reviewRequest:reviewRequest(lesson)}}
   }
   const shelf=store.projectStudy.shelf(q,now)
   if(shelf.books){

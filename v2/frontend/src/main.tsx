@@ -350,11 +350,15 @@ function Studio(){
       rememberTurns(turns,result.uid)
     if(!result.text){void refresh();throw Error('没有收到回复，请核对当前状态。输入已保留。')}
     const answer=result.text
-    const name=!study&&!project&&!images.length&&!citation&&!result.privateMode&&!result.once&&result.archive==='saved'
-      ?projectIntent.subjectHint(text):''
-    const origin=name&&result.uid&&!result.sources?.length&&!result.used&&!result.profileRefs?.length
+    const eligible=!study&&!project&&!images.length&&!citation&&!result.privateMode&&!result.once&&result.archive==='saved'
+    const name=eligible?projectIntent.subjectHint(text):''
+    const origin=eligible&&result.uid&&!result.sources?.length&&!result.used&&!result.profileRefs?.length
       ?{uid:result.uid,question:text.slice(0,220),reply:answer.slice(0,480)}:undefined
-    update(old=>({...old,[scope]:[...(old[scope]??[]),{uid:result.uid,prompt:text,answer,pictures:images,sources:result.sources,seed:name?{name,origin,study:true}:undefined}]}))
+    // One clarification can follow the initial idea. Never roll the suggestion forward indefinitely.
+    const prior=turns.at(-1)?.seed
+    const suggestion=name?{name,origin,study:true}:origin&&prior?.origin&&!prior.followup&&/[？?]/.test(prior.origin.reply)
+      ?{...prior,followup:origin}:undefined
+    update(old=>({...old,[scope]:[...(old[scope]??[]),{uid:result.uid,prompt:text,answer,pictures:images,sources:result.sources,seed:suggestion}]}))
     clearSent()
     if(!project&&!result.checkpointRevision&&result.archive!=='incomplete'&&!result.privateMode&&!result.once)
       await recovery.submit({...snapshot('',[]),citation:undefined})
